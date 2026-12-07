@@ -244,12 +244,21 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         localStorage.setItem('aicqb_my_payments', JSON.stringify([resData.payment, ...filteredPays]));
       }
 
+      if (resData?.examEnrollment) {
+        const rawEe = localStorage.getItem('aicqb_exam_enrollments');
+        const eeList = rawEe ? JSON.parse(rawEe) : [];
+        const safeEe = Array.isArray(eeList) ? eeList : [];
+        const filteredEe = safeEe.filter((e: any) => e && e.examId !== certificationId && e.certificationId !== certificationId);
+        localStorage.setItem('aicqb_exam_enrollments', JSON.stringify([resData.examEnrollment, ...filteredEe]));
+      }
+
       // Notify My Exams, Dashboard, Certifications, Certificates & Payments immediately so everything updates with zero refresh
       window.dispatchEvent(
         new CustomEvent('aicqb:exam-enrolled', {
           detail: {
             schedule: scheduleToStore,
             enrollment: resData?.enrollment,
+            examEnrollment: resData?.examEnrollment,
             payment: resData?.payment,
             counts: resData?.counts,
             certificationId,
@@ -416,6 +425,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         modal: {
           ondismiss: function () {
             if (!paymentCompletedRef.current) {
+              api.markPaymentFailed({ paymentId: order.paymentId, razorpayOrderId: order.id, reason: 'checkout_cancelled' }).catch(() => { });
               onClose();
             }
           },
@@ -430,6 +440,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       rzp.on('payment.failed', function (resp: any) {
         const failReason =
           resp?.error?.description || resp?.error?.reason || 'Payment transaction failed or was cancelled.';
+        api.markPaymentFailed({ paymentId: order.paymentId, razorpayOrderId: order.id, reason: failReason }).catch(() => { });
         setError(`Payment Failed: ${failReason}`);
         setStatus('error');
       });

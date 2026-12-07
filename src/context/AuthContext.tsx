@@ -90,6 +90,7 @@ export const clearCandidateStorage = () => {
       'aicqb_my_exams',
       'aicqb_my_all_exams',
       'aicqb_my_payments',
+      'aicqb_exam_enrollments',
       'aicqb_all_certifications',
     ];
     keysToRemove.forEach((k) => localStorage.removeItem(k));
@@ -260,6 +261,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCandidate(data.candidate || null);
         localStorage.setItem('aicqb_user', JSON.stringify(data.user));
         if (data.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(data.candidate));
+        if (Array.isArray(data.examEnrollments)) {
+          localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(data.examEnrollments));
+        }
         setLoading(false);
         return;
       }

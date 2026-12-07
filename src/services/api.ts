@@ -308,6 +308,8 @@ export const api = {
   }) => request('/payment/verify', { method: 'POST', body: JSON.stringify(payload) }),
   checkPaymentStatus: (paymentId: string) =>
     request(`/payment/status/${encodeURIComponent(paymentId)}?_t=${Date.now()}`, { cache: 'no-store' }),
+  markPaymentFailed: (body: { paymentId?: string; razorpayOrderId?: string; reason?: string }) =>
+    request('/payment/mark-failed', { method: 'POST', body: JSON.stringify(body) }),
   triggerTestQrScan: (payload: {
     paymentId?: string;
     orderId?: string;
@@ -350,9 +352,11 @@ export const api = {
     request('/exams/schedule', { method: 'POST', body: JSON.stringify(body) }),
   startExamSession: (scheduleId: string, level?: string) =>
     request(`/exams/session/${scheduleId}${level ? `?level=${encodeURIComponent(level)}` : ''}`),
+  beginExamSession: (body: { attemptId?: string; scheduleId: string }) =>
+    request('/exams/begin', { method: 'POST', body: JSON.stringify(body) }),
   submitExam: (body: { attemptId: string; answers: Record<string, any>; scheduleId?: string }) =>
     request('/exams/submit', { method: 'POST', body: JSON.stringify(body) }),
-  saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any> }) =>
+  saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any>; remainingSeconds?: number }) =>
     request('/exams/save-answers', { method: 'POST', body: JSON.stringify(body) }),
   logProctoringEvent: (body: {
     attemptId?: string;

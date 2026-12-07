@@ -47,8 +47,9 @@ export const CandidateCertifications: React.FC = () => {
   const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>([]);
   const [initialLevelModalId, setInitialLevelModalId] = useState<'foundation' | 'professional' | 'expert'>('professional');
 
-  // Candidate status (Enrolled & Completed)
+  // Candidate status (Enrolled, Pending & Completed)
   const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_enrolled_cert_ids'));
+  const [pendingCertIds, setPendingCertIds] = useState<string[]>([]);
   const [completedCertIds, setCompletedCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_completed_cert_ids'));
   const [candidateCertificates, setCandidateCertificates] = useState<Certificate[]>([]);
   const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>(() => safeReadArray<any>('aicqb_my_enrollments'));
@@ -120,9 +121,15 @@ export const CandidateCertifications: React.FC = () => {
             localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
           } catch (_) { }
         }
+        if (Array.isArray(statusRes.pendingCertIds)) {
+          setPendingCertIds(statusRes.pendingCertIds);
+        }
         try {
           localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(freshEnrolled));
           localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(freshCompleted));
+          if (Array.isArray((statusRes as any).examEnrollments)) {
+            localStorage.setItem('aicqb_exam_enrollments', JSON.stringify((statusRes as any).examEnrollments));
+          }
         } catch (_) { }
         if (Array.isArray(statusRes.certificates)) {
           setCandidateCertificates(statusRes.certificates);
@@ -143,6 +150,14 @@ export const CandidateCertifications: React.FC = () => {
 
   // Helper matchers
   const normalize = (val?: string) => (val || '').replace(/®/g, '').trim().toLowerCase();
+
+  const isCertPending = (cert: Certification) => {
+    if (isCertCompleted(cert) || isCertEnrolled(cert)) return false;
+    const certCodeClean = normalize(cert.code);
+    return pendingCertIds.some(
+      (id) => id === cert.id || normalize(id) === certCodeClean || (certCodeClean && normalize(id).includes(certCodeClean))
+    );
+  };
 
   const isCertCompleted = (cert: Certification) => {
     const certCodeClean = normalize(cert.code);
@@ -259,16 +274,17 @@ export const CandidateCertifications: React.FC = () => {
     return Boolean(getLevelConfigForCert(cert, selectedLevelFilter));
   };
 
-  // Dynamic filter collections
+  // Dynamic filter collections: Available Certifications EXCLUDE purchased/enrolled & completed exams
   const enrolledCerts = certifications.filter((c) => isCertEnrolled(c));
   const completedCerts = certifications.filter((c) => isCertCompleted(c));
+  const availableCerts = certifications.filter((c) => !isCertEnrolled(c) && !isCertCompleted(c));
 
   const baseTabCertifications =
     activeTab === 'enrolled'
       ? enrolledCerts
       : activeTab === 'completed'
         ? completedCerts
-        : certifications;
+        : availableCerts;
 
   const displayCertifications = baseTabCertifications.filter(matchesSelectedLevel);
 
@@ -355,7 +371,7 @@ export const CandidateCertifications: React.FC = () => {
                 : 'bg-slate-100 text-gray-600 hover:bg-slate-200'
                 }`}
             >
-              All Certifications ({certifications.length})
+              Available Certifications ({availableCerts.length})
             </button>
             <button
               onClick={() => setActiveTab('enrolled')}
@@ -481,6 +497,7 @@ export const CandidateCertifications: React.FC = () => {
           {displayCertifications.map((cert) => {
             const completed = isCertCompleted(cert);
             const enrolled = isCertEnrolled(cert);
+            const pendingPayment = isCertPending(cert);
             const matchedCertificate = getCertificateForCert(cert);
             const enrollment = getEnrollmentForCert(cert);
             const lockedPaidLevel = enrollment?.certificationLevel || enrollment?.certification_level || cert.level || 'Professional Level';
@@ -512,13 +529,13 @@ export const CandidateCertifications: React.FC = () => {
             const enrTotalAttempts = Number(enrollment?.totalAttemptsAllowed ?? 3);
             const isRetakeReady = enrolled && (rawExamStatus === 'FAILED' || Boolean(enrollment?.isRetake)) && enrAttemptsRemaining > 0;
             const examStatusLabel =
-              rawExamStatus === 'PASSED'
-                ? 'Passed'
+              rawExamStatus === 'COMPLETED' || rawExamStatus === 'PASSED'
+                ? 'COMPLETED'
                 : rawExamStatus === 'IN_PROGRESS'
-                  ? 'In Progress'
+                  ? 'IN_PROGRESS'
                   : isRetakeReady
                     ? `Retake Free (${enrAttemptsRemaining}/${enrTotalAttempts} Left)`
-                    : 'Not Started';
+                    : 'ENROLLED';
 
             return (
               <div
@@ -551,6 +568,11 @@ export const CandidateCertifications: React.FC = () => {
                         <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white shadow-2xs">
                           <CheckCircle2 className="w-3 h-3 text-white" />
                           <span>Done • Exam Completed</span>
+                        </span>
+                      )}
+                      {pendingPayment && (
+                        <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">
+                          <span>Payment Pending</span>
                         </span>
                       )}
                     </div>
@@ -692,16 +714,27 @@ export const CandidateCertifications: React.FC = () => {
                       <button
                         onClick={() => {
                           navigate(`/portal/exams?level=${encodeURIComponent(lockedPaidLevel)}&cert=${encodeURIComponent(cert.id)}`, {
-                            state: { level: lockedPaidLevel, certificationId: cert.id, certificationCode: cert.code }
+                            state: {
+                              level: lockedPaidLevel,
+                              certificationId: cert.id,
+                              certificationCode: cert.code,
+                              openInstructions: true,
+                            }
                           });
                         }}
-                        className={`w-full sm:w-auto px-4 py-2.5 sm:py-2 text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center space-x-1.5 whitespace-nowrap cursor-pointer ${isRetakeReady
+                        className={`w-full sm:w-auto px-4 py-2.5 sm:py-2 text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center space-x-1.5 whitespace-nowrap cursor-pointer ${isRetakeReady || rawExamStatus === 'IN_PROGRESS'
                           ? 'bg-[#F47716] hover:bg-[#DC660E]'
                           : 'bg-[#10264B] hover:bg-[#1E3A6E]'
                           }`}
                       >
-                        <CalendarCheck className={`w-3.5 h-3.5 ${isRetakeReady ? 'text-white' : 'text-[#F47716]'}`} />
-                        <span>{isRetakeReady ? `Retake Exam (${enrAttemptsRemaining} Left) >` : 'Start Exam >'}</span>
+                        <CalendarCheck className={`w-3.5 h-3.5 ${isRetakeReady || rawExamStatus === 'IN_PROGRESS' ? 'text-white' : 'text-[#F47716]'}`} />
+                        <span>
+                          {rawExamStatus === 'IN_PROGRESS'
+                            ? 'Resume Test >'
+                            : isRetakeReady
+                              ? `Retake Exam (${enrAttemptsRemaining} Left) >`
+                              : 'Start Test >'}
+                        </span>
                       </button>
                     ) : (
                       <button
@@ -730,7 +763,7 @@ export const CandidateCertifications: React.FC = () => {
                         }}
                         className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center cursor-pointer"
                       >
-                        Enroll Now &gt;
+                        {pendingPayment ? 'Payment Pending • Complete Payment >' : 'Enroll Now >'}
                       </button>
                     )}
                   </div>

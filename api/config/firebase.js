@@ -273,6 +273,29 @@ export async function syncCollectionToFirestore(collectionName, items) {
 }
 
 /**
+ * Query documents from Firebase Firestore safely (returns [] when disconnected)
+ */
+export async function fetchCollectionFromFirestore(collectionName, queryBuilder = null) {
+  const dbInstance = getFirestore();
+  if (!dbInstance || !connectionStatus.isConnected) return [];
+  try {
+    let ref = dbInstance.collection(collectionName);
+    if (typeof queryBuilder === 'function') {
+      ref = queryBuilder(ref);
+    }
+    const snap = await Promise.race([
+      ref.get(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore read timeout')), 2500)),
+    ]);
+    if (!snap || snap.empty) return [];
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.warn(`[Firebase] Read ${collectionName} fallback:`, err.message);
+    return [];
+  }
+}
+
+/**
  * Test Firebase Connection and Firestore responsiveness
  */
 export async function testFirebaseConnection() {

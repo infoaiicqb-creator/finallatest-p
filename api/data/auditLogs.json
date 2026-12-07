@@ -3092,5 +3092,18 @@
     "id": "auditLogs_1796645555939_5x552",
     "createdAt": "2026-12-07T12:12:35.939Z",
     "updatedAt": "2026-12-07T12:12:35.939Z"
+  },
+  {
+    "userId": "5DadnMOpv8ULNhBWkO8EMXl4Zem1",
+    "userEmail": "wanipushpak76@gmail.com",
+    "userRole": "Candidate",
+    "action": "PAYMENT_VERIFIED",
+    "module": "Finance & Payments",
+    "details": "Payment of INR 1 verified (verified) for AIICQB-Playwright Automation Testing (pay_U9AhlXCz2lysSe)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-07T13:22:53.236Z",
+    "id": "auditLogs_1796649773239_pff83",
+    "createdAt": "2026-12-07T13:22:53.239Z",
+    "updatedAt": "2026-12-07T13:22:53.239Z"
   }
 ]

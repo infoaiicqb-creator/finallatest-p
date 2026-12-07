@@ -1,0 +1,36 @@
+[
+  {
+    "id": "AICQB-1012895__cert_aiicqb_st_cp_001",
+    "enrollmentId": "ENR-AICQB-2026-808741",
+    "candidateId": "AICQB-1012895",
+    "candidateUid": "5DadnMOpv8ULNhBWkO8EMXl4Zem1",
+    "candidateEmail": "wanipushpak76@gmail.com",
+    "candidateName": "pushpak wani",
+    "examId": "cert_aiicqb_st_cp_001",
+    "certificationId": "cert_aiicqb_st_cp_001",
+    "examCode": "AIICQB-ST-CP-001",
+    "certificationCode": "AIICQB-ST-CP-001",
+    "examName": "AIICQB-Playwright Automation Testing",
+    "examLevel": "Professional Level",
+    "examDuration": 90,
+    "passingPercentage": 70,
+    "scheduleId": "SCH-AICQB-773209",
+    "razorpayOrderId": "order_U9AhQy2nPDErje",
+    "razorpayPaymentId": "pay_U9AhlXCz2lysSe",
+    "paymentId": "pay_1796649739857_rh6m1k",
+    "paymentStatus": "PAID",
+    "enrollmentStatus": "ENROLLED",
+    "examStatus": "ENROLLED",
+    "amount": 1,
+    "currency": "INR",
+    "purchasedAt": "2026-12-07T13:22:53.194Z",
+    "startedAt": null,
+    "completedAt": null,
+    "updatedAt": "2026-12-07T13:24:37.591Z",
+    "createdAt": "2026-12-07T13:22:19.869Z",
+    "syncedToFirestoreAt": {
+      "_seconds": 1796649858,
+      "_nanoseconds": 498000000
+    }
+  }
+]

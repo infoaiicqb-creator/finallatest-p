@@ -2,6 +2,7 @@ import express from 'express';
 import {
   createOrder,
   verifyPayment,
+  markPaymentFailed,
   handleTestQrScan,
   getPaymentStatus,
   handleWebhook,
@@ -20,6 +21,7 @@ const router = express.Router();
 // Candidate / Authenticated & Guest routes
 router.post('/create-order', optionalAuthenticate, createOrder);
 router.post('/verify', optionalAuthenticate, verifyPayment);
+router.post('/mark-failed', optionalAuthenticate, markPaymentFailed);
 router.all('/test-qr-scan', handleTestQrScan);
 router.get('/status/:paymentId', getPaymentStatus);
 router.get('/:paymentId', authenticate, getPaymentById);

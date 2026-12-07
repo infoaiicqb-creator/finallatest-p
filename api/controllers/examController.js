@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import { generateCertificate } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
+import { upsertExamEnrollment, getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
 
 export async function getExams(req, res) {
   try {
@@ -393,14 +394,44 @@ export async function getCandidateSchedules(req, res) {
       };
     });
 
-    // Deduplicate upcoming so there's one card per enrolled certification
+    // Deduplicate upcoming so there's one card per enrolled certification & enrich with examEnrollments state
+    const candidateExamEnrollments = await getCandidateExamEnrollments(req.user.uid, req.user.candidateId, req.user.email);
     const uniqueUpcoming = [];
     const seenCerts = new Set();
     for (const u of pendingUpcoming) {
       const key = u.certificationId || normCode(u.certificationCode);
       if (!seenCerts.has(key)) {
         seenCerts.add(key);
-        uniqueUpcoming.push(u);
+        const matchedEe = candidateExamEnrollments.find(
+          ee => (u.certificationId && (ee.examId === u.certificationId || ee.certificationId === u.certificationId)) ||
+            (u.certificationCode && normCode(ee.certificationCode || ee.examCode) === normCode(u.certificationCode))
+        );
+        const inProgAttempt = attempts.find(
+          a => a.status === 'in-progress' &&
+            !a.submitted &&
+            ((u.id && (a.scheduleId === u.id || a.schedule_id === u.id)) ||
+              (u.certificationId && a.certificationId === u.certificationId))
+        );
+        const hasSavedProgress = Boolean(
+          matchedEe?.examStatus === 'IN_PROGRESS' ||
+          (inProgAttempt && ((inProgAttempt.answers && Object.keys(inProgAttempt.answers).length > 0) || inProgAttempt.startedAt))
+        );
+        const derivedExamStatus = u.attemptsRemaining === 0
+          ? 'COMPLETED'
+          : hasSavedProgress
+            ? 'IN_PROGRESS'
+            : 'ENROLLED';
+
+        uniqueUpcoming.push({
+          ...u,
+          paymentStatus: matchedEe?.paymentStatus || 'PAID',
+          enrollmentStatus: matchedEe?.enrollmentStatus || 'ENROLLED',
+          examStatus: derivedExamStatus,
+          purchasedAt: matchedEe?.purchasedAt || u.purchasedAt || u.createdAt,
+          startedAt: matchedEe?.startedAt || inProgAttempt?.startTime || null,
+          savedAnswersCount: inProgAttempt?.answers ? Object.keys(inProgAttempt.answers).length : 0,
+          remainingSeconds: inProgAttempt?.remainingSeconds ?? null,
+        });
       }
     }
 
@@ -409,6 +440,7 @@ export async function getCandidateSchedules(req, res) {
       upcoming: uniqueUpcoming,
       completed: completedList,
       all: [...uniqueUpcoming, ...completedList],
+      examEnrollments: candidateExamEnrollments,
       attempts,
     });
   } catch (err) {
@@ -961,18 +993,17 @@ export async function startExam(req, res) {
       }
     }
 
-    // Mark enrollment examStatus as IN_PROGRESS
-    if (enrollment && enrollment.id && enrollment.examStatus !== 'PASSED') {
-      try {
-        db.updateDoc('enrollments', enrollment.id, { examStatus: 'IN_PROGRESS' });
-      } catch (_) {}
-    }
+    // Keep current examStatus until candidate explicitly clicks Start Exam (or keep IN_PROGRESS if resuming)
+    const savedAnswers = (attempt?.answers && typeof attempt.answers === 'object') ? attempt.answers : {};
+    const remainingSeconds = typeof attempt?.remainingSeconds === 'number' && attempt.remainingSeconds > 0
+      ? attempt.remainingSeconds
+      : durationMinutes * 60;
 
     logAudit(
       req,
-      'EXAM_STARTED',
+      'EXAM_INSTRUCTIONS_OPENED',
       'Examination Engine',
-      `Candidate ${candidateName} started ${schedule.certificationName} (${targetLevel}) • ${sanitizedQuestions.length} Qs • ${durationMinutes}m • Pass ${passingPercentage}%`
+      `Candidate ${candidateName} opened instructions for ${schedule.certificationName} (${targetLevel})`
     );
 
     return res.json({
@@ -991,6 +1022,8 @@ export async function startExam(req, res) {
       examLevelCode: targetExamLevelCode,
       certificationLevel: targetLevel,
       questions: sanitizedQuestions,
+      savedAnswers,
+      remainingSeconds,
       durationMinutes,
       totalQuestions: sanitizedQuestions.length,
       totalMarks: totalMarks || (sanitizedQuestions.length * 2),
@@ -1004,6 +1037,73 @@ export async function startExam(req, res) {
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to start exam session' });
+  }
+}
+
+export async function beginExamSession(req, res) {
+  try {
+    const { attemptId, scheduleId } = req.body || {};
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId;
+    const candidateEmail = req.user?.email;
+    const nowIso = new Date().toISOString();
+
+    let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
+    if (attempt) {
+      db.updateDoc('examAttempts', attempt.id, {
+        status: 'in-progress',
+        startedAt: attempt.startedAt || nowIso,
+      });
+    }
+
+    const schedule = db.findOne('examSchedules', s =>
+      (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) ||
+      (attempt?.scheduleId && (s.id === attempt.scheduleId || s.scheduleId === attempt.scheduleId))
+    );
+    if (schedule) {
+      db.updateDoc('examSchedules', schedule.id, {
+        examStatus: 'IN_PROGRESS',
+        startedAt: schedule.startedAt || nowIso,
+      });
+    }
+
+    const certId = attempt?.certificationId || schedule?.certificationId;
+    const certCode = attempt?.certificationCode || schedule?.certificationCode;
+    const normC = (v) => (v || '').toString().replace(/®/g, '').trim().toLowerCase();
+
+    const matchingEnrs = db.find('enrollments', e =>
+      ((uid && e.candidateUid === uid) || (candidateId && (e.candidateId === candidateId || e.candidate_id === candidateId))) &&
+      ((certId && e.certificationId === certId) || (certCode && normC(e.certificationCode) === normC(certCode)))
+    );
+    matchingEnrs.forEach(enr => {
+      if (String(enr.examStatus || '').toUpperCase() !== 'PASSED') {
+        db.updateDoc('enrollments', enr.id, {
+          examStatus: 'IN_PROGRESS',
+          startedAt: enr.startedAt || nowIso,
+        });
+      }
+    });
+
+    if (certId || certCode) {
+      upsertExamEnrollment({
+        candidateId: candidateId || schedule?.candidateId,
+        candidateUid: uid || schedule?.candidateUid,
+        candidateEmail: candidateEmail || schedule?.candidateEmail,
+        examId: certId || certCode,
+        certificationId: certId,
+        examCode: certCode,
+        certificationCode: certCode,
+        examName: attempt?.certificationName || schedule?.certificationName,
+        examLevel: attempt?.levelName || schedule?.level || 'Professional Level',
+        scheduleId: schedule?.id || scheduleId,
+        examStatus: 'IN_PROGRESS',
+        startedAt: nowIso,
+      });
+    }
+
+    return res.json({ success: true, examStatus: 'IN_PROGRESS', startedAt: nowIso });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to begin exam session' });
   }
 }
 
@@ -1273,6 +1373,22 @@ export async function submitExam(req, res) {
         });
       });
 
+      upsertExamEnrollment({
+        candidateId: effectiveCandidateId,
+        candidateUid: uid,
+        candidateEmail: req.user?.email || attempt.candidateEmail,
+        examId: attempt.certificationId || attempt.certificationCode,
+        certificationId: attempt.certificationId,
+        examCode: attempt.certificationCode,
+        certificationCode: attempt.certificationCode,
+        examName: attempt.certificationName,
+        examLevel: resolvedCredentialLevel,
+        examStatus: 'COMPLETED',
+        paymentStatus: 'PAID',
+        enrollmentStatus: 'ENROLLED',
+        completedAt: submitTime,
+      });
+
       // Mark ALL schedules for this candidate + certification as completed so no duplicate stays in Upcoming
       const matchingSchedules = db.find(
         'examSchedules',
@@ -1398,6 +1514,22 @@ export async function submitExam(req, res) {
             totalAttemptsAllowed: maxAttemptsAllowed,
             lastAttemptPercentage: percentage,
           });
+        });
+
+        upsertExamEnrollment({
+          candidateId: effectiveCandidateId,
+          candidateUid: uid,
+          candidateEmail: req.user?.email || attempt.candidateEmail,
+          examId: attempt.certificationId || attempt.certificationCode,
+          certificationId: attempt.certificationId,
+          examCode: attempt.certificationCode,
+          certificationCode: attempt.certificationCode,
+          examName: attempt.certificationName,
+          examLevel: attempt.levelName || 'Professional Level',
+          examStatus: 'ENROLLED',
+          paymentStatus: 'PAID',
+          enrollmentStatus: 'ENROLLED',
+          allowResetForRetake: true,
         });
 
         const cand = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
@@ -1844,12 +1976,15 @@ export async function deleteQuestionAdmin(req, res) {
 
 export async function saveAnswers(req, res) {
   try {
-    const { attemptId, scheduleId, answers } = req.body;
+    const { attemptId, scheduleId, answers, remainingSeconds } = req.body;
     let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
 
     if (attempt) {
       db.updateDoc('examAttempts', attempt.id, {
         answers: answers || {},
+        ...(typeof remainingSeconds === 'number' ? { remainingSeconds } : {}),
+        status: attempt.status === 'completed' ? 'completed' : 'in-progress',
+        startedAt: attempt.startedAt || new Date().toISOString(),
         lastSavedAt: new Date().toISOString(),
       });
     }

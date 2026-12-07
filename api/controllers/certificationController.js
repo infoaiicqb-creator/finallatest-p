@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import { logAudit } from '../middleware/auth.js';
 import { ensureCandidateCertificates } from '../services/certificateService.js';
+import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
 
 // Dedicated Audit Logger for Certification Management
 export function recordCertificationAudit(req, { certificationId, certificationCode, action, previousData = null, updatedData = null }) {
@@ -419,13 +420,23 @@ export async function getCandidateCertificationStatus(req, res) {
       ...activeSchedules.map(s => s.certificationCode),
     ])).filter(id => Boolean(id) && !completedCertIds.includes(id));
 
+    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
+    const pendingCertIds = Array.from(new Set(
+      examEnrollments
+        .filter(e => String(e.examStatus || '').toUpperCase() === 'PAYMENT_PENDING')
+        .flatMap(e => [e.certificationId, e.examId, e.certificationCode, e.examCode])
+        .filter(Boolean)
+    ));
+
     return res.json({
       success: true,
       enrolledCertIds,
+      pendingCertIds,
       completedCertIds,
-      enrollmentsCount: enrolledCertIds.length,
+      enrollmentsCount: activeEnrollments.length,
       completedCount: completedCertIds.length,
       enrollments: enrichedEnrollments,
+      examEnrollments,
       certificates,
     });
   } catch (err) {

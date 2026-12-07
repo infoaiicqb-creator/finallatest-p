@@ -398,7 +398,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     };
   }, [isExamStarted, result, mediaStream]);
 
-  // Periodic autosave answers every 12 seconds
+  // Periodic autosave answers + remaining timer every 12 seconds
   useEffect(() => {
     if (!isExamStarted || result) return;
     const interval = setInterval(() => {
@@ -407,10 +407,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         attemptId,
         scheduleId,
         answers,
+        remainingSeconds: timeLeft,
       }).catch(() => { });
     }, 12000);
     return () => clearInterval(interval);
-  }, [isExamStarted, result, answers, sessionData, scheduleId]);
+  }, [isExamStarted, result, answers, sessionData, scheduleId, timeLeft]);
 
   const loadSession = async () => {
     const reqId = ++sessionRequestIdRef.current;
@@ -423,8 +424,12 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       if (reqId !== sessionRequestIdRef.current) return;
       if (res && res.success) {
         setSessionData(res);
-        setTimeLeft((res.durationMinutes || 90) * 60);
-        setAnswers({});
+        const restoredSecs =
+          typeof res.remainingSeconds === 'number' && res.remainingSeconds > 0
+            ? res.remainingSeconds
+            : (res.durationMinutes || 90) * 60;
+        setTimeLeft(restoredSecs);
+        setAnswers(res.savedAnswers && typeof res.savedAnswers === 'object' ? res.savedAnswers : {});
       } else {
         setAccessError(res?.message || 'Unable to verify exam eligibility or payment status.');
       }
@@ -474,6 +479,12 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     setIdentityVerified(true);
     setShowIdentityVerification(false);
     setIsExamStarted(true);
+
+    // Explicitly mark exam as IN_PROGRESS on backend/Firestore ONLY when candidate actually starts the exam
+    api.beginExamSession({
+      attemptId: sessionData?.attemptId,
+      scheduleId,
+    }).catch(() => { });
 
     // Send verification data to backend
     api.saveIdentityVerification({

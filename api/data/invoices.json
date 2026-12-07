@@ -122,5 +122,36 @@
     "status": "Paid",
     "createdAt": "2026-12-07T05:15:17.194Z",
     "updatedAt": "2026-12-07T05:15:17.194Z"
+  },
+  {
+    "id": "INV-AICQB-2026-1001",
+    "invoice_id": "INV-AICQB-2026-1001",
+    "invoiceId": "INV-AICQB-2026-1001",
+    "payment_id": "pay_1796649739857_rh6m1k",
+    "paymentId": "pay_1796649739857_rh6m1k",
+    "enrollment_id": "ENR-AICQB-2026-808741",
+    "candidate_id": "AICQB-1012895",
+    "candidateUid": "5DadnMOpv8ULNhBWkO8EMXl4Zem1",
+    "candidate_name": "pushpak wani",
+    "candidateName": "pushpak wani",
+    "candidate_email": "wanipushpak76@gmail.com",
+    "candidateEmail": "wanipushpak76@gmail.com",
+    "country": "India",
+    "amount": 1,
+    "currency": "INR",
+    "certification_name": "AIICQB-Playwright Automation Testing",
+    "certification_level": "Professional Level",
+    "certificationLevel": "Professional Level",
+    "items": [
+      {
+        "description": "AICQB Professional Certification: AIICQB-Playwright Automation Testing (Professional Level)",
+        "amount": 1
+      }
+    ],
+    "date": "2026-12-07T13:22:53.194Z",
+    "created_at": "2026-12-07T13:22:53.194Z",
+    "status": "Paid",
+    "createdAt": "2026-12-07T13:22:53.204Z",
+    "updatedAt": "2026-12-07T13:22:53.204Z"
   }
 ]

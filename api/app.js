@@ -115,8 +115,17 @@ app.use((req, res, next) => {
   next();
 });
 
-// Body parsing
-app.use(express.json({ limit: '10mb' }));
+// Body parsing (preserve rawBody for Razorpay webhook HMAC verification)
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+      try {
+        req.rawBody = buf.toString('utf8');
+      } catch (_) {}
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Vercel Serverless Function URL normalizer middleware

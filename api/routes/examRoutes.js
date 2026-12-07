@@ -4,6 +4,7 @@ import {
   getCandidateSchedules,
   scheduleExam,
   startExam,
+  beginExamSession,
   submitExam,
   saveAnswers,
   logProctoringEvent,
@@ -37,6 +38,7 @@ router.get('/registrations', authenticate, getExamRegistrations);
 router.get('/my-schedules', authenticate, getCandidateSchedules);
 router.post('/schedule', authenticate, scheduleExam);
 router.get('/session/:scheduleId', authenticate, startExam);
+router.post('/begin', authenticate, beginExamSession);
 router.post('/submit', authenticate, submitExam);
 router.post('/save-answers', authenticate, saveAnswers);
 router.post('/proctoring/log-event', authenticate, logProctoringEvent);

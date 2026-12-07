@@ -17,11 +17,12 @@
     "profileCompletion": 45,
     "emailVerified": true,
     "rewardPoints": 0,
-    "activeCertificationsCount": 0,
-    "upcomingExamsCount": 0,
+    "activeCertificationsCount": 1,
+    "upcomingExamsCount": 1,
     "certificatesEarnedCount": 0,
     "coursesInProgressCount": 0,
     "createdAt": "2026-12-07T12:12:35.915Z",
-    "updatedAt": "2026-12-07T12:12:35.922Z"
+    "updatedAt": "2026-12-07T13:22:53.233Z",
+    "completedCertificationsCount": 0
   }
 ]

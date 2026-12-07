@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
 import { logAudit } from '../middleware/auth.js';
 import { getAuth, getFirestore, syncDocToFirestore } from '../config/firebase.js';
+import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
 
 function getJwtSecret() {
   return process.env.JWT_SECRET || 'aicqb_production_jwt_secret_key_2026_international_auth';
@@ -358,6 +359,10 @@ export async function login(req, res) {
 
     logAudit(req, 'LOGIN', 'Authentication', `User logged in: ${user.email} (${user.role}) on ${incomingDeviceInfo}`);
 
+    const examEnrollments = user.role === 'Candidate'
+      ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidateProfile?.candidateId, user.email)
+      : [];
+
     return res.json({
       success: true,
       message: 'Logged in successfully',
@@ -372,6 +377,7 @@ export async function login(req, res) {
         emailVerified: user.emailVerified || false,
       },
       candidate: candidateProfile || null,
+      examEnrollments,
     });
   } catch (err) {
     console.error('Login error:', err);
@@ -523,6 +529,10 @@ export async function syncFirebaseSession(req, res) {
 
     logAudit(req, 'LOGIN_FIREBASE', 'Authentication', `User logged in: ${user.email} (${user.role}) on ${incomingDeviceInfo}`);
 
+    const examEnrollments = user.role === 'Candidate'
+      ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidate?.candidateId, user.email)
+      : [];
+
     return res.json({
       success: true,
       message: 'Logged in successfully',
@@ -538,6 +548,7 @@ export async function syncFirebaseSession(req, res) {
         emailVerified: Boolean(user.emailVerified),
       },
       candidate: candidate || null,
+      examEnrollments,
     });
   } catch (err) {
     console.error('syncFirebaseSession error:', err);
@@ -743,6 +754,10 @@ export async function getMe(req, res) {
       syncDocToFirestore('candidates', candidate.uid, candidate).catch(() => {});
     }
 
+    const examEnrollments = user.role === 'Candidate'
+      ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidate?.candidateId, user.email)
+      : [];
+
     return res.json({
       success: true,
       user: {
@@ -756,6 +771,7 @@ export async function getMe(req, res) {
         preferences: user.preferences || candidate?.preferences || null,
       },
       candidate,
+      examEnrollments,
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch current user' });
@@ -945,6 +961,10 @@ export async function googleLogin(req, res) {
       { expiresIn: '30d' }
     );
 
+    const examEnrollments = user.role === 'Candidate'
+      ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidate?.candidateId, user.email)
+      : [];
+
     return res.json({
       success: true,
       token,
@@ -961,6 +981,7 @@ export async function googleLogin(req, res) {
         loginMethod: user.loginMethod || 'google',
       },
       candidate,
+      examEnrollments,
     });
   } catch (err) {
     console.error('Google login error:', err);

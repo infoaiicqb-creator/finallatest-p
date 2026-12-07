@@ -226,6 +226,7 @@ export const db = {
       'results',
       'payments',
       'enrollments',
+      'examEnrollments',
       'trainingPartners',
       'memberships',
       'auditLogs',

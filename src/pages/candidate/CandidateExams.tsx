@@ -121,6 +121,23 @@ export const CandidateExams: React.FC = () => {
     loadSchedules(navSchedule);
   }, [location.key, searchParams.get('enrolled')]);
 
+  // Auto-open Instructions & Guidelines modal when navigated from Certifications "Start Test"
+  useEffect(() => {
+    const state = (location.state as any) || {};
+    if (state.openInstructions && displayUpcoming.length > 0 && !showGuidelinesModal && !activeExamSession) {
+      const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+      const targetExam = displayUpcoming.find(
+        (u) =>
+          (state.certificationId && u.certificationId === state.certificationId) ||
+          (state.certificationCode && normC(u.certificationCode) === normC(state.certificationCode))
+      );
+      if (targetExam) {
+        setSelectedExamForGuidelines(targetExam);
+        setShowGuidelinesModal(true);
+      }
+    }
+  }, [location.state, upcoming.length]);
+
   // Listen for instant post-payment enrollment events so My Exams updates immediately with zero refresh
   useEffect(() => {
     const handleExamEnrolled = (evt: any) => {
@@ -296,28 +313,35 @@ export const CandidateExams: React.FC = () => {
 
                   <div className="space-y-1.5 sm:space-y-2 flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                      <h3 className="text-sm sm:text-base font-bold text-[#10264B] truncate">{exam.examName}</h3>
+                      <h3 className="text-sm sm:text-base font-bold text-[#10264B] truncate">{exam.examName || exam.certificationName}</h3>
                       {renderLevelBadge(exam.level || exam.examLevel || exam.certificationLevel)}
+                      <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-700 font-bold text-[10px] rounded-full border border-emerald-200">
+                        Payment status: Paid
+                      </span>
+                      <span className="px-2.5 py-0.5 bg-blue-50 text-[#10264B] font-bold text-[10px] rounded-full border border-blue-200">
+                        Enrollment status: Enrolled
+                      </span>
                       {exam.isRetake ? (
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-extrabold text-[10px] rounded-full border border-amber-300 shadow-xs">
                           Free Retake • Attempt {exam.retakeAttemptNumber || ((exam.attemptsCompleted || 1) + 1)} of {exam.totalAttemptsAllowed || 3}
                         </span>
+                      ) : exam.examStatus === 'IN_PROGRESS' ? (
+                        <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-300">
+                          Status: In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved)` : ''}
+                        </span>
                       ) : (
-                        <span className="px-2.5 py-0.5 bg-blue-50 text-[#10264B] font-bold text-[10px] rounded-full border border-blue-200">
-                          Initial Attempt (1 of {exam.totalAttemptsAllowed || 3})
+                        <span className="px-2 py-0.5 bg-green-50 text-green-700 font-bold text-[10px] rounded-full border border-green-200">
+                          Available Now • Online Proctored
                         </span>
                       )}
-                      <span className="px-2 py-0.5 bg-green-50 text-green-700 font-bold text-[10px] rounded-full border border-green-200">
-                        {exam.isRetake ? 'Retake Window Open' : 'Exam Scheduled'}
-                      </span>
                     </div>
 
-                    <p className="text-xs font-mono text-[#F47716] font-semibold">({exam.certificationCode})</p>
+                    <p className="text-xs font-mono text-[#F47716] font-semibold">Exam Code: {exam.certificationCode || exam.examCode}</p>
 
                     <div className="flex items-center space-x-1.5 text-xs text-gray-500 pt-0.5">
                       <Clock className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
                       <span className="leading-snug">
-                        {(exam.scheduledTime && !exam.scheduledTime.includes('Retake Window Open')) ? exam.scheduledTime : '10:00 AM – 11:30 AM (IST)'} • Duration: {exam.durationMinutes || exam.duration || 90} Mins • {exam.mode || 'Online Proctored'}
+                        Duration: {exam.durationMinutes || exam.duration || 90} Mins • Availability: Available Now ({(exam.scheduledTime && !exam.scheduledTime.includes('Retake Window Open')) ? exam.scheduledTime : '24/7 Online Proctored'})
                       </span>
                     </div>
                   </div>
@@ -344,7 +368,10 @@ export const CandidateExams: React.FC = () => {
                     </button>
                   ) : (
                     <button
-                      onClick={() => handleJoinExam(exam)}
+                      onClick={() => {
+                        setSelectedExamForGuidelines(exam);
+                        setShowGuidelinesModal(true);
+                      }}
                       className="w-full sm:w-auto min-h-[40px] px-4 sm:px-5 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs sm:text-[13px] font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer text-center whitespace-nowrap"
                     >
                       {exam.isRetake ? (
@@ -353,9 +380,11 @@ export const CandidateExams: React.FC = () => {
                         <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
                       )}
                       <span>
-                        {exam.isRetake
-                          ? `Retake Exam (${exam.attemptsRemaining ?? 1} Left)`
-                          : 'Start Exam'}
+                        {exam.examStatus === 'IN_PROGRESS'
+                          ? 'Resume Test'
+                          : exam.isRetake
+                            ? `Retake Exam (${exam.attemptsRemaining ?? 1} Left)`
+                            : 'Start Test'}
                       </span>
                     </button>
                   )}
@@ -464,7 +493,7 @@ export const CandidateExams: React.FC = () => {
                       className="w-full sm:w-auto min-h-[40px] px-4 py-2 border border-slate-300 hover:bg-slate-50 text-[#10264B] text-xs font-bold rounded-xl transition-colors flex items-center justify-center space-x-1.5 cursor-pointer text-center whitespace-nowrap"
                     >
                       <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
-                      <span>Score Report</span>
+                      <span>View Result</span>
                     </button>
 
                     {/* ONLY DISPLAY CERTIFICATE BUTTON IF EXAM WAS PASSED (>= 70%) */}
@@ -623,15 +652,16 @@ export const CandidateExams: React.FC = () => {
             <div className="flex items-center space-x-3 pt-2">
               <button
                 onClick={() => {
+                  const target = selectedExamForGuidelines;
                   setShowGuidelinesModal(false);
-                  if (selectedExamForGuidelines) {
-                    handleJoinExam(selectedExamForGuidelines.id);
+                  if (target) {
+                    handleJoinExam(target);
                   }
                 }}
                 className="flex-1 py-3 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Start Proctored Exam Now</span>
+                <span>{selectedExamForGuidelines?.examStatus === 'IN_PROGRESS' ? 'Resume Exam Now' : 'Start Exam'}</span>
               </button>
               <button
                 onClick={() => setShowGuidelinesModal(false)}

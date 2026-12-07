@@ -25,6 +25,7 @@ try {
       'aicqb_my_exams',
       'aicqb_my_all_exams',
       'aicqb_my_payments',
+      'aicqb_exam_enrollments',
     ].forEach((k) => localStorage.removeItem(k));
 
     // Clean up any legacy Service Worker / runtime CacheStorage entries from prior builds
