@@ -116,17 +116,18 @@ export function getDeviceInfo(): string {
 // In-flight GET request deduplication + short-lived cache for static catalog endpoints
 const inFlightGets = new Map<string, Promise<any>>();
 const getResponseCache = new Map<string, { data: any; expiresAt: number }>();
-const CACHEABLE_GET_PREFIXES = [
+const CACHEABLE_GET_PATHS = [
   '/certifications',
+  '/certifications/domains',
+  '/certifications/levels',
   '/exams/levels',
   '/certificates/public-registry',
 ];
 const GET_CACHE_TTL_MS = 30 * 1000;
 
 function isCacheableGet(endpoint: string): boolean {
-  return CACHEABLE_GET_PREFIXES.some(
-    (prefix) => endpoint === prefix || endpoint.startsWith(`${prefix}?`) || endpoint.startsWith(`${prefix}/domains`) || endpoint.startsWith(`${prefix}/levels`)
-  );
+  const pathOnly = endpoint.split('?')[0];
+  return CACHEABLE_GET_PATHS.includes(pathOnly);
 }
 
 export function clearApiCache() {
@@ -159,10 +160,12 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
     }
   }
 
+  const cacheable = method === 'GET' && isCacheableGet(endpoint);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
     'x-device-id': deviceId,
+    ...(cacheable ? {} : { 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' }),
     ...(options.headers as Record<string, string>),
   };
 
@@ -176,6 +179,7 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
   const fetchPromise = (async () => {
     const res = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
+      cache: options.cache || (cacheable ? 'default' : 'no-store'),
       headers,
     });
 
@@ -240,7 +244,7 @@ export const api = {
   googleLogin: (body: any) => request('/auth/google', { method: 'POST', body: JSON.stringify(body) }),
   logout: (body?: { sessionId?: string | null; deviceId?: string }) =>
     request('/auth/logout', { method: 'POST', body: JSON.stringify(body || {}) }),
-  getMe: () => request('/auth/me'),
+  getMe: () => request(`/auth/me?_t=${Date.now()}`, { cache: 'no-store' }),
   updateProfile: (body: any) => request('/auth/profile', { method: 'PUT', body: JSON.stringify(body) }),
   changePassword: (body: { currentPassword: string; newPassword: string; confirmPassword?: string }) =>
     request('/auth/change-password', { method: 'PUT', body: JSON.stringify(body) }),
@@ -317,8 +321,10 @@ export const api = {
     amount?: number;
     currency?: string;
   }) => request('/payment/test-qr-scan', { method: 'POST', body: JSON.stringify(payload) }),
-  getCandidatePayments: (candidateId: string) => request(`/payments/candidate/${candidateId}`),
-  getPaymentById: (paymentId: string) => request(`/payments/${paymentId}`),
+  getCandidatePayments: (candidateId: string) =>
+    request(`/payments/candidate/${encodeURIComponent(candidateId)}?_t=${Date.now()}`, { cache: 'no-store' }),
+  getPaymentById: (paymentId: string) =>
+    request(`/payments/${encodeURIComponent(paymentId)}?_t=${Date.now()}`, { cache: 'no-store' }),
 
   // Exams
   getExams: () => request('/exams'),
@@ -371,7 +377,7 @@ export const api = {
     request('/exams/admin/review-session', { method: 'POST', body: JSON.stringify(body) }),
 
   // Certificates
-  getMyCertificates: () => request('/certificates/my'),
+  getMyCertificates: () => request(`/certificates/my?_t=${Date.now()}`, { cache: 'no-store' }),
   getPublicRegistry: () => request('/certificates/public-registry'),
   verifyCertificate: (certificateNo: string) => request(`/certificates/verify/${encodeURIComponent(certificateNo)}`),
 

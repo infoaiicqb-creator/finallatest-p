@@ -59,7 +59,7 @@ export function verifyPaymentSignature({ razorpayOrderId, razorpayPaymentId, raz
   }
 
   if (!razorpayOrderId || !razorpaySignature) {
-    return true;
+    return false;
   }
 
   try {

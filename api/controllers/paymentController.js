@@ -296,6 +296,93 @@ export async function createOrder(req, res) {
   }
 }
 
+const normCodeVal = (v) => (v || '').toString().replace(/®/g, '').trim().toLowerCase();
+
+function matchCandidateRecord(item, uid, candidateId, email) {
+  if (!item) return false;
+  const uidL = (uid || '').toString().trim().toLowerCase();
+  const cidL = (candidateId || '').toString().trim().toLowerCase();
+  const emailL = (email || '').toString().trim().toLowerCase();
+  if (uidL && ((item.candidateUid || '').toLowerCase() === uidL || (item.uid || '').toLowerCase() === uidL)) return true;
+  if (cidL && ((item.candidateId || '').toLowerCase() === cidL || (item.candidate_id || '').toLowerCase() === cidL)) return true;
+  if (emailL && ((item.candidateEmail || '').toLowerCase() === emailL || (item.candidate_email || '').toLowerCase() === emailL)) return true;
+  return false;
+}
+
+export function syncCandidateCounters(uid, candidateId, email) {
+  const certificates = db.find('certificates', c => matchCandidateRecord(c, uid, candidateId, email));
+  const results = db.find('results', r => matchCandidateRecord(r, uid, candidateId, email) && r.passed === true);
+  const enrollments = db.find('enrollments', e => matchCandidateRecord(e, uid, candidateId, email));
+  const schedules = db.find('examSchedules', s => matchCandidateRecord(s, uid, candidateId, email));
+
+  const completedKeys = new Set();
+  const addKey = (cId, cCode) => {
+    if (cId) completedKeys.add(`id:${cId}`);
+    if (cCode) completedKeys.add(`code:${normCodeVal(cCode)}`);
+  };
+
+  certificates.forEach(c => addKey(c.certificationId, c.certificationCode));
+  results.forEach(r => addKey(r.certificationId, r.certificationCode));
+  enrollments.forEach(e => {
+    if (String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED') {
+      addKey(e.certificationId || e.certification_id, e.certificationCode);
+    }
+  });
+  schedules.forEach(s => {
+    if (s.passed === true || (s.status === 'completed' && s.certificateNo)) {
+      addKey(s.certificationId || s.certification_id, s.certificationCode);
+    }
+  });
+
+  const isCompletedItem = (cId, cCode) =>
+    (cId && completedKeys.has(`id:${cId}`)) || (cCode && completedKeys.has(`code:${normCodeVal(cCode)}`));
+
+  const activeCertKeys = new Set();
+  enrollments.forEach(e => {
+    const cId = e.certificationId || e.certification_id;
+    const cCode = e.certificationCode;
+    const st = String(e.status || '').toLowerCase();
+    if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || isCompletedItem(cId, cCode)) return;
+    if (cId || cCode) activeCertKeys.add(cId || normCodeVal(cCode));
+  });
+
+  const upcomingCertKeys = new Set();
+  schedules.forEach(s => {
+    const cId = s.certificationId || s.certification_id;
+    const cCode = s.certificationCode;
+    const st = String(s.status || 'scheduled').toLowerCase();
+    if ((st === 'scheduled' || st === 'in-progress') && s.attemptsRemaining !== 0 && !isCompletedItem(cId, cCode)) {
+      const key = cId || normCodeVal(cCode);
+      if (key) {
+        upcomingCertKeys.add(key);
+        activeCertKeys.add(key);
+      }
+    }
+  });
+
+  const counts = {
+    activeCertifications: activeCertKeys.size,
+    upcomingExams: upcomingCertKeys.size,
+    earnedCertificates: certificates.length,
+    totalEnrolled: enrollments.length,
+  };
+
+  const candUser = db.findOne('candidates', c =>
+    (uid && (c.uid === uid || c.id === uid)) ||
+    (candidateId && (c.candidateId === candidateId || c.candidate_id === candidateId)) ||
+    (email && c.email?.toLowerCase() === email.toLowerCase())
+  );
+  if (candUser) {
+    db.updateDoc('candidates', candUser.id, {
+      activeCertificationsCount: counts.activeCertifications,
+      upcomingExamsCount: counts.upcomingExams,
+      completedCertificationsCount: counts.earnedCertificates,
+    });
+  }
+
+  return counts;
+}
+
 export async function verifyPayment(req, res) {
   try {
     const {
@@ -324,16 +411,29 @@ export async function verifyPayment(req, res) {
         (razorpayPaymentId && (p.razorpayPaymentId === razorpayPaymentId || p.razorpay_payment_id === razorpayPaymentId))
     );
 
-    // Prevent duplicate payment processing if already processed
+    // Prevent duplicate payment processing if already processed (and ensure enrollment/schedule/counts are consistent)
     if (payment && (payment.payment_status === 'successful' || payment.paymentStatus === 'success')) {
-      const existingEnrollment = db.findOne('enrollments', e => e.paymentId === payment.paymentId || e.id === payment.enrollment_id);
-      const existingSchedule = db.findOne('examSchedules', s => s.paymentId === payment.paymentId || s.id === payment.schedule_id);
+      const pUid = payment.candidateUid || uid;
+      const pCid = payment.candidateId || payment.candidate_id || candidateId;
+      const pEmail = payment.candidateEmail || payment.candidate_email || candidateEmail;
+      const existingEnrollment = db.findOne('enrollments', e =>
+        e.paymentId === payment.paymentId ||
+        e.id === payment.enrollment_id ||
+        (matchCandidateRecord(e, pUid, pCid, pEmail) && (e.certificationId === payment.certificationId || e.certificationCode === payment.certificationCode))
+      );
+      const existingSchedule = db.findOne('examSchedules', s =>
+        s.paymentId === payment.paymentId ||
+        s.id === payment.schedule_id ||
+        (matchCandidateRecord(s, pUid, pCid, pEmail) && (s.certificationId === payment.certificationId || s.certificationCode === payment.certificationCode) && s.status !== 'completed')
+      );
+      const counts = syncCandidateCounters(pUid, pCid, pEmail);
       return res.json({
         success: true,
         message: 'Congratulations! Your enrollment payment has been completed successfully. You can now schedule your certification examination.',
         payment,
         enrollment: existingEnrollment,
         schedule: existingSchedule,
+        counts,
         alreadyProcessed: true,
       });
     }
@@ -437,6 +537,32 @@ export async function verifyPayment(req, res) {
       return res.status(400).json({ success: false, message: 'Payment verification failed: Invalid signature.' });
     }
 
+    // Optional live Razorpay backend payment status confirmation when a live payment ID is provided
+    try {
+      const activeRzp = getRazorpayInstance() || razorpay;
+      const activeKeyId = getRazorpayKeyId() || key_id || '';
+      const isLiveRzpPayId =
+        activeKeyId.startsWith('rzp_live_') &&
+        razorpayPaymentId &&
+        razorpayPaymentId.startsWith('pay_') &&
+        !razorpayPaymentId.startsWith('pay_direct_') &&
+        !razorpayPaymentId.startsWith('pay_qr_') &&
+        !razorpayPaymentId.startsWith('pay_temp_');
+      if (activeRzp?.payments && isLiveRzpPayId) {
+        const remotePay = await activeRzp.payments.fetch(razorpayPaymentId).catch(() => null);
+        if (remotePay && (remotePay.status === 'failed' || remotePay.status === 'refunded')) {
+          db.updateDoc('payments', payment.id, {
+            payment_status: 'failed',
+            paymentStatus: 'failed',
+            signatureVerificationStatus: `razorpay_${remotePay.status}`,
+            razorpay_payment_id: razorpayPaymentId,
+            razorpayPaymentId,
+          });
+          return res.status(400).json({ success: false, message: `Razorpay payment status is ${remotePay.status}.` });
+        }
+      }
+    } catch (_) { }
+
     // Payment Successful
     const paidAt = new Date().toISOString();
     const cert = db.findOne('certifications', c => c.id === payment.certificationId || c.code === payment.certificationCode) || {
@@ -461,12 +587,11 @@ export async function verifyPayment(req, res) {
     let enrollment = db.findOne(
       'enrollments',
       e =>
-        ((effectiveUid && e.candidateUid === effectiveUid) ||
-          (effectiveCandidateId && (e.candidateId === effectiveCandidateId || e.candidate_id === effectiveCandidateId)) ||
-          (effectiveEmail && e.candidateEmail?.toLowerCase() === effectiveEmail.toLowerCase())) &&
-        (e.certificationId === cert.id || e.certificationCode === cert.code)
+        matchCandidateRecord(e, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+        (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code)))
     );
     const enrollmentId = enrollment?.id || enrollment?.enrollmentId || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const isBrandNewEnrollment = !enrollment;
 
     if (!enrollment) {
       enrollment = {
@@ -512,47 +637,69 @@ export async function verifyPayment(req, res) {
         createdAt: paidAt,
       };
       db.addDoc('enrollments', enrollment);
+    } else if (String(enrollment.status || '').toLowerCase() !== 'completed' && String(enrollment.examStatus || '').toUpperCase() !== 'PASSED') {
+      enrollment = db.updateDoc('enrollments', enrollment.id, {
+        candidateUid: effectiveUid,
+        candidateId: effectiveCandidateId,
+        candidateEmail: effectiveEmail,
+        candidateName: effectiveName,
+        certificationLevel: targetCertLevel,
+        certification_level: targetCertLevel,
+        examLevel: targetExamLevelCode,
+        paymentStatus: 'PAID',
+        enrollmentStatus: 'ENROLLED',
+        examStatus: 'NOT_STARTED',
+        status: 'PAID',
+        payment_id: payment.paymentId || payment.id,
+        paymentId: payment.paymentId || payment.id,
+        amount: payment.amount,
+        amountPaid: payment.amount,
+        enrollmentDate: paidAt,
+      });
     }
 
-    // Increment enrolledCount
-    if (cert.id && db.findOne('certifications', c => c.id === cert.id)) {
+    // Increment enrolledCount only for brand new enrollments
+    if (isBrandNewEnrollment && cert.id && db.findOne('certifications', c => c.id === cert.id)) {
       db.updateDoc('certifications', cert.id, {
         enrolledCount: (cert.enrolledCount || 0) + 1,
       });
     }
 
-    // Create Invoice / Receipt
+    // Create Invoice / Receipt (prevent duplicates)
     const invoiceId = payment.invoiceId || `INV-AICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`;
-    const invoiceRecord = {
-      id: invoiceId,
-      invoice_id: invoiceId,
-      invoiceId,
-      payment_id: payment.paymentId || payment.id,
-      paymentId: payment.paymentId || payment.id,
-      enrollment_id: enrollmentId,
-      candidate_id: effectiveCandidateId,
-      candidateUid: effectiveUid,
-      candidate_name: effectiveName,
-      candidateName: effectiveName,
-      candidate_email: effectiveEmail,
-      candidateEmail: effectiveEmail,
-      country: payment.country || 'India',
-      amount: payment.amount,
-      currency: payment.currency,
-      certification_name: cert.name,
-      certification_level: targetCertLevel,
-      certificationLevel: targetCertLevel,
-      items: [
-        {
-          description: `AICQB Professional Certification: ${payment.certificationName} (${targetCertLevel})`,
-          amount: payment.amount,
-        },
-      ],
-      date: paidAt,
-      created_at: paidAt,
-      status: 'Paid',
-    };
-    db.addDoc('invoices', invoiceRecord);
+    let invoiceRecord = db.findOne('invoices', inv => inv.id === invoiceId || inv.paymentId === (payment.paymentId || payment.id));
+    if (!invoiceRecord) {
+      invoiceRecord = {
+        id: invoiceId,
+        invoice_id: invoiceId,
+        invoiceId,
+        payment_id: payment.paymentId || payment.id,
+        paymentId: payment.paymentId || payment.id,
+        enrollment_id: enrollmentId,
+        candidate_id: effectiveCandidateId,
+        candidateUid: effectiveUid,
+        candidate_name: effectiveName,
+        candidateName: effectiveName,
+        candidate_email: effectiveEmail,
+        candidateEmail: effectiveEmail,
+        country: payment.country || 'India',
+        amount: payment.amount,
+        currency: payment.currency,
+        certification_name: cert.name,
+        certification_level: targetCertLevel,
+        certificationLevel: targetCertLevel,
+        items: [
+          {
+            description: `AICQB Professional Certification: ${payment.certificationName} (${targetCertLevel})`,
+            amount: payment.amount,
+          },
+        ],
+        date: paidAt,
+        created_at: paidAt,
+        status: 'Paid',
+      };
+      db.addDoc('invoices', invoiceRecord);
+    }
 
     // Automatically enable & schedule examination option in examSchedules
     const scheduleId = `SCH-AICQB-${Date.now().toString().slice(-6)}`;
@@ -605,61 +752,81 @@ export async function verifyPayment(req, res) {
     };
     db.addDoc('examRegistrations', examRegistrationRecord);
 
-    const scheduleRecord = {
-      id: scheduleId,
-      schedule_id: scheduleId,
-      scheduleId,
-      registrationId,
-      candidate_id: effectiveCandidateId,
-      candidateId: effectiveCandidateId,
-      candidateUid: effectiveUid,
-      candidate_name: effectiveName,
-      candidateName: effectiveName,
-      candidate_email: effectiveEmail,
-      candidateEmail: effectiveEmail,
-      certification_id: cert.id,
-      certificationId: cert.id,
-      certification_name: cert.name,
-      certificationName: cert.name,
-      certification_level: targetCertLevel,
-      certificationLevel: targetCertLevel,
-      level: targetCertLevel,
-      examLevel: targetCertLevel,
-      certificationCode: cert.code,
-      examId: `exam_${cert.id}`,
-      examName: cert.name,
-      examCode: `${cert.code}-EXAM`,
-      scheduledDate: examDate.toISOString().split('T')[0],
-      scheduledDateDay: day,
-      scheduledDateMonth: monthYear,
-      scheduledDateFormatted: `${day} ${monthYear}`,
-      scheduledTime: '10:00 AM – 11:30 AM (IST)',
-      mode: 'Online Proctored',
-      durationMinutes: levelDuration,
-      status: 'scheduled',
-      payment_id: payment.paymentId || payment.id,
-      paymentId: payment.paymentId || payment.id,
-      enrollment_id: enrollmentId,
-      enrollmentId,
-      instructions: [
-        'Ensure a stable high-speed internet connection.',
-        'Keep your camera and microphone enabled for AI proctoring.',
-        'No external tabs or notes permitted during the examination.',
-        'Exam will auto-submit when the countdown timer reaches 00:00.',
-      ],
-      createdAt: paidAt,
-      created_at: paidAt,
-    };
-    db.addDoc('examSchedules', scheduleRecord);
-
-    // Update candidate's upcoming exams count
-    const candUser = db.findOne('candidates', c => (effectiveUid && (c.uid === effectiveUid || c.id === effectiveUid)) || (effectiveCandidateId && (c.candidateId === effectiveCandidateId || c.candidate_id === effectiveCandidateId)));
-    if (candUser) {
-      db.updateDoc('candidates', candUser.id, {
-        activeCertificationsCount: (candUser.activeCertificationsCount || 0) + 1,
-        upcomingExamsCount: (candUser.upcomingExamsCount || 0) + 1,
+    const existingSchedule = db.findOne(
+      'examSchedules',
+      s =>
+        matchCandidateRecord(s, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+        (s.certificationId === cert.id || (cert.code && normCodeVal(s.certificationCode) === normCodeVal(cert.code))) &&
+        s.status !== 'completed'
+    );
+    const activeScheduleId = existingSchedule?.id || existingSchedule?.scheduleId || scheduleId;
+    let scheduleRecord;
+    if (existingSchedule) {
+      scheduleRecord = db.updateDoc('examSchedules', existingSchedule.id, {
+        registrationId,
+        candidateUid: effectiveUid,
+        candidateId: effectiveCandidateId,
+        candidateEmail: effectiveEmail,
+        certificationLevel: targetCertLevel,
+        level: targetCertLevel,
+        examLevel: targetCertLevel,
+        status: 'scheduled',
+        payment_id: payment.paymentId || payment.id,
+        paymentId: payment.paymentId || payment.id,
+        enrollment_id: enrollmentId,
+        enrollmentId,
       });
+    } else {
+      scheduleRecord = {
+        id: activeScheduleId,
+        schedule_id: activeScheduleId,
+        scheduleId: activeScheduleId,
+        registrationId,
+        candidate_id: effectiveCandidateId,
+        candidateId: effectiveCandidateId,
+        candidateUid: effectiveUid,
+        candidate_name: effectiveName,
+        candidateName: effectiveName,
+        candidate_email: effectiveEmail,
+        candidateEmail: effectiveEmail,
+        certification_id: cert.id,
+        certificationId: cert.id,
+        certification_name: cert.name,
+        certificationName: cert.name,
+        certification_level: targetCertLevel,
+        certificationLevel: targetCertLevel,
+        level: targetCertLevel,
+        examLevel: targetCertLevel,
+        certificationCode: cert.code,
+        examId: `exam_${cert.id}`,
+        examName: cert.name,
+        examCode: `${cert.code}-EXAM`,
+        scheduledDate: examDate.toISOString().split('T')[0],
+        scheduledDateDay: day,
+        scheduledDateMonth: monthYear,
+        scheduledDateFormatted: `${day} ${monthYear}`,
+        scheduledTime: '10:00 AM – 11:30 AM (IST)',
+        mode: 'Online Proctored',
+        durationMinutes: levelDuration,
+        status: 'scheduled',
+        payment_id: payment.paymentId || payment.id,
+        paymentId: payment.paymentId || payment.id,
+        enrollment_id: enrollmentId,
+        enrollmentId,
+        instructions: [
+          'Ensure a stable high-speed internet connection.',
+          'Keep your camera and microphone enabled for AI proctoring.',
+          'No external tabs or notes permitted during the examination.',
+          'Exam will auto-submit when the countdown timer reaches 00:00.',
+        ],
+        createdAt: paidAt,
+        created_at: paidAt,
+      };
+      db.addDoc('examSchedules', scheduleRecord);
     }
+
+    // Recompute candidate dashboard counts deterministically from authoritative DB state
+    const counts = syncCandidateCounters(effectiveUid, effectiveCandidateId, effectiveEmail);
 
     // Update payment record to successful status and associate candidate
     const updatedPayment = db.updateDoc('payments', payment.id, {
@@ -683,8 +850,8 @@ export async function verifyPayment(req, res) {
       verifiedAt: paidAt,
       enrollment_id: enrollmentId,
       enrollmentId,
-      schedule_id: scheduleId,
-      scheduleId,
+      schedule_id: activeScheduleId,
+      scheduleId: activeScheduleId,
     });
 
     logAudit(
@@ -702,6 +869,7 @@ export async function verifyPayment(req, res) {
       invoice: invoiceRecord,
       schedule: scheduleRecord,
       registration: examRegistrationRecord,
+      counts,
     });
   } catch (err) {
     console.error('Payment verification error:', err);
@@ -1292,14 +1460,8 @@ export async function handleTestQrScan(req, res) {
       };
       db.addDoc('examSchedules', scheduleRecord);
 
-      // Update candidate's upcoming exams count
-      const candUser = db.findOne('candidates', c => (effectiveUid && (c.uid === effectiveUid || c.id === effectiveUid)) || (effectiveCandidateId && (c.candidateId === effectiveCandidateId || c.candidate_id === effectiveCandidateId)));
-      if (candUser) {
-        db.updateDoc('candidates', candUser.id, {
-          activeCertificationsCount: (candUser.activeCertificationsCount || 0) + 1,
-          upcomingExamsCount: (candUser.upcomingExamsCount || 0) + 1,
-        });
-      }
+      // Recompute candidate dashboard counts once (instead of duplicate +1 increments)
+      syncCandidateCounters(effectiveUid, effectiveCandidateId, effectiveEmail);
 
       // 4. Update Payment Record
       payment = db.updateDoc('payments', payment.id, {
@@ -1324,17 +1486,6 @@ export async function handleTestQrScan(req, res) {
         scheduleId,
         invoiceId,
       });
-
-      // Update candidate profile stats
-      if (effectiveUid) {
-        const candidateProfile = db.findOne('candidates', c => c.uid === effectiveUid);
-        if (candidateProfile) {
-          db.updateDoc('candidates', candidateProfile.id, {
-            activeCertificationsCount: (candidateProfile.activeCertificationsCount || 0) + 1,
-            upcomingExamsCount: (candidateProfile.upcomingExamsCount || 0) + 1,
-          });
-        }
-      }
 
       logAudit(
         req,

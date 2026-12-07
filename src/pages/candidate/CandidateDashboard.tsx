@@ -29,13 +29,28 @@ import {
   X,
 } from 'lucide-react';
 
+const safeReadArray = <T = any>(key: string): T[] => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+};
+
 export const CandidateDashboard: React.FC = () => {
-  const { user, candidate } = useAuth();
+  const { user, candidate, refreshUser } = useAuth();
   const navigate = useNavigate();
 
-  const [activeCertificates, setActiveCertificates] = useState<Certificate[]>([]);
-  const [upcomingExams, setUpcomingExams] = useState<ExamSchedule[]>([]);
-  const [completedExams, setCompletedExams] = useState<any[]>([]);
+  const [activeCertificates, setActiveCertificates] = useState<Certificate[]>(() => safeReadArray<Certificate>('aicqb_my_certs'));
+  const [upcomingExams, setUpcomingExams] = useState<ExamSchedule[]>(() => {
+    const u = safeReadArray<ExamSchedule>('aicqb_my_upcoming');
+    return u.length > 0 ? u : safeReadArray<ExamSchedule>('aicqb_my_schedules');
+  });
+  const [completedExams, setCompletedExams] = useState<any[]>(() => safeReadArray<any>('aicqb_my_completed'));
+  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_enrolled_cert_ids'));
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [loading, setLoading] = useState(false);
   const [showReferModal, setShowReferModal] = useState(false);
@@ -43,30 +58,118 @@ export const CandidateDashboard: React.FC = () => {
 
   useEffect(() => {
     loadDashboardData();
-  }, [user]);
+  }, [user?.id, user?.candidateId]);
 
-  const loadDashboardData = async () => {
+  useEffect(() => {
+    const onEnrolled = (evt: any) => {
+      const addedSchedule = evt?.detail?.schedule;
+      const certId = evt?.detail?.certificationId;
+      const certCode = evt?.detail?.certificationCode;
+      if (addedSchedule) {
+        setUpcomingExams((prev) => {
+          const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+          const filtered = prev.filter(
+            (u: any) =>
+              u.id !== addedSchedule.id &&
+              (!addedSchedule.certificationId || u.certificationId !== addedSchedule.certificationId) &&
+              (!addedSchedule.certificationCode || normC(u.certificationCode) !== normC(addedSchedule.certificationCode))
+          );
+          return [addedSchedule, ...filtered];
+        });
+      }
+      if (certId || certCode) {
+        setEnrolledCertIds((prev) => Array.from(new Set([...prev, certId, certCode].filter(Boolean) as string[])));
+      }
+      loadDashboardData(addedSchedule);
+    };
+
+    const onCompleted = (evt: any) => {
+      const cert = evt?.detail?.certificate;
+      const cId = evt?.detail?.certificationId;
+      const cCode = evt?.detail?.certificationCode;
+      if (cert) {
+        setActiveCertificates((prev) => {
+          const exists = prev.some((c) => c.certificateNo === cert.certificateNo);
+          return exists ? prev : [cert, ...prev];
+        });
+      }
+      if (cId || cCode) {
+        const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+        setUpcomingExams((prev) =>
+          prev.filter(
+            (u: any) =>
+              u.certificationId !== cId &&
+              (!cCode || normC(u.certificationCode) !== normC(cCode))
+          )
+        );
+        setEnrolledCertIds((prev) =>
+          prev.filter((id) => id !== cId && (!cCode || normC(id) !== normC(cCode)))
+        );
+      }
+      loadDashboardData();
+    };
+
+    window.addEventListener('aicqb:exam-enrolled', onEnrolled);
+    window.addEventListener('aicqb:exam-completed', onCompleted);
+    return () => {
+      window.removeEventListener('aicqb:exam-enrolled', onEnrolled);
+      window.removeEventListener('aicqb:exam-completed', onCompleted);
+    };
+  }, []);
+
+  const loadDashboardData = async (optimisticSchedule?: any) => {
     try {
-      const [certRes, examRes] = await Promise.all([
-        api.getMyCertificates().catch(() => ({ success: true, certificates: [] })),
-        api.getMySchedules().catch(() => ({ success: true, upcoming: [] })),
+      const [certRes, examRes, statusRes] = await Promise.all([
+        api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
+        api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [] })),
+        api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [], enrollments: [] })),
       ]);
 
       if (certRes?.success && Array.isArray(certRes.certificates)) {
         setActiveCertificates(certRes.certificates);
         try { localStorage.setItem('aicqb_my_certs', JSON.stringify(certRes.certificates)); } catch (_) { }
       }
-      const localUpcoming = (() => {
+
+      if (statusRes?.success) {
+        const freshCompleted = Array.isArray(statusRes.completedCertIds) ? statusRes.completedCertIds : [];
+        const freshEnrolled = Array.isArray(statusRes.enrolledCertIds)
+          ? statusRes.enrolledCertIds.filter((id: string) => !freshCompleted.includes(id))
+          : [];
+        setEnrolledCertIds(freshEnrolled);
         try {
-          const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-          const parsed = raw ? JSON.parse(raw) : [];
-          return Array.isArray(parsed) ? parsed : [];
-        } catch (_) { return []; }
+          localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(freshEnrolled));
+          localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(freshCompleted));
+          if (Array.isArray(statusRes.enrollments)) {
+            localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
+          }
+        } catch (_) { }
+      }
+
+      const localUpcoming = (() => {
+        const u = safeReadArray<ExamSchedule>('aicqb_my_upcoming');
+        return u.length > 0 ? u : safeReadArray<ExamSchedule>('aicqb_my_schedules');
       })();
 
-      if (examRes.success) {
-        const freshUpcoming = Array.isArray(examRes.upcoming) ? examRes.upcoming : [];
+      if (examRes?.success) {
+        const freshUpcoming = Array.isArray(examRes.upcoming) ? [...examRes.upcoming] : [];
         const freshCompleted = Array.isArray((examRes as any).completed) ? (examRes as any).completed : [];
+        if (optimisticSchedule) {
+          const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+          const alreadyUp = freshUpcoming.some(
+            (u: any) =>
+              u.id === optimisticSchedule.id ||
+              (optimisticSchedule.certificationId && u.certificationId === optimisticSchedule.certificationId) ||
+              (optimisticSchedule.certificationCode && normC(u.certificationCode) === normC(optimisticSchedule.certificationCode))
+          );
+          const alreadyDone = freshCompleted.some(
+            (c: any) =>
+              (optimisticSchedule.certificationId && c.certificationId === optimisticSchedule.certificationId) ||
+              (optimisticSchedule.certificationCode && normC(c.certificationCode) === normC(optimisticSchedule.certificationCode))
+          );
+          if (!alreadyUp && !alreadyDone) {
+            freshUpcoming.unshift(optimisticSchedule);
+          }
+        }
         setUpcomingExams(freshUpcoming);
         setCompletedExams(freshCompleted);
         try {
@@ -77,6 +180,7 @@ export const CandidateDashboard: React.FC = () => {
       } else if (localUpcoming.length > 0) {
         setUpcomingExams(localUpcoming);
       }
+      refreshUser().catch(() => { });
     } catch (err) {
       console.error('Failed to load candidate dashboard:', err);
     } finally {
@@ -87,7 +191,25 @@ export const CandidateDashboard: React.FC = () => {
   const displayName = user?.fullName || candidate?.fullName || 'Candidate';
   const candidateId = user?.candidateId || candidate?.candidateId || '';
   const rewardPoints = candidate?.rewardPoints ?? 0;
-  const activeCertsCount = upcomingExams.length;
+  const activeEnrollmentsCount = (() => {
+    const enrs = safeReadArray<any>('aicqb_my_enrollments');
+    const keys = new Set<string>();
+    const compSet = new Set(
+      activeCertificates.map((c) => c.certificationId || (c.certificationCode || '').replace(/®/g, '').trim().toLowerCase()).filter(Boolean)
+    );
+    enrs.forEach((e: any) => {
+      const st = String(e?.status || '').toLowerCase();
+      const cKey = e?.certificationId || (e?.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
+      if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || (cKey && compSet.has(cKey))) return;
+      if (cKey) keys.add(cKey);
+    });
+    upcomingExams.forEach((u: any) => {
+      const cKey = u?.certificationId || (u?.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
+      if (cKey) keys.add(cKey);
+    });
+    return keys.size;
+  })();
+  const activeCertsCount = Math.max(upcomingExams.length, activeEnrollmentsCount);
   const upcomingCount = upcomingExams.length;
   const earnedCertsCount = activeCertificates.length;
 
@@ -241,7 +363,7 @@ export const CandidateDashboard: React.FC = () => {
               <span className="text-[15px] font-bold text-[#10264B]">Your Progress</span>
             </div>
             <span className="text-xs font-medium text-gray-500">
-              {earnedCertsCount} of 3 Certifications Completed
+              {earnedCertsCount} of {totalTracked} Certifications Completed
             </span>
           </div>
 

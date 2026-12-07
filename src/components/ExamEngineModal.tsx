@@ -639,11 +639,22 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
             if (res.results.certificate) {
               const currentCerts = JSON.parse(localStorage.getItem('aicqb_my_certs') || '[]');
-              const exists = currentCerts.some((c: any) => c.certificateNo === res.results.certificate.certificateNo);
+              const exists = Array.isArray(currentCerts) && currentCerts.some((c: any) => c.certificateNo === res.results.certificate.certificateNo);
               if (!exists) {
-                localStorage.setItem('aicqb_my_certs', JSON.stringify([res.results.certificate, ...currentCerts]));
+                localStorage.setItem('aicqb_my_certs', JSON.stringify([res.results.certificate, ...(Array.isArray(currentCerts) ? currentCerts : [])]));
               }
             }
+
+            window.dispatchEvent(
+              new CustomEvent('aicqb:exam-completed', {
+                detail: {
+                  certificationId: certId,
+                  certificationCode: certCodeVal,
+                  certificate: res.results.certificate,
+                  results: res.results,
+                },
+              })
+            );
           } catch (_) { }
         }
       } else {

@@ -11,7 +11,8 @@ export const CandidatePayments: React.FC = () => {
   const [payments, setPayments] = useState<Payment[]>(() => {
     try {
       const p = localStorage.getItem('aicqb_my_payments');
-      return p ? JSON.parse(p) : [];
+      const parsed = p ? JSON.parse(p) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch (_) {
       return [];
     }
@@ -27,10 +28,23 @@ export const CandidatePayments: React.FC = () => {
     }
   }, [candidateId]);
 
+  useEffect(() => {
+    const onEnrolled = (evt: any) => {
+      const newPay = evt?.detail?.payment;
+      if (newPay) {
+        const pId = newPay.id || newPay.paymentId;
+        setPayments((prev) => [newPay, ...prev.filter((p) => p.id !== pId && p.paymentId !== pId)]);
+      }
+      if (candidateId) loadPayments();
+    };
+    window.addEventListener('aicqb:exam-enrolled', onEnrolled);
+    return () => window.removeEventListener('aicqb:exam-enrolled', onEnrolled);
+  }, [candidateId]);
+
   const loadPayments = async () => {
     try {
       const res = await api.getCandidatePayments(candidateId);
-      if (res.success && res.payments) {
+      if (res?.success && Array.isArray(res.payments)) {
         setPayments(res.payments);
         try { localStorage.setItem('aicqb_my_payments', JSON.stringify(res.payments)); } catch (_) { }
       }

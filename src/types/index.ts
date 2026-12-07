@@ -31,6 +31,7 @@ export interface CandidateProfile {
   address: string;
   gender: string;
   dateOfBirth: string;
+  panNumber?: string;
   aboutMe: string;
   profileCompletion: number;
   emailVerified: boolean;

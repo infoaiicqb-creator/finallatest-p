@@ -37,9 +37,11 @@ export const CandidateProfile: React.FC = () => {
   const [dateOfBirth, setDateOfBirth] = useState(candidate?.dateOfBirth || '');
   const [gender, setGender] = useState(candidate?.gender || '');
   const [country, setCountry] = useState(candidate?.country || '');
+  const [panNumber, setPanNumber] = useState(candidate?.panNumber || '');
   const [address, setAddress] = useState(candidate?.address || '');
   const [aboutMe, setAboutMe] = useState(candidate?.aboutMe || '');
   const [organization, setOrganization] = useState(candidate?.organization || (user as any)?.organization || '');
+  const [formError, setFormError] = useState('');
 
   const candidateId = candidate?.candidateId || user?.candidateId || '';
   const email = candidate?.email || user?.email || '';
@@ -51,6 +53,7 @@ export const CandidateProfile: React.FC = () => {
       fullName,
       phoneNumber,
       country,
+      panNumber,
       address,
       gender && gender !== 'Not specified' ? gender : '',
       dateOfBirth,
@@ -69,9 +72,10 @@ export const CandidateProfile: React.FC = () => {
     if (candidate) {
       if (candidate.fullName) setFullName(candidate.fullName);
       if (candidate.phoneNumber) setPhoneNumber(candidate.phoneNumber);
-      if (candidate.dateOfBirth) setDateOfBirth(candidate.dateOfBirth);
+      if (candidate.dateOfBirth !== undefined) setDateOfBirth(candidate.dateOfBirth || '');
       if (candidate.gender) setGender(candidate.gender);
       if (candidate.country) setCountry(candidate.country);
+      if (candidate.panNumber !== undefined) setPanNumber(candidate.panNumber || '');
       if (candidate.address) setAddress(candidate.address);
       if (candidate.aboutMe) setAboutMe(candidate.aboutMe);
       if (candidate.organization) setOrganization(candidate.organization);
@@ -89,12 +93,20 @@ export const CandidateProfile: React.FC = () => {
   };
 
   const openEditModal = (section: 'all' | 'personal' | 'contact' | 'professional' = 'all') => {
+    setFormError('');
     setActiveSection(section);
     setShowEditModal(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+    const cleanPan = panNumber.trim().toUpperCase();
+    if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      setFormError('Please enter a valid 10-character PAN number (e.g. ABCDE1234F).');
+      return;
+    }
+
     try {
       setLoading(true);
       const res = await api.updateProfile({
@@ -103,19 +115,21 @@ export const CandidateProfile: React.FC = () => {
         dateOfBirth: dateOfBirth.trim(),
         gender,
         country: country.trim(),
+        panNumber: cleanPan,
         address: address.trim(),
         aboutMe: aboutMe.trim(),
         organization: organization.trim(),
       });
 
       if (res.success) {
+        setPanNumber(cleanPan);
         updateCandidateState(res.candidate);
         setSuccessMsg('Profile updated successfully!');
         setShowEditModal(false);
         setTimeout(() => setSuccessMsg(''), 4000);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to update profile.');
+      setFormError(err.message || 'Failed to update profile.');
     } finally {
       setLoading(false);
     }
@@ -254,6 +268,13 @@ export const CandidateProfile: React.FC = () => {
                 <span className="text-gray-400 block font-medium">Country</span>
                 <span className="font-bold text-[#10264B] text-sm sm:text-base">{country || 'India'}</span>
               </div>
+
+              <div className="space-y-1">
+                <span className="text-gray-400 block font-medium">PAN Number</span>
+                <span className="font-bold text-[#10264B] text-sm sm:text-base font-mono tracking-wide">
+                  {panNumber || <span className="text-gray-400 italic font-normal font-sans tracking-normal">Not provided</span>}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -389,6 +410,11 @@ export const CandidateProfile: React.FC = () => {
 
             {/* Modal Form */}
             <form onSubmit={handleSave} className="p-6 sm:p-8 space-y-5 text-xs sm:text-sm">
+              {formError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Full Name */}
                 <div className="space-y-1">
@@ -429,10 +455,11 @@ export const CandidateProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="block font-semibold text-gray-700">Gender</label>
                   <select
-                    value={gender}
+                    value={gender || 'Not specified'}
                     onChange={(e) => setGender(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#F47716] focus:bg-white focus:outline-none transition-all font-medium text-gray-800"
                   >
+                    <option value="Not specified">Not specified</option>
                     <option value="Male">Male</option>
                     <option value="Female">Female</option>
                     <option value="Other">Other</option>
@@ -448,6 +475,21 @@ export const CandidateProfile: React.FC = () => {
                     value={country}
                     onChange={(e) => setCountry(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#F47716] focus:bg-white focus:outline-none transition-all"
+                  />
+                </div>
+
+                {/* PAN Number */}
+                <div className="space-y-1">
+                  <label className="block font-semibold text-gray-700">
+                    PAN Number <span className="text-gray-400 font-normal">(e.g. ABCDE1234F)</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    placeholder="ABCDE1234F"
+                    value={panNumber}
+                    onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#F47716] focus:bg-white focus:outline-none transition-all font-mono uppercase tracking-wider"
                   />
                 </div>
 

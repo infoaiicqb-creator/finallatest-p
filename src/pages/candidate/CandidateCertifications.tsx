@@ -63,6 +63,29 @@ export const CandidateCertifications: React.FC = () => {
     loadData();
   }, [searchTerm, selectedDomain]);
 
+  useEffect(() => {
+    const syncPortal = (evt: any) => {
+      const cId = evt?.detail?.certificationId;
+      const cCode = evt?.detail?.certificationCode;
+      if (evt?.type === 'aicqb:exam-enrolled' && (cId || cCode)) {
+        setEnrolledCertIds((prev) => Array.from(new Set([...prev, cId, cCode].filter(Boolean) as string[])));
+        if (evt?.detail?.enrollment) {
+          setCandidateEnrollments((prev) => [
+            evt.detail.enrollment,
+            ...prev.filter((e) => e.certificationId !== cId),
+          ]);
+        }
+      }
+      loadData();
+    };
+    window.addEventListener('aicqb:exam-enrolled', syncPortal);
+    window.addEventListener('aicqb:exam-completed', syncPortal);
+    return () => {
+      window.removeEventListener('aicqb:exam-enrolled', syncPortal);
+      window.removeEventListener('aicqb:exam-completed', syncPortal);
+    };
+  }, []);
+
   const loadData = async () => {
     try {
       if (certifications.length === 0) setLoading(true);

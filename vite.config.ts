@@ -3,6 +3,11 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __APP_BUILD_VERSION__: JSON.stringify(
+      (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 12) || Date.now().toString(36)
+    ),
+  },
   build: {
     target: 'es2020',
     cssCodeSplit: true,

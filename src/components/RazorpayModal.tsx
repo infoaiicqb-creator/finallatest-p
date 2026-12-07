@@ -235,12 +235,23 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       localStorage.setItem('aicqb_my_upcoming', JSON.stringify(mergedList));
       localStorage.setItem('aicqb_my_schedules', JSON.stringify(mergedList));
 
-      // Notify My Exams, Dashboard & Certifications immediately so the exam appears with zero refresh!
+      if (resData?.payment) {
+        const rawPays = localStorage.getItem('aicqb_my_payments');
+        const payList = rawPays ? JSON.parse(rawPays) : [];
+        const safePays = Array.isArray(payList) ? payList : [];
+        const pId = resData.payment.id || resData.payment.paymentId;
+        const filteredPays = safePays.filter((p: any) => p && (p.id !== pId && p.paymentId !== pId));
+        localStorage.setItem('aicqb_my_payments', JSON.stringify([resData.payment, ...filteredPays]));
+      }
+
+      // Notify My Exams, Dashboard, Certifications, Certificates & Payments immediately so everything updates with zero refresh
       window.dispatchEvent(
         new CustomEvent('aicqb:exam-enrolled', {
           detail: {
             schedule: scheduleToStore,
             enrollment: resData?.enrollment,
+            payment: resData?.payment,
+            counts: resData?.counts,
             certificationId,
             certificationCode: displayCertCode,
           },

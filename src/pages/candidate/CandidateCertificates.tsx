@@ -8,8 +8,20 @@ import { Award, Download, Share2, Eye, CheckCircle2, ShieldCheck, Loader2, Chevr
 
 export const CandidateCertificates: React.FC = () => {
   const { user, candidate } = useAuth();
-  const [certificates, setCertificates] = useState<Certificate[]>([]);
-  const [enrolledExams, setEnrolledExams] = useState<any[]>([]);
+  const [certificates, setCertificates] = useState<Certificate[]>(() => {
+    try {
+      const raw = localStorage.getItem('aicqb_my_certs');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) { return []; }
+  });
+  const [enrolledExams, setEnrolledExams] = useState<any[]>(() => {
+    try {
+      const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) { return []; }
+  });
   const [loading, setLoading] = useState(false);
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [activeTab, setActiveTab] = useState<'earned' | 'progress'>('earned');
@@ -19,7 +31,17 @@ export const CandidateCertificates: React.FC = () => {
 
   useEffect(() => {
     loadCertificates();
-  }, [user]);
+  }, [user?.id, user?.candidateId]);
+
+  useEffect(() => {
+    const onPortalUpdate = () => loadCertificates();
+    window.addEventListener('aicqb:exam-enrolled', onPortalUpdate);
+    window.addEventListener('aicqb:exam-completed', onPortalUpdate);
+    return () => {
+      window.removeEventListener('aicqb:exam-enrolled', onPortalUpdate);
+      window.removeEventListener('aicqb:exam-completed', onPortalUpdate);
+    };
+  }, []);
 
   const loadCertificates = async () => {
     try {
@@ -28,31 +50,21 @@ export const CandidateCertificates: React.FC = () => {
         api.getMySchedules().catch(() => ({ success: false, upcoming: [] })),
       ]);
 
-      if (resCert.success && resCert.certificates) {
+      if (resCert?.success && Array.isArray(resCert.certificates)) {
         setCertificates(resCert.certificates);
         try { localStorage.setItem('aicqb_my_certs', JSON.stringify(resCert.certificates)); } catch (_) { }
       }
       const localUpcoming = (() => {
         try {
           const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-          return raw ? JSON.parse(raw) : [];
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
         } catch (_) { return []; }
       })();
 
-      if (resSched.success && resSched.upcoming) {
-        const mergedUpcoming = [...resSched.upcoming];
-        localUpcoming.forEach((lu: any) => {
-          const alreadyIn = mergedUpcoming.some(
-            (u) => (lu.certificationId && u.certificationId === lu.certificationId) ||
-                   (lu.certificationCode && u.certificationCode === lu.certificationCode) ||
-                   (lu.id && u.id === lu.id)
-          );
-          if (!alreadyIn) {
-            mergedUpcoming.push(lu);
-          }
-        });
-        setEnrolledExams(mergedUpcoming);
-        try { localStorage.setItem('aicqb_my_schedules', JSON.stringify(mergedUpcoming)); } catch (_) { }
+      if (resSched?.success && Array.isArray(resSched.upcoming)) {
+        setEnrolledExams(resSched.upcoming);
+        try { localStorage.setItem('aicqb_my_schedules', JSON.stringify(resSched.upcoming)); } catch (_) { }
       } else if (localUpcoming.length > 0) {
         setEnrolledExams(localUpcoming);
       }

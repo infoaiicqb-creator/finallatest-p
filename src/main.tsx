@@ -6,6 +6,42 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import './index.css';
 
+// Invalidate outdated cached candidate/catalog localStorage when a new deployment build is served
+// (preserves active authentication credentials and avoids touching immutable static assets)
+try {
+  const APP_VERSION_KEY = 'aicqb_app_version';
+  const currentBuildVersion = typeof __APP_BUILD_VERSION__ !== 'undefined' ? __APP_BUILD_VERSION__ : 'dev';
+  const previousBuildVersion = localStorage.getItem(APP_VERSION_KEY);
+  if (previousBuildVersion && previousBuildVersion !== currentBuildVersion) {
+    [
+      'aicqb_all_certifications',
+      'aicqb_enrolled_cert_ids',
+      'aicqb_completed_cert_ids',
+      'aicqb_my_certs',
+      'aicqb_my_schedules',
+      'aicqb_my_enrollments',
+      'aicqb_my_upcoming',
+      'aicqb_my_completed',
+      'aicqb_my_exams',
+      'aicqb_my_all_exams',
+      'aicqb_my_payments',
+    ].forEach((k) => localStorage.removeItem(k));
+
+    // Clean up any legacy Service Worker / runtime CacheStorage entries from prior builds
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations?.().then((regs) => {
+        regs.forEach((r) => r.unregister().catch(() => {}));
+      }).catch(() => {});
+    }
+    if ('caches' in window) {
+      caches.keys().then((names) => {
+        names.forEach((n) => caches.delete(n).catch(() => {}));
+      }).catch(() => {});
+    }
+  }
+  localStorage.setItem(APP_VERSION_KEY, currentBuildVersion);
+} catch (_) { }
+
 // Automatically upgrade production HTTP requests to HTTPS (preserving local development on localhost/LAN)
 if (typeof window !== 'undefined' && window.location.protocol === 'http:') {
   const host = window.location.hostname;

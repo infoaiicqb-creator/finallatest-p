@@ -154,6 +154,15 @@ const createApiRouter = () => {
   return router;
 };
 
+// Disable HTTP caching for all dynamic API endpoints so candidate dashboards & payments stay fresh
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+  next();
+});
+
 app.use('/api', createApiRouter());
 
 const strippedApiRouter = createApiRouter();
@@ -165,6 +174,9 @@ app.use((req, res, next) => {
       return next();
     }
   }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   return strippedApiRouter(req, res, next);
 });
 
@@ -190,7 +202,9 @@ app.use((req, res, next) => {
         } else if (/\.(png|jpe?g|webp|svg|ico|woff2?)$/i.test(filePath)) {
           resObj.setHeader('Cache-Control', 'public, max-age=86400');
         } else if (filePath.endsWith('index.html')) {
-          resObj.setHeader('Cache-Control', 'no-cache');
+          resObj.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          resObj.setHeader('Pragma', 'no-cache');
+          resObj.setHeader('Expires', '0');
         }
       },
     })(req, res, next);

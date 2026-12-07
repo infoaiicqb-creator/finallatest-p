@@ -228,6 +228,7 @@ export async function register(req, res) {
       address: '',
       gender: 'Not specified',
       dateOfBirth: '',
+      panNumber: '',
       aboutMe: '',
       profileCompletion: 45,
       emailVerified: true,
@@ -485,6 +486,7 @@ export async function syncFirebaseSession(req, res) {
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
+        panNumber: '',
         aboutMe: '',
         profileCompletion: 45,
         emailVerified: Boolean(user.emailVerified),
@@ -725,6 +727,7 @@ export async function getMe(req, res) {
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
+        panNumber: '',
         aboutMe: '',
         profileCompletion: 45,
         emailVerified: user.emailVerified || false,
@@ -761,26 +764,36 @@ export async function getMe(req, res) {
 
 export async function updateProfile(req, res) {
   try {
-    const { fullName, phoneNumber, country, address, gender, dateOfBirth, aboutMe, organization, designation, preferences } = req.body;
+    const { fullName, phoneNumber, country, address, gender, dateOfBirth, panNumber, aboutMe, organization, designation, preferences } = req.body;
     const uid = req.user.uid;
+    const cleanPan = panNumber !== undefined ? String(panNumber).trim().toUpperCase() : undefined;
+
+    if (cleanPan) {
+      const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+      if (!panRegex.test(cleanPan)) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid 10-character PAN number (e.g. ABCDE1234F).' });
+      }
+    }
 
     const userUpdates = {};
     if (fullName) userUpdates.fullName = fullName.trim();
     if (phoneNumber) userUpdates.phoneNumber = phoneNumber.trim();
     if (organization !== undefined) userUpdates.organization = organization.trim();
+    if (cleanPan !== undefined) userUpdates.panNumber = cleanPan;
     if (preferences !== undefined) userUpdates.preferences = preferences;
 
     db.updateDoc('users', uid, userUpdates);
 
     // Calculate profile completion
     let filledFields = 0;
-    const totalFields = 7;
+    const totalFields = 8;
     if (fullName) filledFields++;
     if (phoneNumber) filledFields++;
     if (country) filledFields++;
     if (address) filledFields++;
     if (gender && gender !== 'Not specified') filledFields++;
     if (dateOfBirth) filledFields++;
+    if (cleanPan) filledFields++;
     if (aboutMe) filledFields++;
 
     const profileCompletion = Math.min(100, Math.round((filledFields / totalFields) * 100));
@@ -791,7 +804,8 @@ export async function updateProfile(req, res) {
       ...(country && { country: country.trim() }),
       ...(address && { address: address.trim() }),
       ...(gender && { gender: gender.trim() }),
-      ...(dateOfBirth && { dateOfBirth: dateOfBirth.trim() }),
+      ...(dateOfBirth !== undefined && { dateOfBirth: String(dateOfBirth).trim() }),
+      ...(cleanPan !== undefined && { panNumber: cleanPan }),
       ...(aboutMe && { aboutMe: aboutMe.trim() }),
       ...(organization !== undefined && { organization: organization.trim() }),
       ...(designation !== undefined && { designation: designation.trim() }),
@@ -875,6 +889,7 @@ export async function googleLogin(req, res) {
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
+        panNumber: '',
         aboutMe: '',
         photoUrl: photoUrl || '',
         profileCompletion: 60,

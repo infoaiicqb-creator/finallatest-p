@@ -89,6 +89,7 @@ export const clearCandidateStorage = () => {
       'aicqb_my_completed',
       'aicqb_my_exams',
       'aicqb_my_all_exams',
+      'aicqb_my_payments',
       'aicqb_all_certifications',
     ];
     keysToRemove.forEach((k) => localStorage.removeItem(k));
@@ -314,7 +315,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
+    const onPortalSync = () => {
+      clearApiCache();
+      if (getAuthToken()) {
+        refreshUser(true);
+      }
+    };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('aicqb:exam-enrolled', onPortalSync);
+    window.addEventListener('aicqb:exam-completed', onPortalSync);
     maybeProactiveRefresh();
 
     // Fast session restoration via Firebase authStateReady ONLY when active token is a matching Firebase token
@@ -377,6 +387,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isMounted = false;
       registerTokenRefresher(null);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('aicqb:exam-enrolled', onPortalSync);
+      window.removeEventListener('aicqb:exam-completed', onPortalSync);
       unsubscribe();
     };
   }, [performSilentTokenRefresh]);
@@ -1013,10 +1025,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateCandidateState = (data: Partial<CandidateProfile>) => {
-    if (candidate) {
-      const updated = { ...candidate, ...data };
-      setCandidate(updated);
-      localStorage.setItem('aicqb_candidate', JSON.stringify(updated));
+    const updated = { ...(candidate || ({} as CandidateProfile)), ...data } as CandidateProfile;
+    setCandidate(updated);
+    try { localStorage.setItem('aicqb_candidate', JSON.stringify(updated)); } catch (_) { }
+    if (user && (data.fullName || data.phoneNumber)) {
+      const updatedUser = {
+        ...user,
+        ...(data.fullName ? { fullName: data.fullName } : {}),
+        ...(data.phoneNumber ? { phoneNumber: data.phoneNumber } : {}),
+      };
+      setUser(updatedUser);
+      try { localStorage.setItem('aicqb_user', JSON.stringify(updatedUser)); } catch (_) { }
     }
   };
 
