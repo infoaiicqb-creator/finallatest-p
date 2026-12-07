@@ -1,0 +1,35 @@
+[
+  {
+    "id": "lvl_fnd",
+    "levelId": "lvl_fnd",
+    "name": "Foundation Level",
+    "levelCode": "FND",
+    "description": "Introductory principles, foundational taxonomy, and core domain definitions.",
+    "defaultExamFeeINR": 1,
+    "status": "Active",
+    "createdAt": "2026-01-15T10:00:00.000Z",
+    "updatedAt": "2026-01-15T10:00:00.000Z"
+  },
+  {
+    "id": "lvl_prf",
+    "levelId": "lvl_prf",
+    "name": "Professional Level",
+    "levelCode": "PRF",
+    "description": "Comprehensive practitioner expertise, architecture validation, and applied design.",
+    "defaultExamFeeINR": 1,
+    "status": "Active",
+    "createdAt": "2026-01-15T10:00:00.000Z",
+    "updatedAt": "2026-01-15T10:00:00.000Z"
+  },
+  {
+    "id": "lvl_exp",
+    "levelId": "lvl_exp",
+    "name": "Expert Level",
+    "levelCode": "EXP",
+    "description": "Complex enterprise workflows, scalability, optimization, and team leadership.",
+    "defaultExamFeeINR": 1,
+    "status": "Active",
+    "createdAt": "2026-01-15T10:00:00.000Z",
+    "updatedAt": "2026-01-15T10:00:00.000Z"
+  }
+]

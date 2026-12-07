@@ -1,0 +1,186 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --primary-navy: #10264B;
+  --primary-orange: #F47716;
+  --bg-light: #F7F9FC;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  background-color: #F7F9FC;
+  color: #0B1B36;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: rgba(16, 38, 75, 0.5);
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: #27477d;
+  border-radius: 4px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: #F47716;
+}
+
+/* Hide scrollbars cleanly where horizontal touch-scroll is used */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Certificate fonts */
+.font-cinzel {
+  font-family: 'Cinzel', serif;
+}
+.font-playfair {
+  font-family: 'Playfair Display', Georgia, serif;
+}
+.font-baskerville {
+  font-family: 'Libre Baskerville', Georgia, serif;
+}
+.font-signature {
+  font-family: 'Great Vibes', cursive;
+}
+.font-montserrat {
+  font-family: 'Montserrat', sans-serif;
+}
+
+/* Home Hero & Portal Premium Animations */
+@keyframes heroFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes heroFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-12px);
+  }
+}
+
+@keyframes pulseGlow {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes mapBreath {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes gradientShift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes btnShine {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  45%, 100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+.animate-hero-1 {
+  animation: heroFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+.animate-hero-2 {
+  animation: heroFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+}
+.animate-hero-3 {
+  animation: heroFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.28s both;
+}
+.animate-hero-4 {
+  animation: heroFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.4s both;
+}
+.animate-hero-5 {
+  animation: heroFadeUp 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.52s both;
+}
+.animate-hero-float {
+  animation: heroFloat 5.5s ease-in-out infinite;
+}
+.animate-hero-float-slow {
+  animation: heroFloat 6.8s ease-in-out infinite;
+}
+.animate-pulse-glow {
+  animation: pulseGlow 4.2s ease-in-out infinite;
+}
+.animate-map-breath {
+  animation: mapBreath 18s ease-in-out infinite;
+}
+.animate-gradient-text {
+  background-size: 200% auto;
+  animation: gradientShift 4.5s ease-in-out infinite;
+}
+.animate-btn-shine {
+  animation: btnShine 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hero-1,
+  .animate-hero-2,
+  .animate-hero-3,
+  .animate-hero-4,
+  .animate-hero-5,
+  .animate-hero-float,
+  .animate-hero-float-slow,
+  .animate-pulse-glow,
+  .animate-map-breath,
+  .animate-gradient-text,
+  .animate-btn-shine {
+    animation: none !important;
+  }
+}
+

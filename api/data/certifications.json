@@ -1,0 +1,204 @@
+[
+  {
+    "id": "cert_aiicqb_st_cp_001",
+    "certificationId": "cert_aiicqb_st_cp_001",
+    "certificationCode": "AIICQB-ST-CP-001",
+    "name": "AIICQB-Playwright Automation Testing",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "code": "AIICQB-ST-CP-001",
+    "domain": "Software Testing & Quality Engineering",
+    "domainId": "dom_software_testing",
+    "domainCode": "ST",
+    "level": "Professional Level",
+    "levelId": "lvl_prf",
+    "description": "Industry-focused certification in Playwright Automation Testing with AI-powered testing concepts.",
+    "learningObjectives": [
+      "Core conceptual mastery",
+      "Practical applied assessment"
+    ],
+    "syllabus": [
+      {
+        "title": "Module 1: Principles & Fundamentals",
+        "hours": 10,
+        "topics": [
+          "Overview",
+          "Architecture"
+        ]
+      },
+      {
+        "title": "Module 2: Advanced Implementation",
+        "hours": 15,
+        "topics": [
+          "Hands-on",
+          "Case Studies"
+        ]
+      }
+    ],
+    "eligibility": "Basic knowledge of Testing, JavaScript/TypeScript and Web Applications.",
+    "eligibilityCriteria": "Basic knowledge of Testing, JavaScript/TypeScript and Web Applications.",
+    "examPattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
+    "examFee": 1,
+    "examFeeINR": 1,
+    "examFeeUSD": 0.01,
+    "exchangeRate": 85,
+    "exchangeRateSnapshot": 85,
+    "currency": "INR",
+    "duration": "90 Minutes",
+    "examDuration": 90,
+    "durationUnit": "Minutes",
+    "passingCriteria": 70,
+    "passingThreshold": 70,
+    "validityYears": 3,
+    "version": "2026.1",
+    "status": "Active",
+    "certificationStatus": "Active",
+    "availableLevels": [
+      "Foundation Level",
+      "Professional Level",
+      "Expert Level"
+    ],
+    "levels": [
+      {
+        "id": "lvl_st_1",
+        "levelName": "Foundation Level",
+        "levelCode": "AT-FL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 90,
+        "passingThreshold": 70,
+        "examFee": 1,
+        "taxPercentage": 0
+      },
+      {
+        "id": "lvl_st_2",
+        "levelName": "Professional Level",
+        "levelCode": "AT-PL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 120,
+        "passingThreshold": 70,
+        "examFee": 1,
+        "taxPercentage": 0
+      },
+      {
+        "id": "lvl_st_3",
+        "levelName": "Expert Level",
+        "levelCode": "AT-EL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 150,
+        "passingThreshold": 75,
+        "examFee": 1,
+        "taxPercentage": 0
+      }
+    ],
+    "isDeleted": false,
+    "tags": [],
+    "enrolledCount": 3,
+    "createdBy": "admin@aicqb.org",
+    "updatedBy": "admin@aicqb.org",
+    "createdAt": "2026-11-27T18:14:21.959Z",
+    "updatedAt": "2026-12-07T05:15:17.185Z"
+  },
+  {
+    "id": "cert_aiicqb_wd_cp_001",
+    "certificationId": "cert_aiicqb_wd_cp_001",
+    "certificationCode": "AIICQB-JD-CP-001",
+    "name": "AIICQB Java Developer",
+    "certificationName": "AIICQB Java Developer",
+    "code": "AIICQB-JD-CP-001",
+    "domain": "Web Development",
+    "domainId": "dom_web_dev",
+    "domainCode": "WD",
+    "level": "Foundation Level",
+    "levelId": "lvl_fnd",
+    "description": "Comprehensive enterprise Java engineering and microservices certification.",
+    "learningObjectives": [
+      "Core conceptual mastery",
+      "Practical applied assessment"
+    ],
+    "syllabus": [
+      {
+        "title": "Module 1: Principles & Fundamentals",
+        "hours": 10,
+        "topics": [
+          "Overview",
+          "Architecture"
+        ]
+      },
+      {
+        "title": "Module 2: Advanced Implementation",
+        "hours": 15,
+        "topics": [
+          "Hands-on",
+          "Case Studies"
+        ]
+      }
+    ],
+    "eligibility": "Open to professionals, students, QA analysts, and software practitioners worldwide.",
+    "eligibilityCriteria": "Open to professionals, students, QA analysts, and software practitioners worldwide.",
+    "examPattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
+    "examFee": 1,
+    "examFeeINR": 1,
+    "examFeeUSD": 0.01,
+    "exchangeRate": 85,
+    "exchangeRateSnapshot": 85,
+    "currency": "INR",
+    "duration": "90 Minutes",
+    "examDuration": 90,
+    "durationUnit": "Minutes",
+    "passingCriteria": 70,
+    "passingThreshold": 70,
+    "validityYears": 3,
+    "version": "2026.1",
+    "status": "Active",
+    "certificationStatus": "Active",
+    "availableLevels": [
+      "Foundation Level",
+      "Professional Level",
+      "Expert Level"
+    ],
+    "levels": [
+      {
+        "id": "lvl_jd_1",
+        "levelName": "Foundation Level",
+        "levelCode": "JD-FL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 90,
+        "passingThreshold": 70,
+        "examFee": 1,
+        "taxPercentage": 0
+      },
+      {
+        "id": "lvl_jd_2",
+        "levelName": "Professional Level",
+        "levelCode": "JD-PL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 120,
+        "passingThreshold": 70,
+        "examFee": 1,
+        "taxPercentage": 0
+      },
+      {
+        "id": "lvl_jd_3",
+        "levelName": "Expert Level",
+        "levelCode": "JD-EL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 150,
+        "passingThreshold": 75,
+        "examFee": 1,
+        "taxPercentage": 0
+      }
+    ],
+    "isDeleted": false,
+    "tags": [],
+    "enrolledCount": 1,
+    "createdBy": "admin@aicqb.org",
+    "updatedBy": "admin@aicqb.org",
+    "createdAt": "2026-11-28T16:18:41.519Z",
+    "updatedAt": "2026-12-04T10:14:11.342Z"
+  }
+]

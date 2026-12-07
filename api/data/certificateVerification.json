@@ -1,0 +1,94 @@
+[
+  {
+    "certificateNo": "AIICQB-AT-PRF-2026-000001",
+    "candidateName": "Pooja Patil",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedCount": 0,
+    "createdAt": "2026-12-04T17:39:06.584Z",
+    "id": "certificateVerification_1796405946585_bksv4",
+    "updatedAt": "2026-12-04T17:39:06.585Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-EXP-2026-000002",
+    "candidateName": "pushpak wani",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedCount": 0,
+    "createdAt": "2026-12-07T05:40:48.422Z",
+    "id": "certificateVerification_1796622048433_g87hd",
+    "updatedAt": "2026-12-07T05:40:48.433Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-PRF-2026-000003",
+    "candidateName": "pushpak wani",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedCount": 0,
+    "createdAt": "2026-12-07T05:41:09.144Z",
+    "id": "certificateVerification_1796622069147_d3yra",
+    "updatedAt": "2026-12-07T05:41:09.147Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-EXP-2026-000002",
+    "candidateName": "pushpak wani",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedAt": "2026-12-07T06:28:33.963Z",
+    "ipAddress": "::1",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "isValid": true,
+    "status": "Valid Record",
+    "id": "certificateVerification_1796624913964_0pkr3",
+    "createdAt": "2026-12-07T06:28:33.965Z",
+    "updatedAt": "2026-12-07T06:28:33.965Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-EXP-2026-000002",
+    "candidateName": "pushpak wani",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedAt": "2026-12-07T06:28:39.999Z",
+    "ipAddress": "::1",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "isValid": true,
+    "status": "Valid Record",
+    "id": "certificateVerification_1796624920000_5lk02",
+    "createdAt": "2026-12-07T06:28:40.000Z",
+    "updatedAt": "2026-12-07T06:28:40.000Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-EXP-2026-000002",
+    "candidateName": "pushpak wani",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedAt": "2026-12-07T06:28:53.421Z",
+    "ipAddress": "::1",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "isValid": true,
+    "status": "Valid Record",
+    "id": "certificateVerification_1796624933421_kpwbx",
+    "createdAt": "2026-12-07T06:28:53.421Z",
+    "updatedAt": "2026-12-07T06:28:53.421Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-PRF-2026-000001",
+    "candidateName": "Pooja Patil",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedAt": "2026-12-07T06:29:09.470Z",
+    "ipAddress": "::1",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "isValid": true,
+    "status": "Valid Record",
+    "id": "certificateVerification_1796624949470_brqtf",
+    "createdAt": "2026-12-07T06:29:09.470Z",
+    "updatedAt": "2026-12-07T06:29:09.470Z"
+  },
+  {
+    "certificateNo": "AIICQB-AT-PRF-2026-000001",
+    "candidateName": "Pooja Patil",
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "verifiedAt": "2026-12-07T09:30:20.200Z",
+    "ipAddress": "::1",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "isValid": true,
+    "status": "Valid Record",
+    "id": "certificateVerification_1796635820200_2m76w",
+    "createdAt": "2026-12-07T09:30:20.200Z",
+    "updatedAt": "2026-12-07T09:30:20.201Z"
+  }
+]
