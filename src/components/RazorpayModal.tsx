@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, clearApiCache } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_USD_TO_INR_RATE, convertUsdToInr, formatUsd } from '../utils/currency';
+import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
 import {
   CheckCircle2,
   X,
@@ -37,9 +38,9 @@ declare global {
 }
 
 export const DEFAULT_RAZORPAY_TEMP_KEY =
-  (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || 'rzp_live_U8iUoERsZmZHKT';
+  ((import.meta as any).env?.VITE_RAZORPAY_KEY_ID || '').trim();
 
-// Live Razorpay Checkout enabled (set to true only to bypass external Razorpay popup)
+// Live Razorpay Checkout enabled (never bypass payment verification)
 export const BYPASS_RAZORPAY = false;
 
 const detectUserCountry = (userCountry?: string) => {
@@ -163,7 +164,11 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     paymentCompletedRef.current = true;
     clearApiCache();
 
-    // Ensure a concrete schedule object is always available immediately (no refresh needed)
+    // Ensure a concrete level-scoped schedule object is always available immediately (no refresh needed)
+    const targetLevel = canonicalLevelName(certificationLevel);
+    const targetLevelKey = normalizeLevelKey(targetLevel);
+    const scopedExamId = getScopedExamId(certificationId, targetLevel);
+    const scopedExamCode = getLevelExamCode(displayCertCode, targetLevel);
     const examDate = new Date();
     examDate.setDate(examDate.getDate() + 7);
     const day = String(examDate.getDate()).padStart(2, '0');
@@ -175,12 +180,12 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       certificationId,
       certificationName,
       certificationCode: displayCertCode,
-      certificationLevel,
-      level: certificationLevel,
-      examLevel: certificationLevel,
-      examId: `exam_${certificationId}`,
+      certificationLevel: targetLevel,
+      level: targetLevel,
+      examLevel: targetLevel,
+      examId: scopedExamId,
       examName: certificationName,
-      examCode: `${displayCertCode}-EXAM`,
+      examCode: scopedExamCode,
       scheduledDate: examDate.toISOString().split('T')[0],
       scheduledDateDay: day,
       scheduledDateMonth: monthYear,
@@ -209,27 +214,35 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       const normCode = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
       const rawEnr = localStorage.getItem('aicqb_enrolled_cert_ids');
       const enrList = rawEnr ? JSON.parse(rawEnr) : [];
-      const updatedEnr = Array.from(new Set([...enrList, certificationId, certificationCode, displayCertCode].filter(Boolean)));
+      const updatedEnr = Array.from(new Set([...(Array.isArray(enrList) ? enrList : []), scopedExamId, scopedExamCode].filter(Boolean)));
       localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(updatedEnr));
 
       if (resData?.enrollment) {
         const rawEnrs = localStorage.getItem('aicqb_my_enrollments');
         const enrsList = rawEnrs ? JSON.parse(rawEnrs) : [];
-        const filteredEnrs = enrsList.filter(
+        const filteredEnrs = (Array.isArray(enrsList) ? enrsList : []).filter(
           (e: any) =>
-            e.certificationId !== certificationId &&
-            normCode(e.certificationCode) !== normCode(displayCertCode)
+            !(
+              e &&
+              (e.examId === scopedExamId ||
+                ((e.certificationId === certificationId || normCode(e.certificationCode) === normCode(displayCertCode)) &&
+                  normalizeLevelKey(e.certificationLevel || e.examLevel || e.levelName) === targetLevelKey))
+            )
         );
         localStorage.setItem('aicqb_my_enrollments', JSON.stringify([resData.enrollment, ...filteredEnrs]));
       }
 
       const rawUpcoming = localStorage.getItem('aicqb_my_upcoming');
       const upcomingList = rawUpcoming ? JSON.parse(rawUpcoming) : [];
-      const filteredUpcoming = upcomingList.filter(
+      const filteredUpcoming = (Array.isArray(upcomingList) ? upcomingList : []).filter(
         (u: any) =>
-          u.certificationId !== certificationId &&
-          normCode(u.certificationCode) !== normCode(displayCertCode) &&
-          u.id !== scheduleToStore.id
+          u &&
+          u.id !== scheduleToStore.id &&
+          !(
+            u.examId === scopedExamId ||
+            ((u.certificationId === certificationId || normCode(u.certificationCode) === normCode(displayCertCode)) &&
+              normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === targetLevelKey)
+          )
       );
       const mergedList = [scheduleToStore, ...filteredUpcoming];
       localStorage.setItem('aicqb_my_upcoming', JSON.stringify(mergedList));
@@ -248,7 +261,14 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         const rawEe = localStorage.getItem('aicqb_exam_enrollments');
         const eeList = rawEe ? JSON.parse(rawEe) : [];
         const safeEe = Array.isArray(eeList) ? eeList : [];
-        const filteredEe = safeEe.filter((e: any) => e && e.examId !== certificationId && e.certificationId !== certificationId);
+        const filteredEe = safeEe.filter(
+          (e: any) =>
+            e &&
+            !(
+              e.examId === scopedExamId ||
+              (e.certificationId === certificationId && normalizeLevelKey(e.examLevel || e.certificationLevel) === targetLevelKey)
+            )
+        );
         localStorage.setItem('aicqb_exam_enrollments', JSON.stringify([resData.examEnrollment, ...filteredEe]));
       }
 
@@ -262,6 +282,8 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             payment: resData?.payment,
             counts: resData?.counts,
             certificationId,
+            examId: scopedExamId,
+            certificationLevel: targetLevel,
             certificationCode: displayCertCode,
           },
         })
@@ -317,56 +339,26 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         return;
       }
 
-      let order: any = orderRes?.success && orderRes?.order ? orderRes.order : null;
-      const activeKey = order?.key || DEFAULT_RAZORPAY_TEMP_KEY;
-
+      const order: any = orderRes?.success && orderRes?.order?.id ? orderRes.order : null;
       if (!order) {
-        order = {
-          id: `order_temp_${Date.now()}`,
-          amount: Math.round(effectiveFee * 100),
-          currency: effectiveCurrency,
-          listedAmountUSD: listedUsdFee,
-          exchangeRate,
-          convertedFromUSD: isIndia,
-          examDuration: examDuration || 90,
-          key: activeKey,
-          paymentId: `pay_temp_${Date.now()}`,
-          certificationName,
-          certificationCode: displayCertCode,
-          isRazorpayLiveOrder: false,
-        };
-      }
-      setOrderData(order);
-
-      // Direct bypass mode: skip external Razorpay popup, verify & enroll directly on backend
-      if (BYPASS_RAZORPAY) {
-        paymentCompletedRef.current = true;
-        setStatus('verifying');
-        const verifyRes = await api.verifyPayment({
-          razorpayOrderId: order.id,
-          razorpayPaymentId: `pay_direct_${Date.now()}`,
-          razorpaySignature: 'direct_checkout_verified',
-          paymentId: order.paymentId,
-          certificationId,
-          certificationName,
-          certificationCode: displayCertCode,
-          certificationLevel,
-          candidateName,
-          candidateEmail,
-          candidatePhone: isIndia ? `+91 ${cleanPhone}` : cleanPhone,
-          amount: Math.round(order.amount / 100),
-          currency: order.currency || effectiveCurrency,
-        });
-
-        if (verifyRes && verifyRes.success) {
-          handleVerificationSuccess(verifyRes);
-        } else {
-          paymentCompletedRef.current = false;
-          setError(verifyRes?.message || 'Enrollment verification failed on server. Please retry.');
-          setStatus('error');
-        }
+        setError(
+          orderRes?.message ||
+            'Unable to create Razorpay payment order on server. Please check your connection or retry.'
+        );
+        setStatus('error');
         return;
       }
+
+      const activeKey = (order.key || DEFAULT_RAZORPAY_TEMP_KEY || '').trim();
+      if (!activeKey) {
+        setError('Razorpay LIVE Key ID is not configured. Please contact support@aiicqb.org.');
+        setStatus('error');
+        return;
+      }
+
+      setOrderData(order);
+
+      const apiCallbackUrl = `${window.location.origin}/api/razorpay/callback?paymentId=${encodeURIComponent(order.paymentId || '')}`;
 
       const options: any = {
         key: activeKey,
@@ -375,14 +367,16 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         name: 'AIICQB International Certification Board',
         description: `${certificationName} (${certificationLevel})`,
         image: razorpayLogoUrl || `${window.location.origin}/aicqb-favicon.png`,
+        order_id: order.id,
+        callback_url: apiCallbackUrl,
         handler: async function (response: any) {
           paymentCompletedRef.current = true;
           try {
             setStatus('verifying');
             const verifyRes = await api.verifyPayment({
               razorpayOrderId: response.razorpay_order_id || order.id,
-              razorpayPaymentId: response.razorpay_payment_id || `pay_${Date.now()}`,
-              razorpaySignature: response.razorpay_signature || 'direct_checkout_verified',
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
               paymentId: order.paymentId,
               certificationId,
               certificationName,
@@ -398,11 +392,26 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             if (verifyRes && verifyRes.success) {
               handleVerificationSuccess(verifyRes);
             } else {
-              paymentCompletedRef.current = false;
-              setError(verifyRes?.message || 'Payment verification failed on server. Please contact support@aiicqb.org.');
-              setStatus('error');
+              // Fallback check via Razorpay API order reconciliation in case webhook/mobile capture succeeded
+              const statusCheck = order.paymentId
+                ? await api.checkPaymentStatus(order.paymentId).catch(() => null)
+                : null;
+              if (statusCheck?.isPaid) {
+                handleVerificationSuccess(statusCheck);
+              } else {
+                paymentCompletedRef.current = false;
+                setError(verifyRes?.message || 'Payment verification failed on server. Please retry or contact support@aiicqb.org.');
+                setStatus('error');
+              }
             }
           } catch (vErr: any) {
+            const statusCheck = order.paymentId
+              ? await api.checkPaymentStatus(order.paymentId).catch(() => null)
+              : null;
+            if (statusCheck?.isPaid) {
+              handleVerificationSuccess(statusCheck);
+              return;
+            }
             paymentCompletedRef.current = false;
             setError(vErr?.message || 'Unable to verify payment signature on server. Please retry.');
             setStatus('error');
@@ -414,6 +423,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           contact: isIndia ? `91${cleanPhone}` : cleanPhone,
         },
         notes: {
+          paymentId: order.paymentId,
           certificationId,
           certificationCode: displayCertCode,
           certificationLevel,
@@ -423,18 +433,22 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           color: '#10264B',
         },
         modal: {
-          ondismiss: function () {
-            if (!paymentCompletedRef.current) {
-              api.markPaymentFailed({ paymentId: order.paymentId, razorpayOrderId: order.id, reason: 'checkout_cancelled' }).catch(() => { });
-              onClose();
-            }
+          ondismiss: async function () {
+            if (paymentCompletedRef.current) return;
+            try {
+              const statusCheck = order.paymentId
+                ? await api.checkPaymentStatus(order.paymentId).catch(() => null)
+                : null;
+              if (statusCheck?.isPaid) {
+                handleVerificationSuccess(statusCheck);
+                return;
+              }
+            } catch (_) { }
+            api.markPaymentFailed({ paymentId: order.paymentId, razorpayOrderId: order.id, reason: 'checkout_cancelled' }).catch(() => { });
+            onClose();
           },
         },
       };
-
-      if (order.isRazorpayLiveOrder && order.id) {
-        options.order_id = order.id;
-      }
 
       const rzp = new window.Razorpay(options);
       rzp.on('payment.failed', function (resp: any) {
@@ -459,6 +473,39 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     launchedRef.current = true;
     launchRazorpayCheckout();
   }, []);
+
+  // Mobile UPI / GPay / PhonePe background return synchronization & webhook polling
+  useEffect(() => {
+    if (!orderData?.paymentId || status === 'success' || status === 'already_enrolled') return;
+    if (status !== 'open' && status !== 'verifying') return;
+
+    let active = true;
+    const pollStatus = async () => {
+      if (!active || paymentCompletedRef.current) return;
+      try {
+        const res = await api.checkPaymentStatus(orderData.paymentId);
+        if (active && res?.isPaid && !paymentCompletedRef.current) {
+          handleVerificationSuccess(res);
+        }
+      } catch (_) { }
+    };
+
+    const interval = setInterval(pollStatus, 2500);
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        pollStatus();
+      }
+    };
+    window.addEventListener('focus', pollStatus);
+    document.addEventListener('visibilitychange', onResume);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener('focus', pollStatus);
+      document.removeEventListener('visibilitychange', onResume);
+    };
+  }, [orderData?.paymentId, status]);
 
   // While Razorpay's own native modal is open, render nothing behind it
   if (status === 'open') {

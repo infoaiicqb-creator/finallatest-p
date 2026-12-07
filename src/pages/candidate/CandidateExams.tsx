@@ -4,6 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { ExamEngineModal } from '../../components/ExamEngineModal';
 import { CertificateModal } from '../../components/CertificateModal';
+import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
+import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import {
   Calendar,
   Clock,
@@ -44,8 +46,14 @@ export const CandidateExams: React.FC = () => {
       const parsed = raw ? JSON.parse(raw) : [];
       const stored = Array.isArray(parsed) ? parsed : [];
       if (stateSchedule) {
+        const stateLvl = normalizeLevelKey(stateSchedule.level || stateSchedule.examLevel || stateSchedule.certificationLevel);
         const exists = stored.some(
-          (u: any) => u && (u.id === stateSchedule.id || (stateSchedule.certificationId && u.certificationId === stateSchedule.certificationId))
+          (u: any) =>
+            u &&
+            (u.id === stateSchedule.id ||
+              (stateSchedule.certificationId &&
+                u.certificationId === stateSchedule.certificationId &&
+                normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === stateLvl))
         );
         return exists ? stored : [stateSchedule, ...stored];
       }
@@ -109,11 +117,13 @@ export const CandidateExams: React.FC = () => {
     if (navSchedule) {
       setUpcoming((prev) => {
         const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+        const navLvl = normalizeLevelKey(navSchedule.level || navSchedule.examLevel || navSchedule.certificationLevel);
         const exists = prev.some(
           (u) =>
             u.id === navSchedule.id ||
-            (navSchedule.certificationId && u.certificationId === navSchedule.certificationId) ||
-            (navSchedule.certificationCode && normC(u.certificationCode) === normC(navSchedule.certificationCode))
+            (normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === navLvl &&
+              ((navSchedule.certificationId && u.certificationId === navSchedule.certificationId) ||
+                (navSchedule.certificationCode && normC(u.certificationCode) === normC(navSchedule.certificationCode))))
         );
         return exists ? prev : [navSchedule, ...prev];
       });
@@ -126,10 +136,13 @@ export const CandidateExams: React.FC = () => {
     const state = (location.state as any) || {};
     if (state.openInstructions && displayUpcoming.length > 0 && !showGuidelinesModal && !activeExamSession) {
       const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+      const targetLvl = state.level ? normalizeLevelKey(state.level) : null;
       const targetExam = displayUpcoming.find(
         (u) =>
-          (state.certificationId && u.certificationId === state.certificationId) ||
-          (state.certificationCode && normC(u.certificationCode) === normC(state.certificationCode))
+          (state.examId && u.examId === state.examId) ||
+          ((!targetLvl || normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === targetLvl) &&
+            ((state.certificationId && u.certificationId === state.certificationId) ||
+              (state.certificationCode && normC(u.certificationCode) === normC(state.certificationCode))))
       );
       if (targetExam) {
         setSelectedExamForGuidelines(targetExam);
@@ -138,27 +151,41 @@ export const CandidateExams: React.FC = () => {
     }
   }, [location.state, upcoming.length]);
 
-  // Listen for instant post-payment enrollment events so My Exams updates immediately with zero refresh
+  // Listen for instant post-payment enrollment and exam completion events per level
   useEffect(() => {
     const handleExamEnrolled = (evt: any) => {
       const addedSchedule = evt?.detail?.schedule;
       if (addedSchedule) {
         setUpcoming((prev) => {
           const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
-          const filtered = prev.filter(
-            (u) =>
-              u.id !== addedSchedule.id &&
-              (!addedSchedule.certificationId || u.certificationId !== addedSchedule.certificationId) &&
-              (!addedSchedule.certificationCode || normC(u.certificationCode) !== normC(addedSchedule.certificationCode))
-          );
+          const addLvl = normalizeLevelKey(addedSchedule.level || addedSchedule.examLevel || addedSchedule.certificationLevel);
+          const filtered = prev.filter((u) => {
+            if (u.id === addedSchedule.id) return false;
+            const uLvl = normalizeLevelKey(u.level || u.examLevel || u.certificationLevel);
+            const sameCert =
+              (addedSchedule.certificationId && u.certificationId === addedSchedule.certificationId) ||
+              (addedSchedule.certificationCode && normC(u.certificationCode) === normC(addedSchedule.certificationCode));
+            return !(sameCert && uLvl === addLvl);
+          });
           return [addedSchedule, ...filtered];
         });
       }
       loadSchedules(addedSchedule);
     };
+    const handleExamCompleted = () => {
+      loadSchedules();
+    };
     window.addEventListener('aicqb:exam-enrolled', handleExamEnrolled);
-    return () => window.removeEventListener('aicqb:exam-enrolled', handleExamEnrolled);
+    window.addEventListener('aicqb:exam-completed', handleExamCompleted);
+    return () => {
+      window.removeEventListener('aicqb:exam-enrolled', handleExamEnrolled);
+      window.removeEventListener('aicqb:exam-completed', handleExamCompleted);
+    };
   }, []);
+
+  useExamEnrollmentSync(() => {
+    loadSchedules();
+  }, user?.uid || user?.id);
 
   const loadSchedules = async (justEnrolledSchedule?: any) => {
     try {
@@ -173,20 +200,23 @@ export const CandidateExams: React.FC = () => {
           ? res.completed.filter((item: any) => !item.isMock && !item.isSeed && item.id !== 'mock_schedule')
           : [];
 
-        // Keep a freshly-paid schedule visible immediately even if serverless persistence takes a beat
+        // Keep a freshly-paid schedule visible immediately per (certificationId, level)
         const mergedUpcoming = [...cleanUpcoming];
         if (justEnrolledSchedule) {
           const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+          const justLvl = normalizeLevelKey(justEnrolledSchedule.level || justEnrolledSchedule.examLevel || justEnrolledSchedule.certificationLevel);
           const alreadyInServer = mergedUpcoming.some(
             (u) =>
               u.id === justEnrolledSchedule.id ||
-              (justEnrolledSchedule.certificationId && u.certificationId === justEnrolledSchedule.certificationId) ||
-              (justEnrolledSchedule.certificationCode && normC(u.certificationCode) === normC(justEnrolledSchedule.certificationCode))
+              (normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === justLvl &&
+                ((justEnrolledSchedule.certificationId && u.certificationId === justEnrolledSchedule.certificationId) ||
+                  (justEnrolledSchedule.certificationCode && normC(u.certificationCode) === normC(justEnrolledSchedule.certificationCode))))
           );
           const alreadyDone = cleanCompleted.some(
             (c) =>
-              (justEnrolledSchedule.certificationId && c.certificationId === justEnrolledSchedule.certificationId) ||
-              (justEnrolledSchedule.certificationCode && normC(c.certificationCode) === normC(justEnrolledSchedule.certificationCode))
+              normalizeLevelKey(c.level || c.examLevel || c.certificationLevel || c.credentialLevel) === justLvl &&
+              ((justEnrolledSchedule.certificationId && c.certificationId === justEnrolledSchedule.certificationId) ||
+                (justEnrolledSchedule.certificationCode && normC(c.certificationCode) === normC(justEnrolledSchedule.certificationCode)))
           );
           if (!alreadyInServer && !alreadyDone) {
             mergedUpcoming.unshift(justEnrolledSchedule);
@@ -227,21 +257,24 @@ export const CandidateExams: React.FC = () => {
     }
   };
 
-  // Candidate's live upcoming and completed exams:
+  // Candidate's live upcoming and completed exams (isolated per level):
   const normCode = (val?: string) => (val || '').replace(/®/g, '').trim().toLowerCase();
   const displayCompleted = completed.filter(
     (c) => c.passed === true || c.completed === true || c.examStatus === 'COMPLETED'
   );
   const displayUpcoming = upcoming.filter((u) => {
     const uCode = normCode(u.certificationCode);
+    const uLvl = normalizeLevelKey(u.level || u.examLevel || u.certificationLevel);
     const isCompletedAndPassed =
       u.status === 'completed' ||
       u.passed === true ||
-      displayCompleted.some(
-        (c) =>
+      displayCompleted.some((c) => {
+        const cLvl = normalizeLevelKey(c.level || c.examLevel || c.certificationLevel || c.credentialLevel);
+        const sameCert =
           (c.certificationId && u.certificationId && c.certificationId === u.certificationId) ||
-          (uCode && normCode(c.certificationCode) === uCode)
-      );
+          (uCode && normCode(c.certificationCode) === uCode);
+        return sameCert && cLvl === uLvl;
+      });
     return !isCompletedAndPassed;
   });
 
@@ -336,7 +369,9 @@ export const CandidateExams: React.FC = () => {
                       )}
                     </div>
 
-                    <p className="text-xs font-mono text-[#F47716] font-semibold">Exam Code: {exam.certificationCode || exam.examCode}</p>
+                    <p className="text-xs font-mono text-[#F47716] font-semibold">
+                      Exam Code: {exam.examCode || getLevelExamCode(exam.certificationCode, exam.level || exam.examLevel || exam.certificationLevel)}
+                    </p>
 
                     <div className="flex items-center space-x-1.5 text-xs text-gray-500 pt-0.5">
                       <Clock className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />

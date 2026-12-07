@@ -4,6 +4,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { CertificateModal } from './CertificateModal';
 import { IdentityVerificationModal } from './ExamProctoring/IdentityVerificationModal';
+import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
 import {
   Clock,
   CheckCircle,
@@ -620,33 +621,68 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
             origin: { y: 0.5 },
           });
 
-          // Sync local storage immediately for candidate certifications, exams & certificates view
+          // Sync local storage immediately for this exact (certificationId, levelKey)
           try {
             const certId = sessionData?.certificationId || sessionData?.schedule?.certificationId;
             const certCodeVal = certCode;
+            const lvlName = canonicalLevelName(
+              res.results?.certificationLevel ||
+                sessionData?.level ||
+                sessionData?.examLevel ||
+                sessionData?.certificationLevel ||
+                sessionData?.schedule?.level ||
+                'Professional Level'
+            );
+            const lvlKey = normalizeLevelKey(lvlName);
+            const scopedExamId = getScopedExamId(certId, lvlName);
+            const scopedExamCode = getLevelExamCode(certCodeVal, lvlName);
             const normCodeVal = (certCodeVal || '').replace(/®/g, '').trim().toLowerCase();
 
             const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
-            const updatedCompleted = Array.from(new Set([...currentCompleted, certId, certCodeVal].filter(Boolean)));
+            const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
             localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
 
-            // Remove completed exam from local upcoming/enrolled caches immediately so it shows as Done/Completed
-            const filterNotThisCert = (item: any) => {
+            // Remove ONLY this completed level exam from local upcoming/enrolled caches
+            const filterNotThisLevelExam = (item: any) => {
               if (!item) return false;
               if (typeof item === 'string') {
-                return item !== certId && item.replace(/®/g, '').trim().toLowerCase() !== normCodeVal;
+                return item !== scopedExamId && item !== scopedExamCode;
               }
+              if (item.id && scheduleId && (item.id === scheduleId || item.scheduleId === scheduleId)) return false;
+              if (item.examId && item.examId === scopedExamId) return false;
               const iCode = (item.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
-              return item.certificationId !== certId && iCode !== normCodeVal && item.id !== scheduleId;
+              const sameCert = (certId && item.certificationId === certId) || (normCodeVal && iCode === normCodeVal);
+              if (!sameCert) return true;
+              return normalizeLevelKey(item.level || item.examLevel || item.certificationLevel) !== lvlKey;
             };
             ['aicqb_my_upcoming', 'aicqb_my_schedules', 'aicqb_enrolled_cert_ids'].forEach((key) => {
               try {
                 const existing = JSON.parse(localStorage.getItem(key) || '[]');
                 if (Array.isArray(existing)) {
-                  localStorage.setItem(key, JSON.stringify(existing.filter(filterNotThisCert)));
+                  localStorage.setItem(key, JSON.stringify(existing.filter(filterNotThisLevelExam)));
                 }
               } catch (_) { }
             });
+
+            try {
+              const rawEe = JSON.parse(localStorage.getItem('aicqb_exam_enrollments') || '[]');
+              if (Array.isArray(rawEe)) {
+                const updatedEe = rawEe.map((ee: any) => {
+                  if (!ee) return ee;
+                  const sameLevel =
+                    ee.examId === scopedExamId ||
+                    (ee.certificationId === certId && normalizeLevelKey(ee.examLevel || ee.certificationLevel) === lvlKey);
+                  if (!sameLevel) return ee;
+                  return {
+                    ...ee,
+                    examStatus: 'COMPLETED',
+                    completedAt: new Date().toISOString(),
+                    result: res.results,
+                  };
+                });
+                localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(updatedEe));
+              }
+            } catch (_) { }
 
             if (res.results.certificate) {
               const currentCerts = JSON.parse(localStorage.getItem('aicqb_my_certs') || '[]');
@@ -660,6 +696,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               new CustomEvent('aicqb:exam-completed', {
                 detail: {
                   certificationId: certId,
+                  examId: scopedExamId,
+                  examLevel: lvlName,
                   certificationCode: certCodeVal,
                   certificate: res.results.certificate,
                   results: res.results,
@@ -769,8 +807,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
         try {
           const certId = sessionData?.certificationId || sessionData?.schedule?.certificationId;
+          const lvlName = canonicalLevelName(sessionData?.level || sessionData?.examLevel || sessionData?.certificationLevel || sessionData?.schedule?.level || 'Professional Level');
+          const scopedExamId = getScopedExamId(certId, lvlName);
+          const scopedExamCode = getLevelExamCode(certCode, lvlName);
           const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
-          const updatedCompleted = Array.from(new Set([...currentCompleted, certId, certCode].filter(Boolean)));
+          const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
           localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
         } catch (_) { }
       }

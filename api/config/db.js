@@ -104,9 +104,20 @@ export const db = {
   },
 
   setDoc(name, id, data) {
+    const docData = this.hydrateDoc(name, id, {
+      ...data,
+      updatedAt: new Date().toISOString(),
+    });
+    // Real-time asynchronous Firebase Firestore mirror
+    syncDocToFirestore(name, docData.id, docData).catch(() => {});
+    return docData;
+  },
+
+  hydrateDoc(name, id, data) {
     const list = loadCollection(name);
-    const index = list.findIndex(item => item.id === id || item._id === id || item.uid === id || item.candidateId === id);
-    const docData = { ...data, id: id || data.id, updatedAt: new Date().toISOString() };
+    const resolvedId = id || data.id;
+    const index = list.findIndex(item => item.id === resolvedId || item._id === resolvedId);
+    const docData = { ...data, id: resolvedId };
     if (!docData.createdAt) {
       docData.createdAt = new Date().toISOString();
     }
@@ -116,8 +127,6 @@ export const db = {
       list.push(docData);
     }
     saveCollection(name, list);
-    // Real-time asynchronous Firebase Firestore mirror
-    syncDocToFirestore(name, docData.id, docData).catch(() => {});
     return docData;
   },
 

@@ -1,7 +1,18 @@
 import db from '../config/db.js';
 import { generateCertificate } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
-import { upsertExamEnrollment, getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
+import {
+  upsertExamEnrollment,
+  upsertExamEnrollmentAtomic,
+  hydrateCandidateStateFromFirestore,
+  getCandidateExamEnrollments,
+  normalizeLevelKey,
+  canonicalLevelName,
+  getScopedExamId,
+  getLevelExamCode,
+  matchesRecordLevel,
+} from '../services/examEnrollmentService.js';
+import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 
 export async function getExams(req, res) {
   try {
@@ -32,6 +43,9 @@ export async function getCandidateSchedules(req, res) {
       return false;
     };
 
+    // Reconcile pending payments with Razorpay & hydrate latest Firestore records before assembling My Exams
+    await reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0);
+
     // 1. Fetch existing exam schedules strictly for this candidate
     let schedules = db.find('examSchedules', s => isMatch(s));
 
@@ -39,14 +53,19 @@ export async function getCandidateSchedules(req, res) {
     const registrations = db.find('examRegistrations', r => isMatch(r));
     for (const reg of registrations) {
       const regCertId = reg.certificationId;
-      const matchedSchedule = schedules.find(s => 
+      const regLevel = canonicalLevelName(reg.levelName || reg.selectedExamLevel || reg.certificationLevel || 'Professional Level');
+      const scopedRegExamId = getScopedExamId(regCertId, regLevel);
+      const matchedSchedule = schedules.find(s =>
         (s.registrationId && (s.registrationId === reg.registrationId || s.registrationId === reg.id)) ||
-        (s.certificationId && s.certificationId === regCertId)
+        (s.examId && s.examId === scopedRegExamId) ||
+        (s.certificationId && s.certificationId === regCertId && matchesRecordLevel(s, regLevel))
       );
       if (matchedSchedule) {
-        matchedSchedule.level = reg.levelName || reg.selectedExamLevel || matchedSchedule.level;
-        matchedSchedule.examLevel = matchedSchedule.level;
-        matchedSchedule.certificationLevel = matchedSchedule.level;
+        matchedSchedule.level = regLevel;
+        matchedSchedule.examLevel = regLevel;
+        matchedSchedule.certificationLevel = regLevel;
+        matchedSchedule.examId = matchedSchedule.examId || scopedRegExamId;
+        matchedSchedule.examCode = matchedSchedule.examCode || getLevelExamCode(reg.certificationCode, regLevel);
         matchedSchedule.registrationId = reg.registrationId;
         matchedSchedule.durationMinutes = reg.examDuration || matchedSchedule.durationMinutes || 90;
       } else {
@@ -61,12 +80,12 @@ export async function getCandidateSchedules(req, res) {
           certificationId: reg.certificationId,
           certificationName: reg.certificationName,
           certificationCode: reg.certificationCode,
-          certificationLevel: reg.levelName,
-          level: reg.levelName,
-          examLevel: reg.levelName,
-          examId: `exam_${reg.certificationId}`,
+          certificationLevel: regLevel,
+          level: regLevel,
+          examLevel: regLevel,
+          examId: scopedRegExamId,
           examName: reg.certificationName,
-          examCode: `${reg.certificationCode || 'AICQB'}-EXAM`,
+          examCode: getLevelExamCode(reg.certificationCode, regLevel),
           scheduledDate: reg.examDate || new Date().toISOString().split('T')[0],
           scheduledTime: reg.examTime || '10:00 AM – 11:30 AM (IST)',
           mode: 'Online Proctored',
@@ -81,18 +100,22 @@ export async function getCandidateSchedules(req, res) {
       }
     }
 
-    // 2b. Also check verified successful payments to auto-create schedules if enrollment record had propagation delay
+    // 2b. Also check verified successful payments to auto-create schedules per (certId, level)
     const successfulPayments = db.find('payments', p =>
       isMatch(p) && (p.payment_status === 'successful' || p.paymentStatus === 'success')
     );
     for (const pay of successfulPayments) {
       const payCertId = pay.certificationId || pay.certification_id;
       const payCertCode = pay.certificationCode;
+      const payLevel = canonicalLevelName(pay.certificationLevel || pay.certification_level || pay.levelName || 'Professional Level');
+      const scopedPayExamId = getScopedExamId(payCertId, payLevel);
 
       const alreadyScheduled = schedules.some(
-        s => (payCertId && (s.certificationId === payCertId || s.certification_id === payCertId)) ||
-          (payCertCode && s.certificationCode && normCode(s.certificationCode) === normCode(payCertCode)) ||
-          (payCertId && s.examId === `exam_${payCertId}`)
+        s =>
+          (scopedPayExamId && s.examId === scopedPayExamId) ||
+          (((payCertId && (s.certificationId === payCertId || s.certification_id === payCertId)) ||
+            (payCertCode && s.certificationCode && normCode(s.certificationCode) === normCode(payCertCode))) &&
+            matchesRecordLevel(s, payLevel))
       );
 
       if (!alreadyScheduled) {
@@ -102,6 +125,8 @@ export async function getCandidateSchedules(req, res) {
         const day = String(examDate.getDate()).padStart(2, '0');
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
+        const resolvedCertId = payCertId || cert?.id;
+        const resolvedCertCode = payCertCode || cert?.code || 'AICQB-CERT';
         const autoSchedule = {
           id: `sch_pay_${pay.id || Date.now()}`,
           scheduleId: `sch_pay_${pay.id || Date.now()}`,
@@ -109,22 +134,22 @@ export async function getCandidateSchedules(req, res) {
           candidateEmail: req.user.email || pay.candidateEmail,
           candidateId: req.user.candidateId || pay.candidateId || 'AICQB-CAND',
           candidateName: req.user.fullName || pay.candidateName || 'Candidate',
-          certificationId: payCertId || cert?.id,
+          certificationId: resolvedCertId,
           certificationName: pay.certificationName || cert?.name || 'Certification Exam',
-          certificationCode: payCertCode || cert?.code || 'AICQB-CERT',
-          certificationLevel: pay.certificationLevel || cert?.level || 'Professional Level',
-          level: pay.certificationLevel || cert?.level || 'Professional Level',
-          examLevel: pay.certificationLevel || cert?.level || 'Professional Level',
-          examId: `exam_${payCertId || cert?.id}`,
+          certificationCode: resolvedCertCode,
+          certificationLevel: payLevel,
+          level: payLevel,
+          examLevel: payLevel,
+          examId: getScopedExamId(resolvedCertId, payLevel),
           examName: pay.certificationName || cert?.name || 'Certification Exam',
-          examCode: `${payCertCode || cert?.code || 'AICQB'}-EXAM`,
+          examCode: getLevelExamCode(resolvedCertCode, payLevel),
           scheduledDate: examDate.toISOString().split('T')[0],
           scheduledDateDay: day,
           scheduledDateMonth: monthYear,
           scheduledDateFormatted: `${day} ${monthYear}`,
           scheduledTime: '10:00 AM – 11:30 AM (IST)',
           mode: 'Online Proctored',
-          durationMinutes: cert?.duration ? parseInt(cert.duration) : 90,
+          durationMinutes: Number(pay.examDuration || (cert?.duration ? parseInt(cert.duration) : 90)),
           status: 'scheduled',
           paymentId: pay.paymentId || pay.id,
           instructions: [
@@ -145,15 +170,19 @@ export async function getCandidateSchedules(req, res) {
     const validEnrollmentStatuses = ['enrolled', 'in-progress', 'PAID', 'paid', 'active', 'success', 'confirmed'];
     const activeEnrollments = enrollments.filter(e => !e.status || validEnrollmentStatuses.includes(e.status));
 
-    // 3. For any course enrollment without an exam schedule, automatically add it to My Exams!
+    // 3. For any course enrollment without an exam schedule for that level, automatically add it to My Exams!
     for (const enr of activeEnrollments) {
       const enrCertId = enr.certificationId || enr.certification_id;
       const enrCertCode = enr.certificationCode;
+      const enrLevel = canonicalLevelName(enr.certificationLevel || enr.certification_level || enr.levelName || enr.examLevel || 'Professional Level');
+      const scopedEnrExamId = getScopedExamId(enrCertId, enrLevel);
 
       const alreadyScheduled = schedules.some(
-        s => (enrCertId && (s.certificationId === enrCertId || s.certification_id === enrCertId)) ||
-          (enrCertCode && s.certificationCode && normCode(s.certificationCode) === normCode(enrCertCode)) ||
-          (enrCertId && s.examId === `exam_${enrCertId}`)
+        s =>
+          (scopedEnrExamId && s.examId === scopedEnrExamId) ||
+          (((enrCertId && (s.certificationId === enrCertId || s.certification_id === enrCertId)) ||
+            (enrCertCode && s.certificationCode && normCode(s.certificationCode) === normCode(enrCertCode))) &&
+            matchesRecordLevel(s, enrLevel))
       );
 
       if (!alreadyScheduled) {
@@ -167,6 +196,8 @@ export async function getCandidateSchedules(req, res) {
         const day = String(examDate.getDate()).padStart(2, '0');
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
+        const resolvedCertId = enrCertId || cert?.id;
+        const resolvedCertCode = enrCertCode || cert?.code || 'AICQB-CERT';
 
         const autoSchedule = {
           id: `sch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -175,22 +206,22 @@ export async function getCandidateSchedules(req, res) {
           candidateEmail: req.user.email || enr.candidateEmail,
           candidateId: req.user.candidateId || enr.candidateId || 'AICQB-1004581',
           candidateName: req.user.fullName || enr.candidateName || 'Candidate',
-          certificationId: enrCertId || cert?.id,
+          certificationId: resolvedCertId,
           certificationName: enr.certificationName || cert?.name || 'Certification Exam',
-          certificationCode: enrCertCode || cert?.code || 'AICQB-CERT',
-          certificationLevel: enr.certificationLevel || enr.certification_level || cert?.level || 'Professional Level',
-          level: enr.certificationLevel || enr.certification_level || cert?.level || 'Professional Level',
-          examLevel: enr.certificationLevel || enr.certification_level || cert?.level || 'Professional Level',
-          examId: `exam_${enrCertId || cert?.id}`,
+          certificationCode: resolvedCertCode,
+          certificationLevel: enrLevel,
+          level: enrLevel,
+          examLevel: enrLevel,
+          examId: getScopedExamId(resolvedCertId, enrLevel),
           examName: enr.certificationName || cert?.name || 'Certification Exam',
-          examCode: `${enrCertCode || cert?.code || 'AICQB'}-EXAM`,
+          examCode: getLevelExamCode(resolvedCertCode, enrLevel),
           scheduledDate: examDate.toISOString().split('T')[0],
           scheduledDateDay: day,
           scheduledDateMonth: monthYear,
           scheduledDateFormatted: `${day} ${monthYear}`,
           scheduledTime: '10:00 AM – 11:30 AM (IST)',
           mode: 'Online Proctored',
-          durationMinutes: cert?.duration ? parseInt(cert.duration) : 90,
+          durationMinutes: Number(enr.examDuration || (cert?.duration ? parseInt(cert.duration) : 90)),
           status: 'scheduled',
           enrollmentId: enr.id || enr.enrollment_id,
           instructions: [
@@ -237,23 +268,43 @@ export async function getCandidateSchedules(req, res) {
       );
     });
 
+    const getItemLevelKey = (item) =>
+      normalizeLevelKey(
+        item?.examLevel || item?.certificationLevel || item?.levelName || item?.level || item?.credentialLevel || 'Professional Level'
+      );
+
+    // Deduplicate completed & upcoming strictly by (certificationId/code, levelKey) so Foundation, Professional, and Expert are independent!
     const completedList = [];
     const pushCompletedUnique = (item) => {
       const itemNormCode = normCode(item.certificationCode);
-      const exists = completedList.some(c =>
-        (item.certificationId && c.certificationId === item.certificationId) ||
-        (itemNormCode && normCode(c.certificationCode) === itemNormCode)
+      const itemLvlKey = getItemLevelKey(item);
+      const exists = completedList.some(
+        c =>
+          ((item.certificationId && c.certificationId === item.certificationId) ||
+            (itemNormCode && normCode(c.certificationCode) === itemNormCode)) &&
+          getItemLevelKey(c) === itemLvlKey
       );
       if (!exists) completedList.push(item);
     };
 
     verifiedPassedResults.forEach(r => {
-      const matchedCert = certificates.find(c => c.certificationId === r.certificationId || normCode(c.certificationCode) === normCode(r.certificationCode));
-      const matchedSchedule = schedules.find(s => s.certificationId === r.certificationId || normCode(s.certificationCode) === normCode(r.certificationCode));
-      const lvl = r.certificationLevel || r.examLevel || matchedCert?.credentialLevel || matchedSchedule?.certificationLevel || matchedSchedule?.level || 'Professional Level';
+      const rLvl = getItemLevelKey(r);
+      const matchedCert = certificates.find(
+        c =>
+          (c.certificationId === r.certificationId || normCode(c.certificationCode) === normCode(r.certificationCode)) &&
+          getItemLevelKey(c) === rLvl
+      );
+      const matchedSchedule = schedules.find(
+        s =>
+          (s.certificationId === r.certificationId || normCode(s.certificationCode) === normCode(r.certificationCode)) &&
+          getItemLevelKey(s) === rLvl
+      );
+      const lvl = canonicalLevelName(r.certificationLevel || r.examLevel || matchedCert?.credentialLevel || matchedSchedule?.certificationLevel || matchedSchedule?.level || 'Professional Level');
       const threshold = Number(r.passingThreshold || 70);
       pushCompletedUnique({
         id: `comp_${r.id}`,
+        examId: getScopedExamId(r.certificationId, lvl),
+        examCode: getLevelExamCode(r.certificationCode, lvl),
         examName: r.certificationName,
         certificationCode: r.certificationCode,
         certificationId: r.certificationId,
@@ -283,14 +334,19 @@ export async function getCandidateSchedules(req, res) {
       const isPassedSchedule = s.passed === true || (s.status === 'completed' && ((s.percentage !== undefined && Number(s.percentage) >= threshold) || (s.score !== undefined && Number(s.score) >= threshold)));
       if (isPassedSchedule) {
         const normSCode = normCode(s.certificationCode);
-        const matchedCert = certificates.find(c =>
-          c.certificationId === s.certificationId ||
-          (c.certificationCode && normCode(c.certificationCode) === normSCode) ||
-          (c.certificationName && normCode(c.certificationName) === normCode(s.certificationName))
+        const sLvlKey = getItemLevelKey(s);
+        const matchedCert = certificates.find(
+          c =>
+            (c.certificationId === s.certificationId ||
+              (c.certificationCode && normCode(c.certificationCode) === normSCode) ||
+              (c.certificationName && normCode(c.certificationName) === normCode(s.certificationName))) &&
+            getItemLevelKey(c) === sLvlKey
         );
-        const lvl = s.certificationLevel || s.level || s.examLevel || matchedCert?.credentialLevel || 'Professional Level';
+        const lvl = canonicalLevelName(s.certificationLevel || s.level || s.examLevel || matchedCert?.credentialLevel || 'Professional Level');
         pushCompletedUnique({
           id: `comp_${s.id}`,
+          examId: s.examId || getScopedExamId(s.certificationId, lvl),
+          examCode: getLevelExamCode(s.certificationCode, lvl),
           examName: s.examName || s.certificationName,
           certificationCode: s.certificationCode,
           certificationId: s.certificationId,
@@ -314,9 +370,11 @@ export async function getCandidateSchedules(req, res) {
 
     // Also include any issued certificates that might not have matched above
     certificates.forEach(cert => {
-      const lvl = cert.credentialLevel || cert.certificationLevel || 'Professional Level';
+      const lvl = canonicalLevelName(cert.credentialLevel || cert.certificationLevel || 'Professional Level');
       pushCompletedUnique({
         id: `comp_${cert.id || cert.certificateNo}`,
+        examId: getScopedExamId(cert.certificationId, lvl),
+        examCode: getLevelExamCode(cert.certificationCode, lvl),
         examName: cert.certificationName,
         certificationCode: cert.certificationCode,
         certificationId: cert.certificationId,
@@ -337,32 +395,46 @@ export async function getCandidateSchedules(req, res) {
       });
     });
 
-    const passedCertIds = new Set(completedList.map(c => c.certificationId).filter(Boolean));
-    const passedCertCodes = new Set(completedList.map(c => normCode(c.certificationCode)).filter(Boolean));
+    const passedScopedKeys = new Set(
+      completedList.flatMap(c => {
+        const lKey = getItemLevelKey(c);
+        return [
+          c.certificationId ? `id:${c.certificationId}__${lKey}` : null,
+          c.certificationCode ? `code:${normCode(c.certificationCode)}__${lKey}` : null,
+        ].filter(Boolean);
+      })
+    );
+    const isLevelPassed = (s) => {
+      const lKey = getItemLevelKey(s);
+      return (
+        (s.certificationId && passedScopedKeys.has(`id:${s.certificationId}__${lKey}`)) ||
+        (s.certificationCode && passedScopedKeys.has(`code:${normCode(s.certificationCode)}__${lKey}`))
+      );
+    };
 
-    // STRICT RULE: Completed / passed exams NEVER stay in Upcoming Exams. Deduplicate remaining upcoming schedules by cert.
+    // STRICT RULE: Completed / passed level exams NEVER stay in Upcoming Exams; keep other unpaid/active levels independent.
     const seenUpcomingKeys = new Set();
     const pendingUpcoming = schedules.filter(s => {
       const normSCode = normCode(s.certificationCode);
-      const isPassed = s.passed === true ||
-        s.status === 'completed' ||
-        (s.certificationId && passedCertIds.has(s.certificationId)) ||
-        (normSCode && passedCertCodes.has(normSCode));
-
+      const isPassed = s.passed === true || s.status === 'completed' || isLevelPassed(s);
       if (isPassed) return false;
 
-      const dedupKey = s.certificationId || normSCode || s.id;
+      const sLvlKey = getItemLevelKey(s);
+      const dedupKey = `${s.certificationId || normSCode || s.id}__${sLvlKey}`;
       if (seenUpcomingKeys.has(dedupKey)) return false;
       seenUpcomingKeys.add(dedupKey);
       return true;
     }).map(s => {
       const normSCode = normCode(s.certificationCode);
+      const sLevel = canonicalLevelName(s.certificationLevel || s.level || s.examLevel || 'Professional Level');
+      const sLvlKey = normalizeLevelKey(sLevel);
       const certAttempts = attempts.filter(a =>
-        (a.scheduleId === s.id || a.scheduleId === s.scheduleId) ||
-        (s.certificationId && a.certificationId === s.certificationId) ||
-        (s.certificationCode && a.certificationCode && normCode(a.certificationCode) === normSCode)
+        ((a.scheduleId === s.id || a.scheduleId === s.scheduleId) ||
+          (((s.certificationId && a.certificationId === s.certificationId) ||
+            (s.certificationCode && a.certificationCode && normCode(a.certificationCode) === normSCode)) &&
+            matchesRecordLevel(a, sLevel)))
       );
-      // ONLY COMPLETED / SUBMITTED ATTEMPTS COUNT AGAINST THE ATTEMPT LIMIT
+      // ONLY COMPLETED / SUBMITTED ATTEMPTS COUNT AGAINST THE ATTEMPT LIMIT FOR THIS LEVEL
       const completedCertAttempts = certAttempts.filter(a =>
         a.status === 'completed' || a.submitted === true || (a.percentage !== undefined && a.percentage !== null)
       );
@@ -381,6 +453,11 @@ export async function getCandidateSchedules(req, res) {
 
       return {
         ...s,
+        level: sLevel,
+        examLevel: sLevel,
+        certificationLevel: sLevel,
+        examId: s.examId || getScopedExamId(s.certificationId, sLvlKey),
+        examCode: getLevelExamCode(s.certificationCode, sLvlKey),
         status: attemptsRemaining > 0 ? 'scheduled' : 'exhausted',
         scheduledTime,
         totalAttemptsAllowed,
@@ -394,21 +471,27 @@ export async function getCandidateSchedules(req, res) {
       };
     });
 
-    // Deduplicate upcoming so there's one card per enrolled certification & enrich with examEnrollments state
+    // Deduplicate upcoming by (certification, level) & backfill from Firestore examEnrollments single source of truth
     const candidateExamEnrollments = await getCandidateExamEnrollments(req.user.uid, req.user.candidateId, req.user.email);
     const uniqueUpcoming = [];
-    const seenCerts = new Set();
+    const seenCertLevels = new Set();
     for (const u of pendingUpcoming) {
-      const key = u.certificationId || normCode(u.certificationCode);
-      if (!seenCerts.has(key)) {
-        seenCerts.add(key);
+      const uLvlKey = getItemLevelKey(u);
+      const key = `${u.certificationId || normCode(u.certificationCode)}__${uLvlKey}`;
+      if (!seenCertLevels.has(key)) {
+        seenCertLevels.add(key);
+        const scopedUExamId = getScopedExamId(u.certificationId, uLvlKey);
         const matchedEe = candidateExamEnrollments.find(
-          ee => (u.certificationId && (ee.examId === u.certificationId || ee.certificationId === u.certificationId)) ||
-            (u.certificationCode && normCode(ee.certificationCode || ee.examCode) === normCode(u.certificationCode))
+          ee =>
+            ee.examId === scopedUExamId ||
+            (((u.certificationId && ee.certificationId === u.certificationId) ||
+              (u.certificationCode && normCode(ee.certificationCode || ee.examCode) === normCode(u.certificationCode))) &&
+              matchesRecordLevel(ee, uLvlKey))
         );
         const inProgAttempt = attempts.find(
           a => a.status === 'in-progress' &&
             !a.submitted &&
+            matchesRecordLevel(a, uLvlKey) &&
             ((u.id && (a.scheduleId === u.id || a.schedule_id === u.id)) ||
               (u.certificationId && a.certificationId === u.certificationId))
         );
@@ -433,6 +516,65 @@ export async function getCandidateSchedules(req, res) {
           remainingSeconds: inProgAttempt?.remainingSeconds ?? null,
         });
       }
+    }
+
+    // Also project any PAID/ENROLLED/IN_PROGRESS Firestore examEnrollment directly into My Exams if schedule wasn't hydrated yet
+    for (const ee of candidateExamEnrollments) {
+      const paySt = String(ee.paymentStatus || '').toUpperCase();
+      const exSt = String(ee.examStatus || '').toUpperCase();
+      if (exSt === 'COMPLETED') continue;
+      if (paySt !== 'PAID' && !['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(exSt)) continue;
+
+      const eeCertId = ee.certificationId;
+      const eeLevel = canonicalLevelName(ee.examLevel || 'Professional Level');
+      const eeLvlKey = normalizeLevelKey(eeLevel);
+      const dedupKey = `${eeCertId || normCode(ee.certificationCode)}__${eeLvlKey}`;
+      if (seenCertLevels.has(dedupKey)) continue;
+      if (isLevelPassed({ certificationId: eeCertId, certificationCode: ee.certificationCode, level: eeLevel })) continue;
+
+      seenCertLevels.add(dedupKey);
+      const examDate = new Date();
+      examDate.setDate(examDate.getDate() + 7);
+      const day = String(examDate.getDate()).padStart(2, '0');
+      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
+      const synthSched = {
+        id: ee.scheduleId || `sch_${ee.id}`,
+        scheduleId: ee.scheduleId || `sch_${ee.id}`,
+        candidateUid: req.user.uid,
+        candidateId: req.user.candidateId || ee.candidateId,
+        candidateName: req.user.fullName || ee.candidateName || 'Candidate',
+        candidateEmail: req.user.email || ee.candidateEmail,
+        certificationId: eeCertId,
+        certificationName: ee.examName,
+        certificationCode: ee.certificationCode,
+        certificationLevel: eeLevel,
+        level: eeLevel,
+        examLevel: eeLevel,
+        examId: ee.examId || getScopedExamId(eeCertId, eeLvlKey),
+        examName: ee.examName,
+        examCode: ee.examCode || getLevelExamCode(ee.certificationCode, eeLvlKey),
+        scheduledDate: examDate.toISOString().split('T')[0],
+        scheduledDateDay: day,
+        scheduledDateMonth: monthYear,
+        scheduledDateFormatted: `${day} ${monthYear}`,
+        scheduledTime: 'Available Now • Online Proctored',
+        mode: 'Online Proctored',
+        durationMinutes: Number(ee.examDuration || 90),
+        passingPercentage: Number(ee.passingPercentage || 70),
+        status: 'scheduled',
+        paymentStatus: 'PAID',
+        enrollmentStatus: 'ENROLLED',
+        examStatus: exSt === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'ENROLLED',
+        purchasedAt: ee.purchasedAt || ee.updatedAt,
+        startedAt: ee.startedAt || null,
+        totalAttemptsAllowed: 3,
+        attemptsCompleted: 0,
+        attemptsRemaining: 3,
+        isRetake: false,
+      };
+      db.addDoc('examSchedules', synthSched);
+      uniqueUpcoming.push(synthSched);
     }
 
     return res.json({
@@ -570,6 +712,11 @@ export async function startExam(req, res) {
 
     let schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId);
 
+    if (!schedule) {
+      await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail).catch(() => false);
+      schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId);
+    }
+
     // Prevent unauthorized access to another candidate's exam schedule
     if (schedule && !matchesCandidate(schedule) && req.user?.role !== 'Super Admin') {
       logAudit(req, 'UNAUTHORIZED_EXAM_ACCESS', 'Security', `Blocked unauthorized exam start for schedule ${scheduleId} by ${candidateEmail || uid}`);
@@ -634,49 +781,53 @@ export async function startExam(req, res) {
     const certId = schedule.certificationId;
     const certCode = schedule.certificationCode;
     const cert = db.findOne('certifications', c => (certId && c.id === certId) || (certCode && c.code === certCode));
+    const scheduleLevelHint = schedule.level || schedule.examLevel || schedule.certificationLevel || cert?.level || 'Professional Level';
 
-    // Strict Payment & Enrollment Verification before starting examination
+    // Strict Level-Scoped Payment & Enrollment Verification before starting examination
     const verifiedPayment = db.findOne('payments', p =>
       matchesCandidate(p) &&
       (p.certificationId === certId || (cert && p.certificationId === cert.id) || (certCode && p.certificationCode === certCode)) &&
+      matchesRecordLevel(p, scheduleLevelHint) &&
       (p.payment_status === 'successful' || p.paymentStatus === 'success')
     );
 
     const enrollment = db.findOne('enrollments', e =>
       matchesCandidate(e) &&
-      (e.certificationId === certId || (cert && e.certificationId === cert.id) || (certCode && e.certificationCode === certCode))
+      (e.certificationId === certId || (cert && e.certificationId === cert.id) || (certCode && e.certificationCode === certCode)) &&
+      matchesRecordLevel(e, scheduleLevelHint)
     );
 
     const isPaidCert = !cert || Number(cert.examFee || 0) > 0 || Number(cert.examFeeUSD || 0) > 0;
     if (isPaidCert && (!verifiedPayment || !enrollment)) {
-      logAudit(req, 'UNPAID_EXAM_BLOCKED', 'Security', `Blocked unpaid exam start for ${cert?.name || certId} by ${candidateEmail || uid}`);
+      logAudit(req, 'UNPAID_EXAM_BLOCKED', 'Security', `Blocked unpaid exam start for ${cert?.name || certId} (${scheduleLevelHint}) by ${candidateEmail || uid}`);
       return res.status(402).json({
         success: false,
         paymentRequired: true,
-        message: 'Payment Required: You must complete verified payment and enrollment before starting this certification examination.',
+        message: `Payment Required: You must complete verified payment and enrollment for ${canonicalLevelName(scheduleLevelHint)} before starting this examination.`,
       });
     }
 
     // Lock the purchased exam level strictly from server-side enrollment / registration / verified payment
-    // (cannot be modified from frontend query/body)
     const reg = db.findOne('examRegistrations', r =>
       (schedule.registrationId && (r.registrationId === schedule.registrationId || r.id === schedule.registrationId)) ||
-      (matchesCandidate(r) && (r.certificationId === certId || r.certificationCode === certCode || (cert && r.certificationId === cert.id)))
+      (matchesCandidate(r) &&
+        (r.certificationId === certId || r.certificationCode === certCode || (cert && r.certificationId === cert.id)) &&
+        matchesRecordLevel(r, scheduleLevelHint))
     );
 
-    const targetLevel = (
+    const targetLevel = canonicalLevelName(
+      schedule.level ||
+      schedule.examLevel ||
+      schedule.certificationLevel ||
       enrollment?.certificationLevel ||
       enrollment?.certification_level ||
       verifiedPayment?.certificationLevel ||
       verifiedPayment?.certification_level ||
       reg?.levelName ||
       reg?.selectedExamLevel ||
-      schedule.level ||
-      schedule.examLevel ||
-      schedule.certificationLevel ||
       cert?.level ||
       'Professional Level'
-    ).trim();
+    );
 
     const targetExamLevelCode = targetLevel.toLowerCase().includes('foundation')
       ? 'FOUNDATION'
@@ -712,10 +863,11 @@ export async function startExam(req, res) {
     const negativeMarkingEnabled = Boolean(levelConfig?.negativeMarkingEnabled);
     const negativeMarkingValue = Number(levelConfig?.negativeMarkingValue || 0);
 
-    // Check attempt eligibility against configured maximum attempts
+    // Check attempt eligibility against configured maximum attempts for this exam level
     const completedAttemptsForCert = db.find('examAttempts', a =>
       matchesCandidate(a) &&
       (a.certificationId === certId || (cert && a.certificationId === cert.id)) &&
+      matchesRecordLevel(a, targetLevel) &&
       (a.status === 'completed' || a.submitted === true)
     );
     if (completedAttemptsForCert.length >= allowedAttempts) {
@@ -1069,11 +1221,13 @@ export async function beginExamSession(req, res) {
 
     const certId = attempt?.certificationId || schedule?.certificationId;
     const certCode = attempt?.certificationCode || schedule?.certificationCode;
+    const beginLevel = canonicalLevelName(attempt?.levelName || schedule?.level || schedule?.examLevel || schedule?.certificationLevel || 'Professional Level');
     const normC = (v) => (v || '').toString().replace(/®/g, '').trim().toLowerCase();
 
     const matchingEnrs = db.find('enrollments', e =>
       ((uid && e.candidateUid === uid) || (candidateId && (e.candidateId === candidateId || e.candidate_id === candidateId))) &&
-      ((certId && e.certificationId === certId) || (certCode && normC(e.certificationCode) === normC(certCode)))
+      ((certId && e.certificationId === certId) || (certCode && normC(e.certificationCode) === normC(certCode))) &&
+      matchesRecordLevel(e, beginLevel)
     );
     matchingEnrs.forEach(enr => {
       if (String(enr.examStatus || '').toUpperCase() !== 'PASSED') {
@@ -1085,16 +1239,16 @@ export async function beginExamSession(req, res) {
     });
 
     if (certId || certCode) {
-      upsertExamEnrollment({
+      await upsertExamEnrollmentAtomic({
         candidateId: candidateId || schedule?.candidateId,
         candidateUid: uid || schedule?.candidateUid,
         candidateEmail: candidateEmail || schedule?.candidateEmail,
-        examId: certId || certCode,
+        examId: getScopedExamId(certId || certCode, beginLevel),
         certificationId: certId,
-        examCode: certCode,
+        examCode: getLevelExamCode(certCode, beginLevel),
         certificationCode: certCode,
         examName: attempt?.certificationName || schedule?.certificationName,
-        examLevel: attempt?.levelName || schedule?.level || 'Professional Level',
+        examLevel: beginLevel,
         scheduleId: schedule?.id || scheduleId,
         examStatus: 'IN_PROGRESS',
         startedAt: nowIso,
@@ -1287,12 +1441,14 @@ export async function submitExam(req, res) {
 
     // Update schedule only if passed; if failed, it stays in upcoming exams only
     const normC = (str) => (str || '').replace(/®/g, '').trim().toLowerCase();
+    const attemptLevelHint = canonicalLevelName(attempt.levelName || attempt.certificationLevel || attempt.examLevel || 'Professional Level');
     let schedule = db.findOne('examSchedules', s =>
       (attempt.scheduleId && (s.id === attempt.scheduleId || s.scheduleId === attempt.scheduleId)) ||
       (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) ||
       ((s.candidateUid === uid || (req.user?.email && s.candidateEmail?.toLowerCase() === req.user.email.toLowerCase())) &&
         (s.certificationId === attempt.certificationId ||
-          (s.certificationCode && attempt.certificationCode && normC(s.certificationCode) === normC(attempt.certificationCode))))
+          (s.certificationCode && attempt.certificationCode && normC(s.certificationCode) === normC(attempt.certificationCode))) &&
+        matchesRecordLevel(s, attemptLevelHint))
     );
     if (schedule && passed) {
       db.updateDoc('examSchedules', schedule.id, {
@@ -1302,7 +1458,11 @@ export async function submitExam(req, res) {
       });
     }
 
-    // Result record
+    const resolvedCredentialLevel = canonicalLevelName(attempt.levelName || schedule?.certificationLevel || schedule?.level || 'Professional Level');
+    const scopedSubmitExamId = getScopedExamId(attempt.certificationId || attempt.certificationCode, resolvedCredentialLevel);
+    const scopedSubmitExamCode = getLevelExamCode(attempt.certificationCode, resolvedCredentialLevel);
+
+    // Result record (scoped to exact level)
     const resultRecord = {
       id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
       attemptId: attempt.id,
@@ -1312,11 +1472,17 @@ export async function submitExam(req, res) {
       candidateEmail: req.user?.email || attempt.candidateEmail || '',
       candidateName: attempt.candidateName,
       certificationId: attempt.certificationId,
+      examId: scopedSubmitExamId,
+      examCode: scopedSubmitExamCode,
       certificationName: attempt.certificationName,
       certificationCode: attempt.certificationCode,
+      certificationLevel: resolvedCredentialLevel,
+      examLevel: resolvedCredentialLevel,
+      levelName: resolvedCredentialLevel,
       score: totalScore,
       maxScore,
       percentage,
+      passingThreshold: effectivePassingPct,
       passed,
       issueCertificateEligible: passed,
       publishedAt: submitTime,
@@ -1328,8 +1494,6 @@ export async function submitExam(req, res) {
     let retakeScheduleRecord = null;
     const candidateName = req.user?.fullName || attempt.candidateName || 'Candidate';
     const effectiveCandidateId = candidateId || attempt.candidateId || (req.user?.uid ? `AICQB-${req.user.uid.slice(0, 6).toUpperCase()}` : 'AICQB-CAND');
-
-    const resolvedCredentialLevel = attempt.levelName || schedule?.certificationLevel || schedule?.level || 'Professional Level';
 
     if (passed) {
       // Auto-issue official AICQB certificate with the exact purchased exam level!
@@ -1355,14 +1519,15 @@ export async function submitExam(req, res) {
         });
       }
 
-      // Update ALL matching enrollments for this candidate + certification to completed
+      // Update ONLY matching enrollments for this candidate + certification + purchased level to completed
       const normCodeMatch = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
       const matchingEnrollments = db.find(
         'enrollments',
         e =>
           (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
           (e.certificationId === attempt.certificationId ||
-            (attempt.certificationCode && normCodeMatch(e.certificationCode) === normCodeMatch(attempt.certificationCode)))
+            (attempt.certificationCode && normCodeMatch(e.certificationCode) === normCodeMatch(attempt.certificationCode))) &&
+          matchesRecordLevel(e, resolvedCredentialLevel)
       );
       matchingEnrollments.forEach((enr) => {
         db.updateDoc('enrollments', enr.id, {
@@ -1373,13 +1538,23 @@ export async function submitExam(req, res) {
         });
       });
 
-      upsertExamEnrollment({
+      const passResultObj = {
+        score: totalScore,
+        maxScore,
+        percentage,
+        passed: true,
+        grade: certificate?.grade || (percentage >= 90 ? 'Grade A+ (Distinction)' : percentage >= 80 ? 'Grade A (Merit)' : 'Grade B (Pass)'),
+        attemptNumber: attempt.attemptNumber || 1,
+        certificateNo: certificate?.certificateNo || null,
+      };
+
+      await upsertExamEnrollmentAtomic({
         candidateId: effectiveCandidateId,
         candidateUid: uid,
         candidateEmail: req.user?.email || attempt.candidateEmail,
-        examId: attempt.certificationId || attempt.certificationCode,
+        examId: scopedSubmitExamId,
         certificationId: attempt.certificationId,
-        examCode: attempt.certificationCode,
+        examCode: scopedSubmitExamCode,
         certificationCode: attempt.certificationCode,
         examName: attempt.certificationName,
         examLevel: resolvedCredentialLevel,
@@ -1387,16 +1562,18 @@ export async function submitExam(req, res) {
         paymentStatus: 'PAID',
         enrollmentStatus: 'ENROLLED',
         completedAt: submitTime,
+        result: passResultObj,
       });
 
-      // Mark ALL schedules for this candidate + certification as completed so no duplicate stays in Upcoming
+      // Mark ONLY schedules for this candidate + certification + level as completed
       const matchingSchedules = db.find(
         'examSchedules',
         s =>
           (schedule && s.id === schedule.id) ||
           ((s.candidateUid === uid || s.candidateId === attempt.candidateId || s.candidateId === effectiveCandidateId) &&
             (s.certificationId === attempt.certificationId ||
-              (attempt.certificationCode && normCodeMatch(s.certificationCode) === normCodeMatch(attempt.certificationCode))))
+              (attempt.certificationCode && normCodeMatch(s.certificationCode) === normCodeMatch(attempt.certificationCode))) &&
+            matchesRecordLevel(s, resolvedCredentialLevel))
       );
       matchingSchedules.forEach((sched) => {
         db.updateDoc('examSchedules', sched.id, {
@@ -1415,19 +1592,28 @@ export async function submitExam(req, res) {
     } else {
       // -------------------------------------------------------------------
       // FAILED ATTEMPT: STRICTLY DO NOT GENERATE CERTIFICATE
-      // ALLOW CANDIDATE A MAXIMUM OF 2 RETAKES (TOTAL 3 ATTEMPTS)
+      // ALLOW CANDIDATE A MAXIMUM OF 2 RETAKES (TOTAL 3 ATTEMPTS) PER LEVEL
       // -------------------------------------------------------------------
       certificate = null;
 
-      // Check completed attempts for this candidate and certification
+      // Check completed attempts for this candidate, certification AND level
       const completedPriorAttempts = db.find(
         'examAttempts',
         a =>
           (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
           (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
+          matchesRecordLevel(a, resolvedCredentialLevel) &&
           (a.status === 'completed' || a.submitted === true)
       );
       const attemptCount = Math.max(1, completedPriorAttempts.length);
+      const failResultObj = {
+        score: totalScore,
+        maxScore,
+        percentage,
+        passed: false,
+        grade: 'Fail',
+        attemptNumber: attemptCount,
+      };
 
       if (attemptCount < maxAttemptsAllowed) {
         retakeGranted = true;
@@ -1448,9 +1634,12 @@ export async function submitExam(req, res) {
           certificationId: attempt.certificationId,
           certificationName: attempt.certificationName,
           certificationCode: attempt.certificationCode,
-          examId: attempt.examId || `exam_${attempt.certificationId}`,
+          certificationLevel: resolvedCredentialLevel,
+          level: resolvedCredentialLevel,
+          examLevel: resolvedCredentialLevel,
+          examId: scopedSubmitExamId,
           examName: `${attempt.certificationName} (Retake - Attempt ${retakeNumber} of ${maxAttemptsAllowed})`,
-          examCode: `${attempt.certificationCode}-EXAM`,
+          examCode: scopedSubmitExamCode,
           scheduledDate: now.toISOString().split('T')[0],
           scheduledDateDay: day,
           scheduledDateMonth: monthYear,
@@ -1493,14 +1682,15 @@ export async function submitExam(req, res) {
           db.addDoc('examSchedules', retakeScheduleRecord);
         }
 
-        // Keep enrollment PAID & active while attempts remain — NEVER ask candidate to pay again till attempts are exhausted
+        // Keep enrollment for this level PAID & active while attempts remain
         const normCodeFail = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
         const matchingEnrsFail = db.find(
           'enrollments',
           e =>
             (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
             (e.certificationId === attempt.certificationId ||
-              (attempt.certificationCode && normCodeFail(e.certificationCode) === normCodeFail(attempt.certificationCode)))
+              (attempt.certificationCode && normCodeFail(e.certificationCode) === normCodeFail(attempt.certificationCode))) &&
+            matchesRecordLevel(e, resolvedCredentialLevel)
         );
         matchingEnrsFail.forEach((enr) => {
           db.updateDoc('enrollments', enr.id, {
@@ -1516,20 +1706,21 @@ export async function submitExam(req, res) {
           });
         });
 
-        upsertExamEnrollment({
+        await upsertExamEnrollmentAtomic({
           candidateId: effectiveCandidateId,
           candidateUid: uid,
           candidateEmail: req.user?.email || attempt.candidateEmail,
-          examId: attempt.certificationId || attempt.certificationCode,
+          examId: scopedSubmitExamId,
           certificationId: attempt.certificationId,
-          examCode: attempt.certificationCode,
+          examCode: scopedSubmitExamCode,
           certificationCode: attempt.certificationCode,
           examName: attempt.certificationName,
-          examLevel: attempt.levelName || 'Professional Level',
+          examLevel: resolvedCredentialLevel,
           examStatus: 'ENROLLED',
           paymentStatus: 'PAID',
           enrollmentStatus: 'ENROLLED',
           allowResetForRetake: true,
+          result: failResultObj,
         });
 
         const cand = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
@@ -1552,14 +1743,15 @@ export async function submitExam(req, res) {
             nextAttemptEligibility: false,
           });
         }
-        // Only once ALL attempts are exhausted, mark enrollment as exhausted so candidate can re-enroll if desired
+        // Only once ALL attempts for this level are exhausted, mark level enrollment as exhausted
         const normCodeExh = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
         const matchingEnrsExh = db.find(
           'enrollments',
           e =>
             (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
             (e.certificationId === attempt.certificationId ||
-              (attempt.certificationCode && normCodeExh(e.certificationCode) === normCodeExh(attempt.certificationCode)))
+              (attempt.certificationCode && normCodeExh(e.certificationCode) === normCodeExh(attempt.certificationCode))) &&
+            matchesRecordLevel(e, resolvedCredentialLevel)
         );
         matchingEnrsExh.forEach((enr) => {
           db.updateDoc('enrollments', enr.id, {
@@ -1570,6 +1762,23 @@ export async function submitExam(req, res) {
             attemptsRemaining: 0,
             totalAttemptsAllowed: maxAttemptsAllowed,
           });
+        });
+
+        await upsertExamEnrollmentAtomic({
+          candidateId: effectiveCandidateId,
+          candidateUid: uid,
+          candidateEmail: req.user?.email || attempt.candidateEmail,
+          examId: scopedSubmitExamId,
+          certificationId: attempt.certificationId,
+          examCode: scopedSubmitExamCode,
+          certificationCode: attempt.certificationCode,
+          examName: attempt.certificationName,
+          examLevel: resolvedCredentialLevel,
+          examStatus: 'COMPLETED',
+          paymentStatus: 'PAID',
+          enrollmentStatus: 'ENROLLED',
+          completedAt: submitTime,
+          result: failResultObj,
         });
       }
     }
@@ -1591,6 +1800,7 @@ export async function submitExam(req, res) {
         a =>
           (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
           (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
+          matchesRecordLevel(a, resolvedCredentialLevel) &&
           (a.status === 'completed' || a.submitted === true)
       ).length
     );
@@ -2077,6 +2287,11 @@ export async function saveIdentityVerification(req, res) {
 
     // Update schedule with verified photos
     let schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId);
+
+    if (!schedule) {
+      await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail).catch(() => false);
+      schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId);
+    }
     if (schedule) {
       db.updateDoc('examSchedules', schedule.id, {
         identityVerified: verificationStatus === 'Identity Verified',

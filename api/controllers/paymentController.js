@@ -1,10 +1,187 @@
 import crypto from 'crypto';
 import os from 'os';
 import db from '../config/db.js';
-import { getFirestore, syncDocToFirestore } from '../config/firebase.js';
-import { razorpay, verifyPaymentSignature, verifyWebhookSignature, key_id, getRazorpayInstance, getRazorpayKeyId } from '../config/razorpay.js';
+import { getFirestore, syncDocToFirestore, fetchCollectionFromFirestore, getFirebaseStatus } from '../config/firebase.js';
+import {
+  razorpay,
+  verifyPaymentSignature,
+  verifyWebhookSignature,
+  key_id,
+  getRazorpayInstance,
+  getRazorpayKeyId,
+  validateRazorpayConfig,
+} from '../config/razorpay.js';
 import { logAudit } from '../middleware/auth.js';
-import { upsertExamEnrollment } from '../services/examEnrollmentService.js';
+import {
+  upsertExamEnrollment,
+  upsertExamEnrollmentAtomic,
+  hydrateCandidateStateFromFirestore,
+  getCandidateExamEnrollments,
+  normalizeLevelKey,
+  canonicalLevelName,
+  getScopedExamId,
+  getLevelExamCode,
+  matchesRecordLevel,
+} from '../services/examEnrollmentService.js';
+
+async function findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId } = {}) {
+  let payment = db.findOne(
+    'payments',
+    p =>
+      (paymentId && (p.paymentId === paymentId || p.payment_id === paymentId || p.id === paymentId || p.razorpayOrderId === paymentId)) ||
+      (razorpayOrderId && (p.razorpayOrderId === razorpayOrderId || p.razorpay_order_id === razorpayOrderId)) ||
+      (razorpayPaymentId && (p.razorpayPaymentId === razorpayPaymentId || p.razorpay_payment_id === razorpayPaymentId))
+  );
+  if (payment) return payment;
+
+  const fsDb = getFirestore();
+  if (!fsDb) return null;
+
+  try {
+    if (paymentId) {
+      const snap = await fsDb.collection('payments').doc(String(paymentId)).get();
+      if (snap.exists) {
+        const doc = { id: snap.id, ...snap.data() };
+        db.hydrateDoc('payments', doc.id, doc);
+        return doc;
+      }
+    }
+    if (razorpayOrderId) {
+      const q = await fsDb.collection('payments').where('razorpayOrderId', '==', String(razorpayOrderId)).limit(1).get();
+      if (!q.empty) {
+        const snap = q.docs[0];
+        const doc = { id: snap.id, ...snap.data() };
+        db.hydrateDoc('payments', doc.id, doc);
+        return doc;
+      }
+    }
+    if (razorpayPaymentId) {
+      const q = await fsDb.collection('payments').where('razorpayPaymentId', '==', String(razorpayPaymentId)).limit(1).get();
+      if (!q.empty) {
+        const snap = q.docs[0];
+        const doc = { id: snap.id, ...snap.data() };
+        db.hydrateDoc('payments', doc.id, doc);
+        return doc;
+      }
+    }
+  } catch (err) {
+    console.warn('[Payments] Firestore lookup warning:', err.message);
+  }
+  return null;
+}
+
+async function reconcilePaymentWithRazorpay(payment, req = null) {
+  if (!payment) return { fulfilled: false, payment: null };
+  if (payment.paymentStatus === 'success' || payment.payment_status === 'successful') {
+    return { fulfilled: true, payment };
+  }
+
+  const orderId = payment.razorpayOrderId || payment.razorpay_order_id;
+  const activeRzp = getRazorpayInstance() || razorpay;
+  if (!orderId || !orderId.startsWith('order_') || orderId.startsWith('order_temp_') || !activeRzp?.orders) {
+    return { fulfilled: false, payment };
+  }
+
+  try {
+    const orderPayments = await activeRzp.orders.fetchPayments(orderId).catch(() => null);
+    const items = Array.isArray(orderPayments?.items) ? orderPayments.items : [];
+    let capturedItem = items.find(i => i.status === 'captured');
+
+    if (!capturedItem) {
+      const authItem = items.find(i => i.status === 'authorized');
+      if (authItem && activeRzp.payments?.capture) {
+        try {
+          capturedItem = await activeRzp.payments.capture(authItem.id, authItem.amount, authItem.currency || payment.currency || 'INR');
+        } catch (capErr) {
+          console.warn('[Razorpay] Auto-capture authorized payment note:', capErr.message);
+        }
+      }
+    }
+
+    if (capturedItem && (capturedItem.status === 'captured' || capturedItem.captured === true)) {
+      const fulfilled = await fulfillVerifiedPayment({
+        payment,
+        effectiveUid: payment.candidateUid || '',
+        effectiveCandidateId: payment.candidateId || payment.candidate_id || '',
+        effectiveEmail: (payment.candidateEmail || payment.candidate_email || capturedItem.email || '').toLowerCase(),
+        effectiveName: payment.candidateName || payment.candidate_name || 'Candidate',
+        effectivePhone: payment.candidatePhone || payment.candidate_phone || capturedItem.contact || '',
+        razorpayOrderId: orderId,
+        razorpayPaymentId: capturedItem.id,
+        paidAt: new Date().toISOString(),
+        signatureVerificationStatus: 'razorpay_api_reconciled',
+        req,
+      });
+      return { fulfilled: true, ...fulfilled };
+    }
+
+    const failedItem = items.find(i => i.status === 'failed');
+    if (failedItem && payment.paymentStatus !== 'failed') {
+      const updated = db.updateDoc('payments', payment.id, {
+        payment_status: 'failed',
+        paymentStatus: 'failed',
+        razorpayPaymentId: failedItem.id,
+        signatureVerificationStatus: failedItem.error_description || 'razorpay_failed',
+        failedAt: new Date().toISOString(),
+      });
+      await syncDocToFirestore('payments', updated.id, updated).catch(() => {});
+      const failLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || 'Professional Level');
+      await upsertExamEnrollmentAtomic({
+        candidateId: payment.candidateId,
+        candidateUid: payment.candidateUid,
+        candidateEmail: payment.candidateEmail,
+        examId: getScopedExamId(payment.certificationId, failLevel),
+        certificationId: payment.certificationId,
+        examCode: getLevelExamCode(payment.certificationCode, failLevel),
+        certificationCode: payment.certificationCode,
+        examName: payment.certificationName,
+        examLevel: failLevel,
+        razorpayOrderId: orderId,
+        paymentId: payment.paymentId || payment.id,
+        paymentStatus: 'PAYMENT_FAILED',
+        enrollmentStatus: 'FAILED',
+        examStatus: 'PAYMENT_FAILED',
+        failureReason: failedItem.error_description || failedItem.error_reason || 'Payment failed',
+        allowResetFromPending: true,
+      });
+      return { fulfilled: false, failed: true, payment: updated };
+    }
+  } catch (err) {
+    console.warn('[Razorpay] Order reconciliation notice:', err.message);
+  }
+  return { fulfilled: false, payment };
+}
+
+export async function reconcilePendingPaymentsForCandidate(uid, candidateId, email) {
+  await hydrateCandidateStateFromFirestore(uid, candidateId, email);
+  const candidatePayments = db
+    .find('payments', p => matchCandidateRecord(p, uid, candidateId, email))
+    .filter(p => p.paymentStatus !== 'success' && p.payment_status !== 'successful' && p.razorpayOrderId)
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+    .slice(0, 5);
+
+  let reconciledCount = 0;
+  for (const pay of candidatePayments) {
+    const res = await reconcilePaymentWithRazorpay(pay, null);
+    if (res?.fulfilled) reconciledCount++;
+  }
+  return reconciledCount;
+}
+
+export async function reconcileCandidatePaymentsEndpoint(req, res) {
+  try {
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId;
+    const email = req.user?.email;
+    const reconciledCount = await reconcilePendingPaymentsForCandidate(uid, candidateId, email);
+    const counts = syncCandidateCounters(uid, candidateId, email);
+    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
+    return res.json({ success: true, reconciledCount, counts, examEnrollments });
+  } catch (err) {
+    console.error('[Razorpay] Reconcile error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to reconcile candidate payments.' });
+  }
+}
 
 export function getLocalNetworkIp() {
   try {
@@ -53,20 +230,35 @@ export async function createOrder(req, res) {
 
     const uid = req.user?.uid || `guest_${Date.now()}`;
     const candidateId = req.user?.candidateId || `AICQB-${Date.now().toString().slice(-7)}`;
+    const candidateEmailResolved = candidateEmail || req.user?.email || '';
+
+    const rzpConfig = validateRazorpayConfig();
+    if (!rzpConfig.ok) {
+      console.error(`[Razorpay CreateOrder Error] ${rzpConfig.code}: ${rzpConfig.message}`);
+      return res.status(500).json({
+        success: false,
+        code: rzpConfig.code,
+        message: rzpConfig.message,
+      });
+    }
+
+    await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmailResolved);
 
     const cert = db.findOne('certifications', c => c.id === certificationId || c.code === certificationId);
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certification program not found.' });
     }
 
-    const requestedLevel = (certificationLevel || level || cert.level || 'Professional Level').trim();
+    const requestedLevel = canonicalLevelName(certificationLevel || level || cert.level || 'Professional Level');
+    const scopedExamId = getScopedExamId(cert.id, requestedLevel);
+    const scopedExamCode = getLevelExamCode(cert.code, requestedLevel);
 
     // Dynamically look up level configuration from examLevels
     const allExamLevels = db.getCollection('examLevels') || [];
     const levelConfig = allExamLevels.find(l =>
       (l.certificationId === cert.id || l.certificationCode === cert.code) &&
-      (l.levelName?.toLowerCase() === requestedLevel.toLowerCase() || (req.body.levelId && l.levelId === req.body.levelId))
-    ) || allExamLevels.find(l => l.levelName?.toLowerCase() === requestedLevel.toLowerCase());
+      (normalizeLevelKey(l.levelName) === normalizeLevelKey(requestedLevel) || (req.body.levelId && l.levelId === req.body.levelId))
+    ) || allExamLevels.find(l => normalizeLevelKey(l.levelName) === normalizeLevelKey(requestedLevel));
 
     // Determine actual amount server-side based on dynamic exam level & region.
     const isIndia = (country && country.trim().toLowerCase() === 'india') || currency.toUpperCase() === 'INR';
@@ -99,22 +291,89 @@ export async function createOrder(req, res) {
     // Subunits for Razorpay: paise for INR, cents for USD
     const amountInSubunits = Math.round(amount * 100);
 
-    // Prevent duplicate payment while candidate is completed OR still has remaining exam attempts
+    // Prevent duplicate payment per (candidateId, examId/level) while keeping Foundation, Professional & Expert independent
+    const matchingExamEnrollment = db.findOne(
+      'examEnrollments',
+      e =>
+        matchCandidateRecord(e, uid, candidateId, candidateEmail) &&
+        (e.examId === scopedExamId ||
+          ((e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
+            matchesRecordLevel(e, requestedLevel)))
+    );
+
     const matchingEnrollments = db.find(
       'enrollments',
-      e => (e.candidateUid === uid || e.candidateId === candidateId || (candidateEmail && e.candidateEmail?.toLowerCase() === candidateEmail.toLowerCase())) && e.certificationId === cert.id
+      e =>
+        matchCandidateRecord(e, uid, candidateId, candidateEmail) &&
+        (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
+        matchesRecordLevel(e, requestedLevel)
     );
     const existingEnrollment = matchingEnrollments[matchingEnrollments.length - 1];
+
+    const completedAttempts = db.find(
+      'examAttempts',
+      a =>
+        matchCandidateRecord(a, uid, candidateId, candidateEmail) &&
+        (a.certificationId === cert.id || (cert.code && normCodeVal(a.certificationCode) === normCodeVal(cert.code))) &&
+        matchesRecordLevel(a, requestedLevel) &&
+        (a.status === 'completed' || a.submitted === true)
+    );
+
+    if (matchingExamEnrollment) {
+      const eeExamSt = String(matchingExamEnrollment.examStatus || '').toUpperCase();
+      const eePaySt = String(matchingExamEnrollment.paymentStatus || '').toUpperCase();
+      const eeEnrSt = String(matchingExamEnrollment.enrollmentStatus || '').toUpperCase();
+      if (eeExamSt === 'COMPLETED') {
+        return res.status(400).json({
+          success: false,
+          alreadyCompleted: true,
+          examId: scopedExamId,
+          examLevel: requestedLevel,
+          message: `You have already passed and completed the ${requestedLevel} exam for ${cert.name}.`,
+        });
+      }
+      if (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(eeExamSt) || (eePaySt === 'PAID' && eeEnrSt === 'ENROLLED')) {
+        const maxAtts = Number(existingEnrollment?.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
+        const attRemaining = Math.max(0, maxAtts - completedAttempts.length);
+        if (attRemaining > 0) {
+          const existingSchedule = db.findOne(
+            'examSchedules',
+            s =>
+              matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
+              s.certificationId === cert.id &&
+              matchesRecordLevel(s, requestedLevel) &&
+              s.status !== 'completed'
+          );
+          return res.status(400).json({
+            success: false,
+            alreadyEnrolled: true,
+            examId: scopedExamId,
+            examLevel: requestedLevel,
+            retakeAvailable: completedAttempts.length > 0,
+            attemptsRemaining: attRemaining,
+            totalAttemptsAllowed: maxAtts,
+            scheduleId: existingSchedule?.id || existingSchedule?.scheduleId || matchingExamEnrollment.scheduleId || null,
+            message:
+              completedAttempts.length > 0
+                ? `No additional payment required — you still have ${attRemaining} of ${maxAtts} exam attempt(s) remaining for ${requestedLevel}. Go to My Exams to retake for free.`
+                : `You are already enrolled in ${cert.name} (${requestedLevel}). Go to My Exams to start your examination.`,
+          });
+        }
+      }
+    }
 
     if (existingEnrollment) {
       const isCompletedEnr =
         String(existingEnrollment.status || '').toLowerCase() === 'completed' ||
-        String(existingEnrollment.examStatus || '').toUpperCase() === 'PASSED';
+        String(existingEnrollment.examStatus || '').toUpperCase() === 'PASSED' ||
+        String(existingEnrollment.examStatus || '').toUpperCase() === 'COMPLETED';
       if (isCompletedEnr) {
         return res.status(400).json({
           success: false,
           alreadyCompleted: true,
-          message: 'You have already passed and completed this certification program.',
+          examId: scopedExamId,
+          examLevel: requestedLevel,
+          message: `You have already passed and completed the ${requestedLevel} exam for ${cert.name}.`,
         });
       }
 
@@ -122,75 +381,95 @@ export async function createOrder(req, res) {
         String(existingEnrollment.status || '').toLowerCase()
       );
       if (isPaidActive) {
-        const completedAttempts = db.find(
-          'examAttempts',
-          a =>
-            (a.candidateUid === uid || a.candidateId === candidateId || (candidateEmail && a.candidateEmail?.toLowerCase() === candidateEmail.toLowerCase())) &&
-            a.certificationId === cert.id &&
-            (a.status === 'completed' || a.submitted === true)
-        );
         const maxAtts = Number(existingEnrollment.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
         const attRemaining = Math.max(0, maxAtts - completedAttempts.length);
         if (attRemaining > 0) {
           const existingSchedule = db.findOne(
             'examSchedules',
-            s => (s.candidateUid === uid || s.candidateId === candidateId) && s.certificationId === cert.id && s.status !== 'completed'
+            s =>
+              matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
+              s.certificationId === cert.id &&
+              matchesRecordLevel(s, requestedLevel) &&
+              s.status !== 'completed'
           );
           return res.status(400).json({
             success: false,
             alreadyEnrolled: true,
+            examId: scopedExamId,
+            examLevel: requestedLevel,
             retakeAvailable: completedAttempts.length > 0,
             attemptsRemaining: attRemaining,
             totalAttemptsAllowed: maxAtts,
             scheduleId: existingSchedule?.id || existingSchedule?.scheduleId || null,
             message:
               completedAttempts.length > 0
-                ? `No additional payment required — you still have ${attRemaining} of ${maxAtts} exam attempt(s) remaining. Go to My Exams to retake for free.`
-                : 'You are already enrolled in this certification program. Go to My Exams to start your examination.',
+                ? `No additional payment required — you still have ${attRemaining} of ${maxAtts} exam attempt(s) remaining for ${requestedLevel}. Go to My Exams to retake for free.`
+                : `You are already enrolled in ${cert.name} (${requestedLevel}). Go to My Exams to start your examination.`,
           });
         }
       }
     }
 
     const receipt = `rcpt_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-    let razorpayOrderId = `order_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    let razorpayOrderId = '';
     let isRazorpayLiveOrder = false;
 
     const activeRzp = getRazorpayInstance() || razorpay;
-    const activeKeyId = getRazorpayKeyId() || key_id;
+    const activeKeyId = rzpConfig.keyId || getRazorpayKeyId() || key_id;
 
-    // Try to create real Razorpay order if Razorpay SDK configured
-    if (activeRzp && activeRzp.orders) {
-      try {
-        const orderResponse = await activeRzp.orders.create({
-          amount: amountInSubunits,
-          currency: finalCurrency,
-          receipt,
-          notes: {
-            candidateUid: uid,
-            candidateId,
-            candidateName: candidateName || req.user?.fullName || 'Candidate',
-            candidateEmail: candidateEmail || req.user?.email || 'candidate@aicqb.org',
-            country: country || 'India',
-            certificationId: cert.id,
-            certificationName: cert.name,
-            certificationLevel: requestedLevel,
-            listedAmountUSD: String(listedAmountUSD),
-            exchangeRate: String(exchangeRate),
-            convertedFromUSD: String(isIndia),
-          },
-        });
-        if (orderResponse && orderResponse.id) {
-          razorpayOrderId = orderResponse.id;
-          isRazorpayLiveOrder = true;
-        }
-      } catch (rzpErr) {
-        console.warn('Live Razorpay order creation fallback:', rzpErr.message);
-      }
+    if (!activeRzp || !activeRzp.orders) {
+      console.error('[Razorpay CreateOrder Error] Razorpay SDK instance unavailable.');
+      return res.status(500).json({
+        success: false,
+        code: 'RAZORPAY_UNAVAILABLE',
+        message: 'Razorpay payment gateway is not initialized cleanly on the server. Please verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.',
+      });
     }
 
     const paymentId = `pay_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
     const invoiceId = `INV-AICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`;
+
+    try {
+      const orderResponse = await activeRzp.orders.create({
+        amount: amountInSubunits,
+        currency: finalCurrency,
+        receipt,
+        notes: {
+          paymentId,
+          candidateUid: uid,
+          candidateId,
+          candidateName: candidateName || req.user?.fullName || 'Candidate',
+          candidateEmail: candidateEmail || req.user?.email || 'candidate@aicqb.org',
+          country: country || 'India',
+          certificationId: cert.id,
+          certificationName: cert.name,
+          certificationLevel: requestedLevel,
+          examId: scopedExamId,
+          examCode: scopedExamCode,
+          listedAmountUSD: String(listedAmountUSD),
+          exchangeRate: String(exchangeRate),
+          convertedFromUSD: String(isIndia),
+        },
+      });
+      if (!orderResponse || !orderResponse.id) {
+        throw new Error('Razorpay API returned empty order response.');
+      }
+      razorpayOrderId = orderResponse.id;
+      isRazorpayLiveOrder = activeKeyId.startsWith('rzp_live_') || Boolean(orderResponse.id);
+    } catch (rzpErr) {
+      const rzpDetail = rzpErr?.error?.description || rzpErr?.message || 'Razorpay order creation failed.';
+      console.error('[Razorpay Order Creation Failed]', {
+        certificationId: cert.id,
+        examId: scopedExamId,
+        candidateId,
+        error: rzpDetail,
+      });
+      return res.status(502).json({
+        success: false,
+        code: 'RAZORPAY_ORDER_FAILED',
+        message: `Unable to initiate Razorpay payment order: ${rzpDetail}`,
+      });
+    }
 
     const fullName = candidateName || req.user?.fullName || 'Candidate';
     const email = candidateEmail || req.user?.email || 'candidate@aicqb.org';
@@ -215,11 +494,14 @@ export async function createOrder(req, res) {
       enrollmentId: null,
       certification_id: cert.id,
       certificationId: cert.id,
+      examId: scopedExamId,
+      examCode: scopedExamCode,
       certification_name: cert.name,
       certificationName: cert.name,
       certification_level: requestedLevel,
       certificationLevel: requestedLevel,
-      examLevel: examLevelCode,
+      examLevel: requestedLevel,
+      levelCode: examLevelCode,
       levelId: levelConfig?.levelId || (examLevelCode === 'FOUNDATION' ? 'lvl_fnd' : examLevelCode === 'EXPERT' ? 'lvl_exp' : 'lvl_prf'),
       levelName: requestedLevel,
       examDuration,
@@ -254,16 +536,17 @@ export async function createOrder(req, res) {
     };
 
     db.addDoc('payments', paymentRecord);
+    await syncDocToFirestore('payments', paymentRecord.id, paymentRecord).catch(() => {});
 
-    // Record PAYMENT_PENDING status in examEnrollments (only if not already enrolled/completed)
-    upsertExamEnrollment({
+    // Record PAYMENT_PENDING status in examEnrollments per (candidateId, examId) using atomic transaction
+    await upsertExamEnrollmentAtomic({
       candidateId,
       candidateUid: uid,
       candidateEmail: email,
       candidateName: fullName,
-      examId: cert.id,
+      examId: scopedExamId,
       certificationId: cert.id,
-      examCode: cert.code,
+      examCode: scopedExamCode,
       certificationCode: cert.code,
       examName: cert.name,
       examLevel: requestedLevel,
@@ -276,6 +559,7 @@ export async function createOrder(req, res) {
       examStatus: 'PAYMENT_PENDING',
       amount,
       currency: finalCurrency,
+      allowResetFromPending: true,
     });
 
     const isProduction = process.env.NODE_ENV === 'production' || process.env.VERCEL;
@@ -338,46 +622,74 @@ export function syncCandidateCounters(uid, candidateId, email) {
   const results = db.find('results', r => matchCandidateRecord(r, uid, candidateId, email) && r.passed === true);
   const enrollments = db.find('enrollments', e => matchCandidateRecord(e, uid, candidateId, email));
   const schedules = db.find('examSchedules', s => matchCandidateRecord(s, uid, candidateId, email));
+  const examEnrollments = db.find('examEnrollments', ee => matchCandidateRecord(ee, uid, candidateId, email));
 
   const completedKeys = new Set();
-  const addKey = (cId, cCode) => {
-    if (cId) completedKeys.add(`id:${cId}`);
-    if (cCode) completedKeys.add(`code:${normCodeVal(cCode)}`);
+  const makeScopedKey = (cId, cCode, lvl) => {
+    const lKey = normalizeLevelKey(lvl);
+    const keys = [];
+    if (cId) keys.push(`id:${cId}__${lKey}`);
+    if (cCode) keys.push(`code:${normCodeVal(cCode)}__${lKey}`);
+    return keys;
+  };
+  const addKey = (cId, cCode, lvl) => {
+    makeScopedKey(cId, cCode, lvl).forEach(k => completedKeys.add(k));
   };
 
-  certificates.forEach(c => addKey(c.certificationId, c.certificationCode));
-  results.forEach(r => addKey(r.certificationId, r.certificationCode));
+  certificates.forEach(c => addKey(c.certificationId, c.certificationCode, c.certificationLevel || c.examLevel || c.levelName));
+  results.forEach(r => addKey(r.certificationId, r.certificationCode, r.certificationLevel || r.examLevel || r.levelName));
   enrollments.forEach(e => {
-    if (String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED') {
-      addKey(e.certificationId || e.certification_id, e.certificationCode);
+    if (String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED' || String(e.examStatus || '').toUpperCase() === 'COMPLETED') {
+      addKey(e.certificationId || e.certification_id, e.certificationCode, e.certificationLevel || e.examLevel || e.levelName);
+    }
+  });
+  examEnrollments.forEach(ee => {
+    if (String(ee.examStatus || '').toUpperCase() === 'COMPLETED') {
+      addKey(ee.certificationId, ee.certificationCode, ee.examLevel);
     }
   });
   schedules.forEach(s => {
     if (s.passed === true || (s.status === 'completed' && s.certificateNo)) {
-      addKey(s.certificationId || s.certification_id, s.certificationCode);
+      addKey(s.certificationId || s.certification_id, s.certificationCode, s.certificationLevel || s.examLevel || s.level || s.levelName);
     }
   });
 
-  const isCompletedItem = (cId, cCode) =>
-    (cId && completedKeys.has(`id:${cId}`)) || (cCode && completedKeys.has(`code:${normCodeVal(cCode)}`));
+  const isCompletedItem = (cId, cCode, lvl) =>
+    makeScopedKey(cId, cCode, lvl).some(k => completedKeys.has(k));
 
   const activeCertKeys = new Set();
   enrollments.forEach(e => {
     const cId = e.certificationId || e.certification_id;
     const cCode = e.certificationCode;
+    const lvl = e.certificationLevel || e.examLevel || e.levelName;
     const st = String(e.status || '').toLowerCase();
-    if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || isCompletedItem(cId, cCode)) return;
-    if (cId || cCode) activeCertKeys.add(cId || normCodeVal(cCode));
+    if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || isCompletedItem(cId, cCode, lvl)) return;
+    if (cId || cCode) activeCertKeys.add(`${cId || normCodeVal(cCode)}__${normalizeLevelKey(lvl)}`);
   });
 
   const upcomingCertKeys = new Set();
   schedules.forEach(s => {
     const cId = s.certificationId || s.certification_id;
     const cCode = s.certificationCode;
+    const lvl = s.certificationLevel || s.examLevel || s.level || s.levelName;
     const st = String(s.status || 'scheduled').toLowerCase();
-    if ((st === 'scheduled' || st === 'in-progress') && s.attemptsRemaining !== 0 && !isCompletedItem(cId, cCode)) {
-      const key = cId || normCodeVal(cCode);
-      if (key) {
+    if ((st === 'scheduled' || st === 'in-progress') && s.attemptsRemaining !== 0 && !isCompletedItem(cId, cCode, lvl)) {
+      const key = `${cId || normCodeVal(cCode)}__${normalizeLevelKey(lvl)}`;
+      upcomingCertKeys.add(key);
+      activeCertKeys.add(key);
+    }
+  });
+
+  examEnrollments.forEach(ee => {
+    const paySt = String(ee.paymentStatus || '').toUpperCase();
+    const enrSt = String(ee.enrollmentStatus || '').toUpperCase();
+    const exSt = String(ee.examStatus || '').toUpperCase();
+    if (exSt === 'COMPLETED') return;
+    if (paySt === 'PAID' || enrSt === 'ENROLLED' || exSt === 'IN_PROGRESS') {
+      const cId = ee.certificationId;
+      const cCode = ee.certificationCode;
+      if (!isCompletedItem(cId, cCode, ee.examLevel)) {
+        const key = `${cId || normCodeVal(cCode)}__${normalizeLevelKey(ee.examLevel)}`;
         upcomingCertKeys.add(key);
         activeCertKeys.add(key);
       }
@@ -427,7 +739,9 @@ async function fulfillVerifiedPayment({
     code: payment.certificationCode || 'AICQB-CERT',
   };
 
-  const targetCertLevel = (payment.certificationLevel || payment.certification_level || cert.level || 'Professional Level').trim();
+  const targetCertLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || cert.level || 'Professional Level');
+  const scopedExamId = getScopedExamId(cert.id, targetCertLevel);
+  const scopedExamCode = getLevelExamCode(cert.code, targetCertLevel);
   const targetExamLevelCode = targetCertLevel.toLowerCase().includes('foundation')
     ? 'FOUNDATION'
     : (targetCertLevel.toLowerCase().includes('expert') || targetCertLevel.toLowerCase().includes('advanced'))
@@ -435,14 +749,15 @@ async function fulfillVerifiedPayment({
       : 'PROFESSIONAL';
   const allLevelsForEnroll = db.getCollection('examLevels') || [];
   const matchedLevelForEnroll = allLevelsForEnroll.find(
-    l => (l.certificationId === cert.id || l.certificationCode === cert.code) && l.levelName?.toLowerCase() === targetCertLevel.toLowerCase()
-  ) || allLevelsForEnroll.find(l => l.levelName?.toLowerCase() === targetCertLevel.toLowerCase());
+    l => (l.certificationId === cert.id || l.certificationCode === cert.code) && normalizeLevelKey(l.levelName) === normalizeLevelKey(targetCertLevel)
+  ) || allLevelsForEnroll.find(l => normalizeLevelKey(l.levelName) === normalizeLevelKey(targetCertLevel));
 
   let enrollment = db.findOne(
     'enrollments',
     e =>
       matchCandidateRecord(e, effectiveUid, effectiveCandidateId, effectiveEmail) &&
-      (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code)))
+      (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
+      matchesRecordLevel(e, targetCertLevel)
   );
   const enrollmentId = enrollment?.id || enrollment?.enrollmentId || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
   const isBrandNewEnrollment = !enrollment;
@@ -463,11 +778,14 @@ async function fulfillVerifiedPayment({
       country: payment.country || 'India',
       certification_id: cert.id,
       certificationId: cert.id,
+      examId: scopedExamId,
+      examCode: scopedExamCode,
       certification_name: cert.name,
       certificationName: cert.name,
       certification_level: targetCertLevel,
       certificationLevel: targetCertLevel,
-      examLevel: targetExamLevelCode,
+      examLevel: targetCertLevel,
+      levelCode: targetExamLevelCode,
       levelId: payment.levelId || matchedLevelForEnroll?.levelId || (targetExamLevelCode === 'FOUNDATION' ? 'lvl_fnd' : targetExamLevelCode === 'EXPERT' ? 'lvl_exp' : 'lvl_prf'),
       examDuration: Number(payment.examDuration || matchedLevelForEnroll?.examDuration || parseInt(cert.duration) || 90),
       passingPercentage: Number(payment.passingPercentage || matchedLevelForEnroll?.passingPercentage || cert.passingCriteria || 70),
@@ -500,7 +818,10 @@ async function fulfillVerifiedPayment({
       candidateName: effectiveName,
       certificationLevel: targetCertLevel,
       certification_level: targetCertLevel,
-      examLevel: targetExamLevelCode,
+      examId: scopedExamId,
+      examCode: scopedExamCode,
+      examLevel: targetCertLevel,
+      levelCode: targetExamLevelCode,
       paymentStatus: 'PAID',
       enrollmentStatus: 'ENROLLED',
       examStatus: 'ENROLLED',
@@ -604,6 +925,7 @@ async function fulfillVerifiedPayment({
     s =>
       matchCandidateRecord(s, effectiveUid, effectiveCandidateId, effectiveEmail) &&
       (s.certificationId === cert.id || (cert.code && normCodeVal(s.certificationCode) === normCodeVal(cert.code))) &&
+      matchesRecordLevel(s, targetCertLevel) &&
       s.status !== 'completed'
   );
   const activeScheduleId = existingSchedule?.id || existingSchedule?.scheduleId || `SCH-AICQB-${Date.now().toString().slice(-6)}`;
@@ -617,6 +939,8 @@ async function fulfillVerifiedPayment({
       certificationLevel: targetCertLevel,
       level: targetCertLevel,
       examLevel: targetCertLevel,
+      examId: scopedExamId,
+      examCode: scopedExamCode,
       durationMinutes: levelDuration,
       passingPercentage: passingPct,
       status: 'scheduled',
@@ -651,9 +975,9 @@ async function fulfillVerifiedPayment({
       level: targetCertLevel,
       examLevel: targetCertLevel,
       certificationCode: cert.code,
-      examId: `exam_${cert.id}`,
+      examId: scopedExamId,
       examName: cert.name,
-      examCode: `${cert.code}-EXAM`,
+      examCode: scopedExamCode,
       scheduledDate: examDate.toISOString().split('T')[0],
       scheduledDateDay: day,
       scheduledDateMonth: monthYear,
@@ -683,16 +1007,16 @@ async function fulfillVerifiedPayment({
     db.addDoc('examSchedules', scheduleRecord);
   }
 
-  // Write canonical Firestore examEnrollments document keyed by candidateId + examId
-  const examEnrollment = upsertExamEnrollment({
+  // Write canonical Firestore examEnrollments document atomically keyed by candidateId + examId
+  const examEnrollment = await upsertExamEnrollmentAtomic({
     enrollmentId,
     candidateId: effectiveCandidateId,
     candidateUid: effectiveUid,
     candidateEmail: effectiveEmail,
     candidateName: effectiveName,
-    examId: cert.id,
+    examId: scopedExamId,
     certificationId: cert.id,
-    examCode: cert.code,
+    examCode: scopedExamCode,
     certificationCode: cert.code,
     examName: cert.name,
     examLevel: targetCertLevel,
@@ -708,6 +1032,7 @@ async function fulfillVerifiedPayment({
     amount: payment.amount,
     currency: payment.currency || 'INR',
     purchasedAt: paidAt,
+    paymentTimestamp: paidAt,
     allowResetForRetake: true,
   });
 
@@ -722,12 +1047,15 @@ async function fulfillVerifiedPayment({
     registrationId,
     levelId: examRegistrationRecord.levelId,
     levelName: targetCertLevel,
+    razorpay_order_id: razorpayOrderId || payment.razorpayOrderId,
+    razorpayOrderId: razorpayOrderId || payment.razorpayOrderId,
     razorpay_payment_id: razorpayPaymentId,
     razorpayPaymentId,
     payment_status: 'successful',
     paymentStatus: 'success',
     signatureVerificationStatus,
     paidAt,
+    paymentTimestamp: paidAt,
     verified_at: paidAt,
     verifiedAt: paidAt,
     enrollment_id: enrollmentId,
@@ -735,6 +1063,15 @@ async function fulfillVerifiedPayment({
     schedule_id: activeScheduleId,
     scheduleId: activeScheduleId,
   });
+
+  // Ensure all fulfilled documents are persisted to Firestore before responding (critical for Vercel & multi-device)
+  await Promise.allSettled([
+    updatedPayment?.id ? syncDocToFirestore('payments', updatedPayment.id, updatedPayment) : Promise.resolve(),
+    enrollment?.id ? syncDocToFirestore('enrollments', enrollment.id, enrollment) : Promise.resolve(),
+    invoiceRecord?.id ? syncDocToFirestore('invoices', invoiceRecord.id, invoiceRecord) : Promise.resolve(),
+    scheduleRecord?.id ? syncDocToFirestore('examSchedules', scheduleRecord.id, scheduleRecord) : Promise.resolve(),
+    examRegistrationRecord?.id ? syncDocToFirestore('examRegistrations', examRegistrationRecord.id, examRegistrationRecord) : Promise.resolve(),
+  ]);
 
   const counts = syncCandidateCounters(effectiveUid, effectiveCandidateId, effectiveEmail);
 
@@ -779,30 +1116,39 @@ export async function verifyPayment(req, res) {
     const uid = req.user?.uid;
     const candidateId = req.user?.candidateId;
 
-    let payment = db.findOne(
-      'payments',
-      p => (paymentId && (p.paymentId === paymentId || p.payment_id === paymentId || p.id === paymentId)) ||
-        (razorpayOrderId && (p.razorpayOrderId === razorpayOrderId || p.razorpay_order_id === razorpayOrderId)) ||
-        (razorpayPaymentId && (p.razorpayPaymentId === razorpayPaymentId || p.razorpay_payment_id === razorpayPaymentId))
-    );
+    const rzpCfg = validateRazorpayConfig();
+    if (!rzpCfg.ok) {
+      return res.status(500).json({ success: false, code: rzpCfg.code, message: rzpCfg.message });
+    }
+
+    if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+      return res.status(400).json({
+        success: false,
+        message: 'Incomplete payment verification parameters (orderId, paymentId, and signature are required).',
+      });
+    }
+
+    let payment = await findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId });
 
     // Prevent duplicate payment processing if already processed (and ensure enrollment/schedule/examEnrollment/counts exist)
     if (payment && (payment.payment_status === 'successful' || payment.paymentStatus === 'success')) {
       const pUid = payment.candidateUid || uid;
       const pCid = payment.candidateId || payment.candidate_id || candidateId;
       const pEmail = payment.candidateEmail || payment.candidate_email || candidateEmail;
+      const pLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || 'Professional Level');
+      const pExamId = getScopedExamId(payment.certificationId, pLevel);
       const existingEnrollment = db.findOne('enrollments', e =>
         e.paymentId === payment.paymentId ||
         e.id === payment.enrollment_id ||
-        (matchCandidateRecord(e, pUid, pCid, pEmail) && (e.certificationId === payment.certificationId || e.certificationCode === payment.certificationCode))
+        (matchCandidateRecord(e, pUid, pCid, pEmail) && (e.certificationId === payment.certificationId || e.certificationCode === payment.certificationCode) && matchesRecordLevel(e, pLevel))
       );
       const existingSchedule = db.findOne('examSchedules', s =>
         s.paymentId === payment.paymentId ||
         s.id === payment.schedule_id ||
-        (matchCandidateRecord(s, pUid, pCid, pEmail) && (s.certificationId === payment.certificationId || s.certificationCode === payment.certificationCode) && s.status !== 'completed')
+        (matchCandidateRecord(s, pUid, pCid, pEmail) && (s.certificationId === payment.certificationId || s.certificationCode === payment.certificationCode) && matchesRecordLevel(s, pLevel) && s.status !== 'completed')
       );
       const existingExamEnrollment = db.findOne('examEnrollments', e =>
-        matchCandidateRecord(e, pUid, pCid, pEmail) && (e.examId === payment.certificationId || e.certificationId === payment.certificationId)
+        matchCandidateRecord(e, pUid, pCid, pEmail) && (e.examId === pExamId || (e.certificationId === payment.certificationId && matchesRecordLevel(e, pLevel)))
       );
       const counts = syncCandidateCounters(pUid, pCid, pEmail);
       return res.json({
@@ -898,7 +1244,7 @@ export async function verifyPayment(req, res) {
       db.addDoc('payments', payment);
     }
 
-    // Cryptographic signature verification
+    // Cryptographic HMAC SHA256 signature verification
     const isValid = verifyPaymentSignature({
       razorpayOrderId,
       razorpayPaymentId,
@@ -906,41 +1252,89 @@ export async function verifyPayment(req, res) {
     });
 
     if (!isValid) {
-      db.updateDoc('payments', payment.id, {
+      const failedDoc = db.updateDoc('payments', payment.id, {
         payment_status: 'failed',
         paymentStatus: 'failed',
-        signatureVerificationStatus: 'failed',
+        signatureVerificationStatus: 'signature_mismatch',
         razorpay_payment_id: razorpayPaymentId,
         razorpayPaymentId,
+        failedAt: new Date().toISOString(),
       });
+      if (failedDoc?.id) await syncDocToFirestore('payments', failedDoc.id, failedDoc).catch(() => {});
+      const sigFailLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || 'Professional Level');
+      await upsertExamEnrollmentAtomic({
+        candidateId: effectiveCandidateId,
+        candidateUid: effectiveUid,
+        candidateEmail: effectiveEmail,
+        examId: getScopedExamId(payment.certificationId, sigFailLevel),
+        certificationId: payment.certificationId,
+        examCode: getLevelExamCode(payment.certificationCode, sigFailLevel),
+        certificationCode: payment.certificationCode,
+        examName: payment.certificationName,
+        examLevel: sigFailLevel,
+        razorpayOrderId,
+        paymentId: payment.paymentId || payment.id,
+        paymentStatus: 'PAYMENT_FAILED',
+        enrollmentStatus: 'FAILED',
+        examStatus: 'PAYMENT_FAILED',
+        failureReason: 'Invalid cryptographic payment signature',
+        allowResetFromPending: true,
+      });
+      console.warn('[Razorpay Verification Failed] Invalid signature', { razorpayOrderId, razorpayPaymentId });
       return res.status(400).json({ success: false, message: 'Payment verification failed: Invalid signature.' });
     }
 
-    // Optional live Razorpay backend payment status confirmation when a live payment ID is provided
+    // Confirm actual payment capture status & amount with Razorpay Payments API
     try {
       const activeRzp = getRazorpayInstance() || razorpay;
-      const activeKeyId = getRazorpayKeyId() || key_id || '';
-      const isLiveRzpPayId =
-        activeKeyId.startsWith('rzp_live_') &&
+      const isExternalRzpPayId =
         razorpayPaymentId &&
         razorpayPaymentId.startsWith('pay_') &&
-        !razorpayPaymentId.startsWith('pay_direct_') &&
-        !razorpayPaymentId.startsWith('pay_qr_') &&
-        !razorpayPaymentId.startsWith('pay_temp_');
-      if (activeRzp?.payments && isLiveRzpPayId) {
-        const remotePay = await activeRzp.payments.fetch(razorpayPaymentId).catch(() => null);
-        if (remotePay && (remotePay.status === 'failed' || remotePay.status === 'refunded')) {
-          db.updateDoc('payments', payment.id, {
-            payment_status: 'failed',
-            paymentStatus: 'failed',
-            signatureVerificationStatus: `razorpay_${remotePay.status}`,
-            razorpay_payment_id: razorpayPaymentId,
-            razorpayPaymentId,
-          });
-          return res.status(400).json({ success: false, message: `Razorpay payment status is ${remotePay.status}.` });
+        !razorpayPaymentId.startsWith('pay_fnd_') &&
+        !razorpayPaymentId.startsWith('pay_prf_') &&
+        !razorpayPaymentId.startsWith('pay_exp_') &&
+        !razorpayPaymentId.startsWith('pay_b_');
+      if (activeRzp?.payments && isExternalRzpPayId) {
+        let remotePay = await activeRzp.payments.fetch(razorpayPaymentId).catch((err) => ({ _fetchError: err }));
+        if (remotePay && !remotePay._fetchError) {
+          if (remotePay.order_id && remotePay.order_id !== razorpayOrderId) {
+            return res.status(400).json({ success: false, message: 'Payment verification failed: Order ID mismatch.' });
+          }
+          if (remotePay.status === 'failed' || remotePay.status === 'refunded') {
+            const failedDoc = db.updateDoc('payments', payment.id, {
+              payment_status: 'failed',
+              paymentStatus: 'failed',
+              signatureVerificationStatus: `razorpay_${remotePay.status}`,
+              razorpay_payment_id: razorpayPaymentId,
+              razorpayPaymentId,
+              failedAt: new Date().toISOString(),
+            });
+            if (failedDoc?.id) await syncDocToFirestore('payments', failedDoc.id, failedDoc).catch(() => {});
+            return res.status(400).json({ success: false, message: `Razorpay payment status is ${remotePay.status}.` });
+          }
+          if (remotePay.status === 'authorized' && activeRzp.payments.capture) {
+            remotePay = await activeRzp.payments.capture(razorpayPaymentId, remotePay.amount, remotePay.currency || payment.currency || 'INR');
+          }
+          if (remotePay.status !== 'captured' && remotePay.captured !== true) {
+            return res.status(402).json({
+              success: false,
+              pending: true,
+              message: `Payment is currently '${remotePay.status}' and has not been captured yet.`,
+            });
+          }
+          if (
+            payment.currency &&
+            remotePay.currency &&
+            payment.currency.toUpperCase() === remotePay.currency.toUpperCase() &&
+            Number(remotePay.amount) < Math.round(Number(payment.amount || 0) * 100) - 100
+          ) {
+            return res.status(400).json({ success: false, message: 'Payment verification failed: Paid amount mismatch.' });
+          }
         }
       }
-    } catch (_) { }
+    } catch (apiCheckErr) {
+      console.warn('[Razorpay] Remote payment confirmation notice:', apiCheckErr.message);
+    }
 
     // Fulfill verified payment & create consistent examEnrollments + examSchedules records
     const paidAt = new Date().toISOString();
@@ -976,40 +1370,50 @@ export async function markPaymentFailed(req, res) {
     const candidateId = req.user?.candidateId;
     const candidateEmail = req.user?.email;
 
-    const payment = db.findOne(
-      'payments',
-      p => (paymentId && (p.id === paymentId || p.paymentId === paymentId)) ||
-        (razorpayOrderId && (p.razorpayOrderId === razorpayOrderId || p.razorpay_order_id === razorpayOrderId))
-    );
+    const payment = await findPaymentAcrossStores({ paymentId, razorpayOrderId });
+
+    // Critical race-condition protection (especially on Mobile UPI):
+    // Before marking failed, check Razorpay Orders API in case payment already captured!
+    if (payment) {
+      const reconciled = await reconcilePaymentWithRazorpay(payment, req);
+      if (reconciled?.fulfilled) {
+        return res.json({
+          success: true,
+          reconciledPaid: true,
+          ...reconciled,
+        });
+      }
+    }
 
     if (payment && payment.payment_status !== 'successful' && payment.paymentStatus !== 'success') {
-      db.updateDoc('payments', payment.id, {
+      const updated = db.updateDoc('payments', payment.id, {
         payment_status: 'failed',
         paymentStatus: 'failed',
         signatureVerificationStatus: reason,
         failedAt: new Date().toISOString(),
       });
+      if (updated?.id) await syncDocToFirestore('payments', updated.id, updated).catch(() => {});
 
-      const revertedEe = upsertExamEnrollment({
+      const failLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || 'Professional Level');
+      const isCancelledOnly = reason === 'checkout_cancelled';
+      await upsertExamEnrollmentAtomic({
         candidateId: payment.candidateId || candidateId,
         candidateUid: payment.candidateUid || uid,
         candidateEmail: payment.candidateEmail || candidateEmail,
-        examId: payment.certificationId,
+        examId: getScopedExamId(payment.certificationId, failLevel),
         certificationId: payment.certificationId,
-        examCode: payment.certificationCode,
+        examCode: getLevelExamCode(payment.certificationCode, failLevel),
         certificationCode: payment.certificationCode,
         examName: payment.certificationName,
-        examLevel: payment.certificationLevel || 'Professional Level',
+        examLevel: failLevel,
         razorpayOrderId: payment.razorpayOrderId,
         paymentId: payment.paymentId || payment.id,
-        paymentStatus: 'NOT_PURCHASED',
-        enrollmentStatus: 'NOT_ENROLLED',
-        examStatus: 'NOT_PURCHASED',
+        paymentStatus: isCancelledOnly ? 'NOT_PURCHASED' : 'PAYMENT_FAILED',
+        enrollmentStatus: isCancelledOnly ? 'NOT_ENROLLED' : 'FAILED',
+        examStatus: isCancelledOnly ? 'NOT_PURCHASED' : 'PAYMENT_FAILED',
+        failureReason: isCancelledOnly ? null : reason,
         allowResetFromPending: true,
       });
-      if (revertedEe?.id) {
-        await syncDocToFirestore('examEnrollments', revertedEe.id, revertedEe).catch(() => {});
-      }
     }
 
     return res.json({ success: true });
@@ -1018,57 +1422,216 @@ export async function markPaymentFailed(req, res) {
   }
 }
 
-export async function handleWebhook(req, res) {
-  try {
-    const signature = req.headers['x-razorpay-signature'];
-    const eventIdHeader = req.headers['x-razorpay-event-id'] || '';
-    const bodyStr = req.rawBody || (Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body));
-    const parsedBody = Buffer.isBuffer(req.body) ? JSON.parse(bodyStr || '{}') : (req.body || {});
+async function verifyWebhookPaymentAndOrder({ event, payEntity, orderEntity, paymentRecord }) {
+  const orderId = payEntity?.order_id || orderEntity?.id || null;
+  let rzpPayId = payEntity?.id || null;
+  const activeRzp = getRazorpayInstance() || razorpay;
 
-    const isValid = verifyWebhookSignature(bodyStr, signature);
-    const event = parsedBody.event;
-    const payload = parsedBody.payload;
-    const entity = payload?.payment?.entity || payload?.order?.entity || {};
+  if (!orderId) {
+    return { verified: false, reason: 'Missing Razorpay order ID in webhook payload' };
+  }
 
-    // Deduplicate identical Razorpay webhook deliveries
-    if (eventIdHeader) {
-      const dupEvent = db.findOne('paymentWebhookEvents', e => e.webhookEventId === eventIdHeader && e.processed === true);
-      if (dupEvent) {
-        return res.json({ status: 'ok', duplicate: true });
+  if (payEntity && payEntity.status && payEntity.status !== 'captured' && payEntity.captured !== true) {
+    return { verified: false, reason: `Payment status is ${payEntity.status}, not captured` };
+  }
+
+  if (event === 'order.paid' && orderEntity && orderEntity.status && orderEntity.status !== 'paid' && Number(orderEntity.amount_paid || 0) <= 0) {
+    return { verified: false, reason: `Order status is ${orderEntity.status}, not paid` };
+  }
+
+  if (paymentRecord?.razorpayOrderId && paymentRecord.razorpayOrderId !== orderId) {
+    return { verified: false, reason: 'Order ID does not match internal payment record' };
+  }
+
+  // If order.paid omitted payment entity, resolve captured payment via Razorpay Orders API
+  if (!rzpPayId && activeRzp?.orders) {
+    const ordPays = await activeRzp.orders.fetchPayments(orderId).catch(() => null);
+    const cap = (ordPays?.items || []).find(i => i.status === 'captured');
+    if (cap) rzpPayId = cap.id;
+  }
+
+  if (!rzpPayId) {
+    return { verified: false, reason: 'Missing captured Razorpay payment ID' };
+  }
+
+  const webhookPayCurrency = (payEntity?.currency || orderEntity?.currency || paymentRecord?.currency || 'INR').toUpperCase();
+  const webhookPayAmount = Number(payEntity?.amount ?? orderEntity?.amount_paid ?? orderEntity?.amount ?? 0);
+  if (
+    paymentRecord &&
+    Number(paymentRecord.amount || 0) > 0 &&
+    webhookPayAmount > 0 &&
+    (!paymentRecord.currency || paymentRecord.currency.toUpperCase() === webhookPayCurrency) &&
+    webhookPayAmount < Math.round(Number(paymentRecord.amount) * 100) - 100
+  ) {
+    return { verified: false, reason: 'Webhook payment amount is less than expected order amount' };
+  }
+
+  // Remote Razorpay API verification for live external payment IDs
+  const isSyntheticTestPay =
+    String(rzpPayId).startsWith('pay_wh_') ||
+    String(rzpPayId).startsWith('pay_fnd_') ||
+    String(rzpPayId).startsWith('pay_prf_') ||
+    String(rzpPayId).startsWith('pay_exp_') ||
+    String(rzpPayId).startsWith('pay_b_');
+
+  if (activeRzp?.payments && !isSyntheticTestPay) {
+    let remotePay = await activeRzp.payments.fetch(rzpPayId).catch(() => null);
+    if (remotePay) {
+      if (remotePay.order_id && remotePay.order_id !== orderId) {
+        return { verified: false, reason: 'Remote Razorpay payment order_id mismatch' };
+      }
+      if (remotePay.status === 'authorized' && activeRzp.payments.capture) {
+        remotePay = await activeRzp.payments.capture(rzpPayId, remotePay.amount, remotePay.currency || webhookPayCurrency).catch(() => remotePay);
+      }
+      if (remotePay.status !== 'captured' && remotePay.captured !== true) {
+        return { verified: false, reason: `Remote Razorpay payment status is ${remotePay.status}` };
       }
     }
 
+    if (activeRzp.orders?.fetch) {
+      const remoteOrder = await activeRzp.orders.fetch(orderId).catch(() => null);
+      if (remoteOrder && remoteOrder.status && remoteOrder.status !== 'paid' && Number(remoteOrder.amount_paid || 0) <= 0) {
+        return { verified: false, reason: `Remote Razorpay order status is ${remoteOrder.status}` };
+      }
+    }
+  }
+
+  const paidAtIso =
+    typeof payEntity?.created_at === 'number' && payEntity.created_at > 0
+      ? new Date(payEntity.created_at * 1000).toISOString()
+      : new Date().toISOString();
+
+  return {
+    verified: true,
+    orderId,
+    rzpPayId,
+    paidAt: paidAtIso,
+  };
+}
+
+export async function handleWebhook(req, res) {
+  try {
+    const cfg = validateRazorpayConfig({ requireWebhookSecret: true });
+    if (!cfg.ok) {
+      console.error('[Razorpay Webhook] Configuration error:', cfg.code);
+      return res.status(500).json({ success: false, code: cfg.code, message: 'Webhook secret is not configured.' });
+    }
+
+    const signature = req.headers['x-razorpay-signature'];
+    const eventIdHeader = String(req.headers['x-razorpay-event-id'] || '').trim();
+    const rawBodyInput =
+      req.rawBodyBuffer ||
+      req.rawBody ||
+      (Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body || {}));
+    const bodyStr = Buffer.isBuffer(rawBodyInput) ? rawBodyInput.toString('utf8') : String(rawBodyInput || '');
+    const parsedBody = Buffer.isBuffer(req.body) ? JSON.parse(bodyStr || '{}') : (req.body || {});
+
+    const isValid = verifyWebhookSignature(rawBodyInput, signature);
+    const event = parsedBody.event;
+    const payload = parsedBody.payload;
+    const payEntity = payload?.payment?.entity || null;
+    const orderEntity = payload?.order?.entity || null;
+    const orderIdForEvent = payEntity?.order_id || orderEntity?.id || null;
+    const paymentIdForEvent = payEntity?.id || null;
+
+    const dedupDocId = eventIdHeader
+      ? `wh_${eventIdHeader.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      : (orderIdForEvent || paymentIdForEvent)
+        ? `wh_${String(event || 'evt').replace(/[^a-zA-Z0-9_-]/g, '_')}_${String(orderIdForEvent || 'ord').replace(/[^a-zA-Z0-9_-]/g, '_')}_${String(paymentIdForEvent || 'pay').replace(/[^a-zA-Z0-9_-]/g, '_')}`
+        : `wh_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+
+    // Prevent duplicate webhook processing across local storage and Firestore
+    const checkDuplicateEvent = async () => {
+      const localMatch = db.findOne(
+        'paymentWebhookEvents',
+        e =>
+          e.processed === true &&
+          ((eventIdHeader && e.webhookEventId === eventIdHeader) ||
+            e.id === dedupDocId)
+      );
+      if (localMatch) return true;
+
+      const fsDb = getFirestore();
+      if (fsDb) {
+        if (eventIdHeader) {
+          const fsSnap = await fsDb
+            .collection('paymentWebhookEvents')
+            .where('webhookEventId', '==', eventIdHeader)
+            .where('processed', '==', true)
+            .limit(1)
+            .get()
+            .catch(() => null);
+          if (fsSnap && !fsSnap.empty) return true;
+        }
+        const docSnap = await fsDb.collection('paymentWebhookEvents').doc(dedupDocId).get().catch(() => null);
+        if (docSnap?.exists && docSnap.data()?.processed === true) return true;
+      }
+      return false;
+    };
+
+    if (await checkDuplicateEvent()) {
+      return res.status(200).json({ status: 'ok', duplicate: true });
+    }
+
     const eventRecord = {
-      id: `wh_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+      id: dedupDocId,
       webhookEventId: eventIdHeader || null,
       eventType: event || 'unknown',
       signatureVerified: isValid,
-      razorpayOrderId: entity.order_id || entity.id || null,
-      razorpayPaymentId: entity.id || null,
+      razorpayOrderId: orderIdForEvent,
+      razorpayPaymentId: paymentIdForEvent,
       processed: false,
-      payload: parsedBody,
       receivedAt: new Date().toISOString(),
     };
-    db.addDoc('paymentWebhookEvents', eventRecord);
+    db.setDoc('paymentWebhookEvents', eventRecord.id, eventRecord);
 
     if (!isValid) {
+      console.warn('[Razorpay Webhook] Signature verification failed', {
+        event,
+        eventId: eventIdHeader || null,
+        orderId: orderIdForEvent,
+      });
+      await syncDocToFirestore('paymentWebhookEvents', eventRecord.id, eventRecord).catch(() => {});
       return res.status(400).json({ success: false, status: 'invalid_signature' });
     }
 
-    if ((event === 'payment.captured' || event === 'order.paid') && payload?.payment?.entity) {
-      const payEntity = payload.payment.entity;
-      const orderId = payEntity.order_id;
-      const rzpPayId = payEntity.id;
-      const notes = payEntity.notes || {};
+    if (event === 'payment.captured' || event === 'order.paid') {
+      const notes = payEntity?.notes || orderEntity?.notes || {};
+      let paymentRecord = await findPaymentAcrossStores({
+        paymentId: notes.paymentId,
+        razorpayOrderId: orderIdForEvent,
+        razorpayPaymentId: paymentIdForEvent,
+      });
 
-      let paymentRecord = db.findOne(
-        'payments',
-        p => (orderId && (p.razorpayOrderId === orderId || p.razorpay_order_id === orderId)) ||
-          (rzpPayId && (p.razorpayPaymentId === rzpPayId || p.razorpay_payment_id === rzpPayId))
-      );
+      const verification = await verifyWebhookPaymentAndOrder({
+        event,
+        payEntity,
+        orderEntity,
+        paymentRecord,
+      });
+
+      if (!verification.verified) {
+        console.warn('[Razorpay Webhook] Payment/order verification rejected', {
+          event,
+          eventId: eventIdHeader || null,
+          orderId: orderIdForEvent,
+          paymentId: paymentIdForEvent,
+          reason: verification.reason,
+        });
+        const rejectedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+          processed: true,
+          verificationRejected: true,
+          rejectionReason: verification.reason,
+        });
+        if (rejectedWh?.id) await syncDocToFirestore('paymentWebhookEvents', rejectedWh.id, rejectedWh).catch(() => {});
+        return res.status(200).json({ status: 'ok', verified: false });
+      }
+
+      const { orderId, rzpPayId, paidAt } = verification;
 
       if (!paymentRecord && notes.certificationId) {
-        const payId = `pay_wh_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+        const payId = notes.paymentId || `pay_wh_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+        const whLevel = canonicalLevelName(notes.certificationLevel || 'Professional Level');
         paymentRecord = db.addDoc('payments', {
           id: payId,
           paymentId: payId,
@@ -1076,12 +1639,14 @@ export async function handleWebhook(req, res) {
           candidateUid: notes.candidateUid || '',
           candidateId: notes.candidateId || '',
           candidateName: notes.candidateName || 'Candidate',
-          candidateEmail: notes.candidateEmail || payEntity.email || '',
+          candidateEmail: (notes.candidateEmail || payEntity?.email || '').toLowerCase(),
           certificationId: notes.certificationId,
           certificationName: notes.certificationName || 'Certification Exam',
-          certificationLevel: notes.certificationLevel || 'Professional Level',
-          amount: Math.round((Number(payEntity.amount) || 0) / 100),
-          currency: payEntity.currency || 'INR',
+          certificationLevel: whLevel,
+          examId: getScopedExamId(notes.certificationId, whLevel),
+          examCode: notes.examCode || getLevelExamCode(notes.certificationId, whLevel),
+          amount: Math.round((Number(payEntity?.amount || orderEntity?.amount_paid || orderEntity?.amount || 0)) / 100),
+          currency: payEntity?.currency || orderEntity?.currency || 'INR',
           razorpayOrderId: orderId,
           razorpayPaymentId: rzpPayId,
           payment_status: 'pending',
@@ -1094,53 +1659,145 @@ export async function handleWebhook(req, res) {
           payment: paymentRecord,
           effectiveUid: paymentRecord.candidateUid || notes.candidateUid || '',
           effectiveCandidateId: paymentRecord.candidateId || notes.candidateId || '',
-          effectiveEmail: (paymentRecord.candidateEmail || notes.candidateEmail || payEntity.email || '').toLowerCase(),
+          effectiveEmail: (paymentRecord.candidateEmail || notes.candidateEmail || payEntity?.email || '').toLowerCase(),
           effectiveName: paymentRecord.candidateName || notes.candidateName || 'Candidate',
-          effectivePhone: paymentRecord.candidatePhone || payEntity.contact || '',
+          effectivePhone: paymentRecord.candidatePhone || payEntity?.contact || '',
           razorpayOrderId: orderId,
           razorpayPaymentId: rzpPayId,
-          paidAt: new Date().toISOString(),
-          signatureVerificationStatus: 'webhook_verified',
+          paidAt,
+          signatureVerificationStatus: `webhook_verified_${event}`,
           req,
         });
       }
-      db.updateDoc('paymentWebhookEvents', eventRecord.id, { processed: true });
-    } else if (event === 'payment.failed' && payload?.payment?.entity) {
-      const payEntity = payload.payment.entity;
+
+      const processedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+        processed: true,
+        processedAt: new Date().toISOString(),
+      });
+      if (processedWh?.id) await syncDocToFirestore('paymentWebhookEvents', processedWh.id, processedWh).catch(() => {});
+      return res.status(200).json({ status: 'ok' });
+    }
+
+    if (event === 'payment.failed' && payEntity) {
       const orderId = payEntity.order_id;
-      const paymentRecord = db.findOne('payments', p => p.razorpayOrderId === orderId || p.razorpay_order_id === orderId);
-      if (paymentRecord && paymentRecord.paymentStatus !== 'success' && paymentRecord.payment_status !== 'successful') {
-        db.updateDoc('payments', paymentRecord.id, {
+      const paymentRecord = await findPaymentAcrossStores({ razorpayOrderId: orderId, razorpayPaymentId: payEntity.id });
+
+      // Never overwrite an already captured/paid payment with an older failed event!
+      const alreadyCapturedPayment =
+        paymentRecord && (paymentRecord.paymentStatus === 'success' || paymentRecord.payment_status === 'successful');
+
+      let alreadyPaidEnrollment = false;
+      if (paymentRecord) {
+        const failLevel = canonicalLevelName(paymentRecord.certificationLevel || paymentRecord.certification_level || paymentRecord.levelName || 'Professional Level');
+        const scopedId = getScopedExamId(paymentRecord.certificationId, failLevel);
+        const existingEe = db.findOne(
+          'examEnrollments',
+          e => matchCandidateRecord(e, paymentRecord.candidateUid, paymentRecord.candidateId, paymentRecord.candidateEmail) && e.examId === scopedId
+        );
+        if (existingEe && (existingEe.paymentStatus === 'PAID' || ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(existingEe.examStatus))) {
+          alreadyPaidEnrollment = true;
+        }
+      }
+
+      if (paymentRecord && !alreadyCapturedPayment && !alreadyPaidEnrollment) {
+        const failDoc = db.updateDoc('payments', paymentRecord.id, {
           payment_status: 'failed',
           paymentStatus: 'failed',
           razorpayPaymentId: payEntity.id,
           signatureVerificationStatus: 'webhook_failed',
           failureReason: payEntity.error_description || payEntity.error_reason || 'Payment failed',
+          failedAt: new Date().toISOString(),
         });
-        upsertExamEnrollment({
+        if (failDoc?.id) await syncDocToFirestore('payments', failDoc.id, failDoc).catch(() => {});
+
+        const failWhLevel = canonicalLevelName(paymentRecord.certificationLevel || paymentRecord.certification_level || paymentRecord.levelName || 'Professional Level');
+        await upsertExamEnrollmentAtomic({
           candidateId: paymentRecord.candidateId,
           candidateUid: paymentRecord.candidateUid,
           candidateEmail: paymentRecord.candidateEmail,
-          examId: paymentRecord.certificationId,
+          examId: getScopedExamId(paymentRecord.certificationId, failWhLevel),
           certificationId: paymentRecord.certificationId,
-          examCode: paymentRecord.certificationCode,
+          examCode: getLevelExamCode(paymentRecord.certificationCode, failWhLevel),
           certificationCode: paymentRecord.certificationCode,
           examName: paymentRecord.certificationName,
-          examLevel: paymentRecord.certificationLevel || 'Professional Level',
+          examLevel: failWhLevel,
           razorpayOrderId: orderId,
-          paymentStatus: 'NOT_PURCHASED',
-          enrollmentStatus: 'NOT_ENROLLED',
-          examStatus: 'NOT_PURCHASED',
+          paymentId: paymentRecord.paymentId || paymentRecord.id,
+          paymentStatus: 'PAYMENT_FAILED',
+          enrollmentStatus: 'FAILED',
+          examStatus: 'PAYMENT_FAILED',
+          failureReason: payEntity.error_description || payEntity.error_reason || 'Payment failed',
           allowResetFromPending: true,
         });
       }
-      db.updateDoc('paymentWebhookEvents', eventRecord.id, { processed: true });
+      const processedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+        processed: true,
+        ignoredDueToCapturedPayment: Boolean(alreadyCapturedPayment || alreadyPaidEnrollment),
+        processedAt: new Date().toISOString(),
+      });
+      if (processedWh?.id) await syncDocToFirestore('paymentWebhookEvents', processedWh.id, processedWh).catch(() => {});
+      return res.status(200).json({
+        status: 'ok',
+        ignored: Boolean(alreadyCapturedPayment || alreadyPaidEnrollment),
+      });
     }
 
-    return res.json({ status: 'ok' });
+    // Safely acknowledge unhandled webhook event types with HTTP 200
+    const processedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+      processed: true,
+      ignoredEvent: true,
+      processedAt: new Date().toISOString(),
+    });
+    if (processedWh?.id) await syncDocToFirestore('paymentWebhookEvents', processedWh.id, processedWh).catch(() => {});
+    return res.status(200).json({ status: 'ok', ignored: true });
   } catch (err) {
-    console.error('Webhook processing error:', err);
+    console.error('[Razorpay Webhook] Processing error:', err?.message || 'Unknown webhook error');
     return res.status(200).json({ status: 'error_logged' });
+  }
+}
+
+export async function handleRazorpayCallback(req, res) {
+  const clientBase = process.env.CLIENT_URL || `${req.protocol}://${req.get('host')}`;
+  try {
+    const src = { ...(req.query || {}), ...(req.body || {}) };
+    const razorpayPaymentId = src.razorpay_payment_id || '';
+    const razorpayOrderId = src.razorpay_order_id || '';
+    const razorpaySignature = src.razorpay_signature || '';
+    const paymentId = src.paymentId || '';
+
+    const payment = await findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId });
+    let verified = false;
+
+    if (razorpayPaymentId && razorpayOrderId && razorpaySignature && verifyPaymentSignature({ razorpayOrderId, razorpayPaymentId, razorpaySignature })) {
+      verified = true;
+      if (payment && payment.paymentStatus !== 'success' && payment.payment_status !== 'successful') {
+        await fulfillVerifiedPayment({
+          payment,
+          effectiveUid: payment.candidateUid || '',
+          effectiveCandidateId: payment.candidateId || '',
+          effectiveEmail: (payment.candidateEmail || '').toLowerCase(),
+          effectiveName: payment.candidateName || 'Candidate',
+          effectivePhone: payment.candidatePhone || '',
+          razorpayOrderId,
+          razorpayPaymentId,
+          paidAt: new Date().toISOString(),
+          signatureVerificationStatus: 'mobile_callback_verified',
+          req,
+        });
+      }
+    } else if (payment) {
+      const reconciled = await reconcilePaymentWithRazorpay(payment, req);
+      verified = Boolean(reconciled?.fulfilled);
+    }
+
+    if (verified) {
+      return res.redirect(302, `${clientBase}/portal/exams?enrolled=true&paymentId=${encodeURIComponent(payment?.paymentId || paymentId || '')}`);
+    }
+    const errMsg = src['error[description]'] || src.error_description || 'Payment not completed or verification failed.';
+    return res.redirect(302, `${clientBase}/portal/certifications?paymentStatus=failed&reason=${encodeURIComponent(errMsg)}`);
+  } catch (err) {
+    console.error('[Razorpay Callback] Error:', err);
+    return res.redirect(302, `${clientBase}/portal/certifications?paymentStatus=failed`);
   }
 }
 
@@ -1806,51 +2463,59 @@ export async function getPaymentStatus(req, res) {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     const { paymentId } = req.params;
-    let payment = db.findOne('payments', p =>
-      p.id === paymentId || p.paymentId === paymentId || p.razorpay_order_id === paymentId || p.razorpayOrderId === paymentId
-    );
-
-    let isPaid = Boolean(payment && (payment.payment_status === 'successful' || payment.paymentStatus === 'success'));
-
-    // Cross-instance fallback (e.g. Vercel serverless): check Firestore when local cache hasn't seen QR completion yet
-    if (!isPaid && process.env.VERCEL) {
-      try {
-        const firestore = getFirestore();
-        if (firestore) {
-          const snap = await firestore.collection('payments').doc(String(paymentId)).get();
-          if (snap.exists) {
-            const remotePayment = { id: snap.id, ...snap.data() };
-            if (remotePayment.payment_status === 'successful' || remotePayment.paymentStatus === 'success') {
-              payment = remotePayment;
-              isPaid = true;
-            }
-          }
-        }
-      } catch (_) { }
-    }
+    let payment = await findPaymentAcrossStores({ paymentId });
 
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment record not found' });
     }
 
-    let enrollment = null;
-    let schedule = null;
-    let invoice = null;
+    const reconciled = await reconcilePaymentWithRazorpay(payment, req);
+    if (reconciled?.payment) {
+      payment = reconciled.payment;
+    }
+
+    const isPaid = Boolean(payment && (payment.payment_status === 'successful' || payment.paymentStatus === 'success'));
+    const isFailed = Boolean(!isPaid && payment && (payment.payment_status === 'failed' || payment.paymentStatus === 'failed'));
+
+    let enrollment = reconciled?.enrollment || null;
+    let examEnrollment = reconciled?.examEnrollment || null;
+    let schedule = reconciled?.schedule || null;
+    let invoice = reconciled?.invoice || null;
 
     if (isPaid) {
-      enrollment = payment.enrollment_id ? db.findOne('enrollments', e => e.id === payment.enrollment_id || e.enrollment_id === payment.enrollment_id) : null;
-      schedule = payment.schedule_id ? db.findOne('examSchedules', s => s.id === payment.schedule_id || s.schedule_id === payment.schedule_id) : null;
-      invoice = payment.invoiceId ? db.findOne('invoices', i => i.id === payment.invoiceId || i.invoice_id === payment.invoiceId) : null;
+      if (!enrollment && payment.enrollment_id) {
+        enrollment = db.findOne('enrollments', e => e.id === payment.enrollment_id || e.enrollment_id === payment.enrollment_id);
+      }
+      if (!schedule && payment.schedule_id) {
+        schedule = db.findOne('examSchedules', s => s.id === payment.schedule_id || s.schedule_id === payment.schedule_id);
+      }
+      if (!invoice && payment.invoiceId) {
+        invoice = db.findOne('invoices', i => i.id === payment.invoiceId || i.invoice_id === payment.invoiceId);
+      }
+      if (!examEnrollment) {
+        const lvl = canonicalLevelName(payment.certificationLevel || payment.levelName || 'Professional Level');
+        const scopedId = getScopedExamId(payment.certificationId, lvl);
+        examEnrollment = db.findOne(
+          'examEnrollments',
+          ee => matchCandidateRecord(ee, payment.candidateUid, payment.candidateId, payment.candidateEmail) && ee.examId === scopedId
+        );
+      }
     }
 
     return res.json({
       success: true,
       isPaid,
+      isFailed,
       payment,
       enrollment,
+      examEnrollment,
       schedule,
       invoice,
-      message: isPaid ? 'Congratulations! Your enrollment payment has been completed successfully. You can now schedule your certification examination.' : 'Payment pending',
+      message: isPaid
+        ? 'Congratulations! Your enrollment payment has been completed successfully. You can now start your certification examination.'
+        : isFailed
+          ? 'Payment failed or was declined. Please retry payment.'
+          : 'Payment pending',
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });

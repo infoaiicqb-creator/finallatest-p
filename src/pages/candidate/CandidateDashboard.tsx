@@ -4,6 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { CertificateModal } from '../../components/CertificateModal';
 import { Certificate, ExamSchedule } from '../../types';
+import { getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
+import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import {
   Award,
   CalendarCheck,
@@ -65,20 +67,26 @@ export const CandidateDashboard: React.FC = () => {
       const addedSchedule = evt?.detail?.schedule;
       const certId = evt?.detail?.certificationId;
       const certCode = evt?.detail?.certificationCode;
+      const certLevel = evt?.detail?.certificationLevel || addedSchedule?.level || addedSchedule?.examLevel;
+      const scopedId = evt?.detail?.examId || (certId && certLevel ? getScopedExamId(certId, certLevel) : certId);
+      const scopedCode = certCode && certLevel ? getLevelExamCode(certCode, certLevel) : certCode;
       if (addedSchedule) {
         setUpcomingExams((prev) => {
           const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
-          const filtered = prev.filter(
-            (u: any) =>
-              u.id !== addedSchedule.id &&
-              (!addedSchedule.certificationId || u.certificationId !== addedSchedule.certificationId) &&
-              (!addedSchedule.certificationCode || normC(u.certificationCode) !== normC(addedSchedule.certificationCode))
-          );
+          const addLvl = normalizeLevelKey(addedSchedule.level || addedSchedule.examLevel || addedSchedule.certificationLevel);
+          const filtered = prev.filter((u: any) => {
+            if (u.id === addedSchedule.id) return false;
+            const uLvl = normalizeLevelKey(u.level || u.examLevel || u.certificationLevel);
+            const sameCert =
+              (addedSchedule.certificationId && u.certificationId === addedSchedule.certificationId) ||
+              (addedSchedule.certificationCode && normC(u.certificationCode) === normC(addedSchedule.certificationCode));
+            return !(sameCert && uLvl === addLvl);
+          });
           return [addedSchedule, ...filtered];
         });
       }
-      if (certId || certCode) {
-        setEnrolledCertIds((prev) => Array.from(new Set([...prev, certId, certCode].filter(Boolean) as string[])));
+      if (scopedId || scopedCode) {
+        setEnrolledCertIds((prev) => Array.from(new Set([...prev, scopedId, scopedCode].filter(Boolean) as string[])));
       }
       loadDashboardData(addedSchedule);
     };
@@ -87,6 +95,10 @@ export const CandidateDashboard: React.FC = () => {
       const cert = evt?.detail?.certificate;
       const cId = evt?.detail?.certificationId;
       const cCode = evt?.detail?.certificationCode;
+      const cLevel = evt?.detail?.examLevel || cert?.credentialLevel || cert?.certificationLevel;
+      const cLvlKey = normalizeLevelKey(cLevel);
+      const scopedId = evt?.detail?.examId || (cId ? getScopedExamId(cId, cLvlKey) : undefined);
+      const scopedCode = cCode ? getLevelExamCode(cCode, cLvlKey) : undefined;
       if (cert) {
         setActiveCertificates((prev) => {
           const exists = prev.some((c) => c.certificateNo === cert.certificateNo);
@@ -96,14 +108,15 @@ export const CandidateDashboard: React.FC = () => {
       if (cId || cCode) {
         const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
         setUpcomingExams((prev) =>
-          prev.filter(
-            (u: any) =>
-              u.certificationId !== cId &&
-              (!cCode || normC(u.certificationCode) !== normC(cCode))
-          )
+          prev.filter((u: any) => {
+            const uLvl = normalizeLevelKey(u.level || u.examLevel || u.certificationLevel);
+            const sameCert =
+              u.certificationId === cId || (cCode && normC(u.certificationCode) === normC(cCode));
+            return !(sameCert && uLvl === cLvlKey);
+          })
         );
         setEnrolledCertIds((prev) =>
-          prev.filter((id) => id !== cId && (!cCode || normC(id) !== normC(cCode)))
+          prev.filter((id) => id !== scopedId && (!scopedCode || normC(id) !== normC(scopedCode)))
         );
       }
       loadDashboardData();
@@ -116,6 +129,10 @@ export const CandidateDashboard: React.FC = () => {
       window.removeEventListener('aicqb:exam-completed', onCompleted);
     };
   }, []);
+
+  useExamEnrollmentSync(() => {
+    loadDashboardData();
+  }, user?.uid || user?.id);
 
   const loadDashboardData = async (optimisticSchedule?: any) => {
     try {
@@ -155,16 +172,19 @@ export const CandidateDashboard: React.FC = () => {
         const freshCompleted = Array.isArray((examRes as any).completed) ? (examRes as any).completed : [];
         if (optimisticSchedule) {
           const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+          const optLvl = normalizeLevelKey(optimisticSchedule.level || optimisticSchedule.examLevel || optimisticSchedule.certificationLevel);
           const alreadyUp = freshUpcoming.some(
             (u: any) =>
               u.id === optimisticSchedule.id ||
-              (optimisticSchedule.certificationId && u.certificationId === optimisticSchedule.certificationId) ||
-              (optimisticSchedule.certificationCode && normC(u.certificationCode) === normC(optimisticSchedule.certificationCode))
+              (normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === optLvl &&
+                ((optimisticSchedule.certificationId && u.certificationId === optimisticSchedule.certificationId) ||
+                  (optimisticSchedule.certificationCode && normC(u.certificationCode) === normC(optimisticSchedule.certificationCode))))
           );
           const alreadyDone = freshCompleted.some(
             (c: any) =>
-              (optimisticSchedule.certificationId && c.certificationId === optimisticSchedule.certificationId) ||
-              (optimisticSchedule.certificationCode && normC(c.certificationCode) === normC(optimisticSchedule.certificationCode))
+              normalizeLevelKey(c.level || c.examLevel || c.certificationLevel || c.credentialLevel) === optLvl &&
+              ((optimisticSchedule.certificationId && c.certificationId === optimisticSchedule.certificationId) ||
+                (optimisticSchedule.certificationCode && normC(c.certificationCode) === normC(optimisticSchedule.certificationCode)))
           );
           if (!alreadyUp && !alreadyDone) {
             freshUpcoming.unshift(optimisticSchedule);
@@ -194,18 +214,24 @@ export const CandidateDashboard: React.FC = () => {
   const activeEnrollmentsCount = (() => {
     const enrs = safeReadArray<any>('aicqb_my_enrollments');
     const keys = new Set<string>();
+    const makeScopedKey = (cId?: string, cCode?: string, lvl?: string) => {
+      const base = cId || (cCode || '').replace(/®/g, '').trim().toLowerCase();
+      return base ? `${base}__${normalizeLevelKey(lvl)}` : '';
+    };
     const compSet = new Set(
-      activeCertificates.map((c) => c.certificationId || (c.certificationCode || '').replace(/®/g, '').trim().toLowerCase()).filter(Boolean)
+      activeCertificates
+        .map((c: any) => makeScopedKey(c.certificationId, c.certificationCode, c.credentialLevel || c.certificationLevel))
+        .filter(Boolean)
     );
     enrs.forEach((e: any) => {
       const st = String(e?.status || '').toLowerCase();
-      const cKey = e?.certificationId || (e?.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
-      if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || (cKey && compSet.has(cKey))) return;
-      if (cKey) keys.add(cKey);
+      const sKey = makeScopedKey(e?.certificationId, e?.certificationCode, e?.certificationLevel || e?.examLevel || e?.levelName);
+      if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || (sKey && compSet.has(sKey))) return;
+      if (sKey) keys.add(sKey);
     });
     upcomingExams.forEach((u: any) => {
-      const cKey = u?.certificationId || (u?.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
-      if (cKey) keys.add(cKey);
+      const sKey = makeScopedKey(u?.certificationId, u?.certificationCode, u?.level || u?.examLevel || u?.certificationLevel);
+      if (sKey && !compSet.has(sKey)) keys.add(sKey);
     });
     return keys.size;
   })();

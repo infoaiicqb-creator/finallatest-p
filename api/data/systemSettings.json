@@ -6,8 +6,6 @@
     "officeAddress": "AIICQB Headquarters, Berlin, Mitte, Federal State of Berlin, Germany",
     "portalVersion": "2026.1.0-PROD",
     "razorpayLiveMode": true,
-    "razorpayKeyId": "rzp_live_U8iUoERsZmZHKT",
-    "razorpayKeySecret": "L0PjtMkLJJ7PxXHUwWua8G4O",
     "firebaseStatus": "Configured & Online",
     "certificatePrefix": "AIICQB",
     "ceoName": "Kalik sham",

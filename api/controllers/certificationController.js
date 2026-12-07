@@ -1,7 +1,15 @@
 import db from '../config/db.js';
 import { logAudit } from '../middleware/auth.js';
 import { ensureCandidateCertificates } from '../services/certificateService.js';
-import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
+import {
+  getCandidateExamEnrollments,
+  normalizeLevelKey,
+  canonicalLevelName,
+  getScopedExamId,
+  getLevelExamCode,
+  matchesRecordLevel,
+} from '../services/examEnrollmentService.js';
+import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 
 // Dedicated Audit Logger for Certification Management
 export function recordCertificationAudit(req, { certificationId, certificationCode, action, previousData = null, updatedData = null }) {
@@ -205,13 +213,16 @@ export async function getCandidateCertificationStatus(req, res) {
     const email = req.user?.email?.toLowerCase();
     const candidateId = req.user?.candidateId;
 
+    // Hydrate from Firestore and reconcile any pending mobile/UPI payments with Razorpay
+    await reconcilePendingPaymentsForCandidate(uid, candidateId, email).catch(() => 0);
+
     let enrollments = db.find('enrollments', e =>
       (uid && e.candidateUid === uid) ||
       (email && e.candidateEmail?.toLowerCase() === email) ||
       (candidateId && (e.candidateId === candidateId || e.candidate_id === candidateId))
     );
 
-    // Also check verified successful payments to guarantee candidate access even if serverless state was fragmented
+    // Also check verified successful payments to guarantee candidate access per level
     const successfulPayments = db.find('payments', p =>
       ((uid && (p.candidateUid === uid || p.uid === uid)) ||
        (email && p.candidateEmail && p.candidateEmail.toLowerCase() === email) ||
@@ -222,9 +233,11 @@ export async function getCandidateCertificationStatus(req, res) {
     for (const pay of successfulPayments) {
       const payCertId = pay.certificationId || pay.certification_id;
       const payCertCode = pay.certificationCode;
+      const payLevel = canonicalLevelName(pay.certificationLevel || pay.certification_level || pay.levelName || 'Professional Level');
       const alreadyEnrolled = enrollments.some(e =>
-        (payCertId && (e.certificationId === payCertId || e.certification_id === payCertId)) ||
-        (payCertCode && e.certificationCode && e.certificationCode.toLowerCase() === payCertCode.toLowerCase())
+        ((payCertId && (e.certificationId === payCertId || e.certification_id === payCertId)) ||
+         (payCertCode && e.certificationCode && e.certificationCode.toLowerCase() === payCertCode.toLowerCase())) &&
+        matchesRecordLevel(e, payLevel)
       );
       if (!alreadyEnrolled) {
         const cert = db.findOne('certifications', c => c.id === payCertId || c.code === payCertCode);
@@ -236,8 +249,11 @@ export async function getCandidateCertificationStatus(req, res) {
           candidateName: req.user?.fullName || pay.candidateName || 'Candidate',
           candidateEmail: email || pay.candidateEmail,
           certificationId: payCertId || cert?.id,
+          examId: getScopedExamId(payCertId || cert?.id, payLevel),
+          examCode: getLevelExamCode(payCertCode || cert?.code, payLevel),
           certificationName: pay.certificationName || cert?.name || 'Certification Program',
-          certificationLevel: pay.certificationLevel || cert?.level || 'Professional Level',
+          certificationLevel: payLevel,
+          examLevel: payLevel,
           certificationCode: payCertCode || cert?.code || 'AICQB-CERT',
           domain: cert?.domain || 'Technology',
           enrollmentDate: pay.paidAt || new Date().toISOString(),
@@ -276,32 +292,58 @@ export async function getCandidateCertificationStatus(req, res) {
     );
 
     const normVal = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
-    const isAlreadyCompletedCert = (cId, cCode) => {
+    const recLevelKey = (rec) =>
+      normalizeLevelKey(
+        rec?.examLevel ||
+          rec?.certificationLevel ||
+          rec?.certification_level ||
+          rec?.levelName ||
+          rec?.level ||
+          rec?.credentialLevel ||
+          rec?.selectedExamLevel ||
+          'Professional Level'
+      );
+
+    const isAlreadyCompletedLevel = (cId, cCode, lvlName = 'Professional Level') => {
       const nCode = normVal(cCode);
+      const lKey = normalizeLevelKey(lvlName);
       return (
-        certificates.some(c => (cId && c.certificationId === cId) || (nCode && normVal(c.certificationCode) === nCode)) ||
-        passedResults.some(r => (cId && r.certificationId === cId) || (nCode && normVal(r.certificationCode) === nCode)) ||
-        passedSchedules.some(s => (cId && s.certificationId === cId) || (nCode && normVal(s.certificationCode) === nCode))
+        certificates.some(
+          c => ((cId && c.certificationId === cId) || (nCode && normVal(c.certificationCode) === nCode)) && recLevelKey(c) === lKey
+        ) ||
+        passedResults.some(
+          r => ((cId && r.certificationId === cId) || (nCode && normVal(r.certificationCode) === nCode)) && recLevelKey(r) === lKey
+        ) ||
+        passedSchedules.some(
+          s => ((cId && s.certificationId === cId) || (nCode && normVal(s.certificationCode) === nCode)) && recLevelKey(s) === lKey
+        )
       );
     };
 
     const schedules = allCandidateSchedules.filter(s =>
       (s.status === 'scheduled' || s.status === 'in-progress') &&
-      !isAlreadyCompletedCert(s.certificationId, s.certificationCode)
+      !isAlreadyCompletedLevel(s.certificationId, s.certificationCode, recLevelKey(s))
     );
 
     for (const enr of enrollments) {
-      // NEVER auto-schedule an enrollment whose exam is already completed / passed
+      const enrLevel = canonicalLevelName(
+        enr.certificationLevel || enr.certification_level || enr.examLevel || enr.levelName || 'Professional Level'
+      );
+      // NEVER auto-schedule an enrollment whose exam level is already completed / passed
       const isEnrCompleted =
         String(enr.status || '').toLowerCase() === 'completed' ||
         String(enr.examStatus || '').toUpperCase() === 'PASSED' ||
-        isAlreadyCompletedCert(enr.certificationId, enr.certificationCode);
+        String(enr.examStatus || '').toUpperCase() === 'COMPLETED' ||
+        isAlreadyCompletedLevel(enr.certificationId, enr.certificationCode, enrLevel);
       if (isEnrCompleted) continue;
 
+      const scopedEnrExamId = getScopedExamId(enr.certificationId, enrLevel);
       const alreadyScheduled = allCandidateSchedules.some(
-        s => (enr.certificationId && s.certificationId === enr.certificationId) ||
-             (enr.certificationCode && normVal(s.certificationCode) === normVal(enr.certificationCode)) ||
-             (enr.certificationId && s.examId === `exam_${enr.certificationId}`)
+        s =>
+          (((enr.certificationId && s.certificationId === enr.certificationId) ||
+            (enr.certificationCode && normVal(s.certificationCode) === normVal(enr.certificationCode))) &&
+            matchesRecordLevel(s, enrLevel)) ||
+          (scopedEnrExamId && s.examId === scopedEnrExamId)
       );
 
       if (!alreadyScheduled) {
@@ -311,6 +353,8 @@ export async function getCandidateCertificationStatus(req, res) {
         const day = String(examDate.getDate()).padStart(2, '0');
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
+        const cId = enr.certificationId || cert?.id;
+        const cCode = enr.certificationCode || cert?.code || 'AICQB-CERT';
 
         const autoSchedule = {
           id: `sch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -319,21 +363,21 @@ export async function getCandidateCertificationStatus(req, res) {
           candidateEmail: email || enr.candidateEmail,
           candidateId: candidateId || enr.candidateId || 'AICQB-CAND',
           candidateName: req.user?.fullName || enr.candidateName || 'Candidate',
-          certificationId: enr.certificationId || cert?.id,
+          certificationId: cId,
           certificationName: enr.certificationName || cert?.name || 'Certification Exam',
-          certificationCode: enr.certificationCode || cert?.code || 'AICQB-CERT',
-          certificationLevel: enr.certificationLevel || enr.certification_level || cert?.level || 'Professional Level',
-          level: enr.certificationLevel || enr.certification_level || cert?.level || 'Professional Level',
-          examLevel: enr.certificationLevel || enr.certification_level || cert?.level || 'Professional Level',
-          examId: `exam_${enr.certificationId || cert?.id}`,
+          certificationCode: cCode,
+          certificationLevel: enrLevel,
+          level: enrLevel,
+          examLevel: enrLevel,
+          examId: getScopedExamId(cId, enrLevel),
           examName: enr.certificationName || cert?.name || 'Certification Exam',
-          examCode: `${enr.certificationCode || cert?.code || 'AICQB'}-EXAM`,
+          examCode: getLevelExamCode(cCode, enrLevel),
           scheduledDate: examDate.toISOString().split('T')[0],
           scheduledDateDay: day,
           scheduledDateMonth: monthYear,
           scheduledTime: '10:00 AM – 11:30 AM (IST)',
           mode: 'Online Proctored',
-          durationMinutes: cert?.duration ? parseInt(cert.duration) : 90,
+          durationMinutes: Number(enr.examDuration || (cert?.duration ? parseInt(cert.duration) : 90)),
           status: 'scheduled',
           enrollmentId: enr.id,
           instructions: [
@@ -351,15 +395,18 @@ export async function getCandidateCertificationStatus(req, res) {
       }
     }
 
-    const completedCertIds = Array.from(new Set([
-      ...certificates.map(c => c.certificationId),
-      ...certificates.map(c => c.certificationCode),
-      ...enrollments.filter(e => String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED').map(e => e.certificationId),
-      ...enrollments.filter(e => String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED').map(e => e.certificationCode),
-      ...passedResults.map(r => r.certificationId),
-      ...passedResults.map(r => r.certificationCode),
-      ...passedSchedules.map(s => s.certificationId),
-      ...passedSchedules.map(s => s.certificationCode),
+    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
+
+    const completedExamIds = Array.from(new Set([
+      ...certificates.map(c => getScopedExamId(c.certificationId, recLevelKey(c))),
+      ...enrollments
+        .filter(e => String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED' || String(e.examStatus || '').toUpperCase() === 'COMPLETED')
+        .map(e => getScopedExamId(e.certificationId, recLevelKey(e))),
+      ...passedResults.map(r => getScopedExamId(r.certificationId, recLevelKey(r))),
+      ...passedSchedules.map(s => getScopedExamId(s.certificationId, recLevelKey(s))),
+      ...examEnrollments
+        .filter(e => String(e.examStatus || '').toUpperCase() === 'COMPLETED')
+        .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
     ])).filter(Boolean);
 
     const candidateAttempts = db.find('examAttempts', a =>
@@ -370,13 +417,20 @@ export async function getCandidateCertificationStatus(req, res) {
 
     const enrichedEnrollments = enrollments.map(enr => {
       const enrCode = normVal(enr.certificationCode);
+      const enrLvl = canonicalLevelName(enr.certificationLevel || enr.certification_level || enr.examLevel || enr.levelName || 'Professional Level');
+      const scopedId = getScopedExamId(enr.certificationId, enrLvl);
       const matchedSched = allCandidateSchedules.find(s =>
-        (enr.certificationId && s.certificationId === enr.certificationId) ||
-        (enrCode && normVal(s.certificationCode) === enrCode)
+        (((enr.certificationId && s.certificationId === enr.certificationId) ||
+          (enrCode && normVal(s.certificationCode) === enrCode)) &&
+          matchesRecordLevel(s, enrLvl))
+      );
+      const matchedEe = examEnrollments.find(ee =>
+        ee.examId === scopedId || (ee.certificationId === enr.certificationId && matchesRecordLevel(ee, enrLvl))
       );
       const completedAtts = candidateAttempts.filter(a =>
-        ((enr.certificationId && a.certificationId === enr.certificationId) ||
+        (((enr.certificationId && a.certificationId === enr.certificationId) ||
           (enrCode && normVal(a.certificationCode) === enrCode)) &&
+          matchesRecordLevel(a, enrLvl)) &&
         (a.status === 'completed' || a.submitted === true)
       );
       const totalAttemptsAllowed = Number(enr.totalAttemptsAllowed || matchedSched?.totalAttemptsAllowed || matchedSched?.allowedAttempts || 3);
@@ -385,7 +439,9 @@ export async function getCandidateCertificationStatus(req, res) {
       const isCompleted =
         String(enr.status || '').toLowerCase() === 'completed' ||
         String(enr.examStatus || '').toUpperCase() === 'PASSED' ||
-        isAlreadyCompletedCert(enr.certificationId, enr.certificationCode);
+        String(enr.examStatus || '').toUpperCase() === 'COMPLETED' ||
+        String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' ||
+        isAlreadyCompletedLevel(enr.certificationId, enr.certificationCode, enrLvl);
       const isExhausted =
         !isCompleted &&
         (String(enr.status || '').toLowerCase() === 'exhausted' ||
@@ -394,6 +450,10 @@ export async function getCandidateCertificationStatus(req, res) {
 
       return {
         ...enr,
+        examId: enr.examId || scopedId,
+        certificationLevel: enrLvl,
+        examLevel: enrLvl,
+        examCode: enr.examCode || getLevelExamCode(enr.certificationCode, enrLvl),
         scheduleId: matchedSched?.id || matchedSched?.scheduleId || enr.scheduleId,
         totalAttemptsAllowed,
         attemptsCompleted,
@@ -413,28 +473,45 @@ export async function getCandidateCertificationStatus(req, res) {
 
     const activeSchedules = schedules.filter(s => String(s.status || '').toLowerCase() !== 'exhausted' && s.attemptsRemaining !== 0);
 
-    const enrolledCertIds = Array.from(new Set([
-      ...activeEnrollments.map(e => e.certificationId),
-      ...activeEnrollments.map(e => e.certificationCode),
-      ...activeSchedules.map(s => s.certificationId),
-      ...activeSchedules.map(s => s.certificationCode),
-    ])).filter(id => Boolean(id) && !completedCertIds.includes(id));
+    const enrolledExamIds = Array.from(new Set([
+      ...activeEnrollments.map(e => getScopedExamId(e.certificationId, recLevelKey(e))),
+      ...activeSchedules.map(s => getScopedExamId(s.certificationId, recLevelKey(s))),
+      ...examEnrollments
+        .filter(e => {
+          const paySt = String(e.paymentStatus || '').toUpperCase();
+          const enrSt = String(e.enrollmentStatus || '').toUpperCase();
+          const exSt = String(e.examStatus || '').toUpperCase();
+          return exSt !== 'COMPLETED' && (paySt === 'PAID' || enrSt === 'ENROLLED' || exSt === 'IN_PROGRESS');
+        })
+        .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
+    ])).filter(id => Boolean(id) && !completedExamIds.includes(id));
 
-    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
-    const pendingCertIds = Array.from(new Set(
+    const pendingExamIds = Array.from(new Set(
       examEnrollments
         .filter(e => String(e.examStatus || '').toUpperCase() === 'PAYMENT_PENDING')
-        .flatMap(e => [e.certificationId, e.examId, e.certificationCode, e.examCode])
-        .filter(Boolean)
+        .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel))
+        .filter(id => Boolean(id) && !enrolledExamIds.includes(id) && !completedExamIds.includes(id))
+    ));
+
+    const failedExamIds = Array.from(new Set(
+      examEnrollments
+        .filter(e => String(e.examStatus || '').toUpperCase() === 'PAYMENT_FAILED')
+        .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel))
+        .filter(id => Boolean(id) && !enrolledExamIds.includes(id) && !completedExamIds.includes(id) && !pendingExamIds.includes(id))
     ));
 
     return res.json({
       success: true,
-      enrolledCertIds,
-      pendingCertIds,
-      completedCertIds,
-      enrollmentsCount: activeEnrollments.length,
-      completedCount: completedCertIds.length,
+      enrolledExamIds,
+      pendingExamIds,
+      failedExamIds,
+      completedExamIds,
+      enrolledCertIds: enrolledExamIds,
+      pendingCertIds: pendingExamIds,
+      failedCertIds: failedExamIds,
+      completedCertIds: completedExamIds,
+      enrollmentsCount: enrolledExamIds.length,
+      completedCount: completedExamIds.length,
       enrollments: enrichedEnrollments,
       examEnrollments,
       certificates,

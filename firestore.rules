@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function ownsRecord() {
+      return isSignedIn() && (
+        resource.data.candidateUid == request.auth.uid ||
+        resource.data.uid == request.auth.uid ||
+        (request.auth.token.email != null &&
+          (resource.data.candidateEmail == request.auth.token.email ||
+           resource.data.email == request.auth.token.email))
+      );
+    }
+
+    // Public certification & exam catalog (read-only on client)
+    match /certifications/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /examLevels/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /exams/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Protected enrollment & payment truth:
+    // Candidates can read ONLY their own examEnrollments, payments, schedules, results & certificates.
+    // All writes are restricted strictly to backend Firebase Admin SDK (verified Razorpay API & webhooks).
+    match /examEnrollments/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /enrollments/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /payments/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /invoices/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /examRegistrations/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /examSchedules/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /examAttempts/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /results/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /certificates/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Deny client read/write to internal webhook logs and system settings
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

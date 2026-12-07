@@ -1,8 +1,14 @@
+import admin from 'firebase-admin';
 import db from '../config/db.js';
-import { fetchCollectionFromFirestore, getFirebaseStatus } from '../config/firebase.js';
+import {
+  fetchCollectionFromFirestore,
+  getFirebaseStatus,
+  getFirestore,
+} from '../config/firebase.js';
 
 export const EXAM_STATUS_RANK = {
   NOT_PURCHASED: 0,
+  PAYMENT_FAILED: 0,
   FAILED: 0,
   PAYMENT_PENDING: 1,
   PAID: 2,
@@ -12,6 +18,50 @@ export const EXAM_STATUS_RANK = {
 };
 
 const normVal = (v) => (v || '').toString().replace(/®/g, '').trim().toLowerCase();
+
+export function normalizeLevelKey(levelName) {
+  const l = (levelName || '').toString().toLowerCase().trim();
+  if (l.includes('foundation') || l.includes('fnd') || l.endsWith('-cf')) return 'foundation';
+  if (l.includes('expert') || l.includes('advanced') || l.includes('exp') || l.endsWith('-ce')) return 'expert';
+  return 'professional';
+}
+
+export function canonicalLevelName(levelNameOrKey) {
+  const key = normalizeLevelKey(levelNameOrKey);
+  if (key === 'foundation') return 'Foundation Level';
+  if (key === 'expert') return 'Expert Level';
+  return 'Professional Level';
+}
+
+export function getLevelSuffix(levelNameOrKey) {
+  const key = normalizeLevelKey(levelNameOrKey);
+  if (key === 'foundation') return 'CF';
+  if (key === 'expert') return 'CE';
+  return 'CP';
+}
+
+export function getLevelExamCode(baseCode, levelNameOrKey) {
+  const clean = (baseCode || 'AICQB-CERT')
+    .toString()
+    .replace(/®/g, '')
+    .replace(/-\d+$/, '')
+    .replace(/-(CF|CP|CE)$/i, '')
+    .trim();
+  return `${clean}-${getLevelSuffix(levelNameOrKey)}`;
+}
+
+export function getScopedExamId(certificationId, levelNameOrKey) {
+  const raw = String(certificationId || '').trim();
+  if (!raw) return '';
+  if (raw.endsWith('__foundation') || raw.endsWith('__professional') || raw.endsWith('__expert')) {
+    return raw;
+  }
+  return `${raw}__${normalizeLevelKey(levelNameOrKey)}`;
+}
+
+export function extractBaseCertId(examId) {
+  return String(examId || '').replace(/__(foundation|professional|expert)$/i, '');
+}
 
 export function sanitizeFirestoreDocId(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -32,65 +82,74 @@ export function matchesCandidateEnrollment(record, uid, candidateId, email) {
   return false;
 }
 
-/**
- * Create or update a canonical examEnrollments record keyed by candidateId + examId
- * to prevent duplicate enrollments and mirror immediately to Firebase Firestore.
- */
-export function upsertExamEnrollment(payload = {}) {
+export function matchesRecordLevel(record, targetLevelName) {
+  const recLvl = normalizeLevelKey(
+    record?.examLevel || record?.levelName || record?.level || record?.certificationLevel || record?.credentialLevel || record?.selectedExamLevel || 'Professional Level'
+  );
+  return recLvl === normalizeLevelKey(targetLevelName);
+}
+
+function buildExamEnrollmentPayload(payload = {}, existing = null) {
   const canonicalCandidateKey =
     (payload.candidateId && !String(payload.candidateId).startsWith('AICQB-CAND-') ? payload.candidateId : null) ||
     payload.candidateUid ||
     payload.candidateEmail ||
     'guest';
-  const examId = payload.examId || payload.certificationId || payload.certificationCode;
-  if (!examId) return null;
+  const rawBaseCertId = extractBaseCertId(payload.certificationId || payload.examId || payload.certificationCode);
+  if (!rawBaseCertId) return null;
 
-  // Locate any existing record for the same candidate + exam across possible identifiers
-  const existing = db.findOne(
-    'examEnrollments',
-    e =>
-      matchesCandidateEnrollment(e, payload.candidateUid, payload.candidateId, payload.candidateEmail) &&
-      (e.examId === examId ||
-        e.certificationId === examId ||
-        (payload.certificationCode && normVal(e.certificationCode || e.examCode) === normVal(payload.certificationCode)))
-  );
+  const examLevel = canonicalLevelName(payload.examLevel || payload.certificationLevel || payload.levelName || existing?.examLevel || 'Professional Level');
+  const levelKey = normalizeLevelKey(examLevel);
+  const examId = getScopedExamId(rawBaseCertId, levelKey);
 
-  const docKey = existing?.id || getExamEnrollmentDocKey(canonicalCandidateKey, examId);
+  const docKey = existing?.id && existing.id.includes(`__${levelKey}`)
+    ? existing.id
+    : getExamEnrollmentDocKey(canonicalCandidateKey, examId);
+
   const incomingExamStatus = String(payload.examStatus || existing?.examStatus || 'NOT_PURCHASED').toUpperCase();
   const existingExamStatus = String(existing?.examStatus || 'NOT_PURCHASED').toUpperCase();
+  const existingPayStatus = String(existing?.paymentStatus || 'NOT_PURCHASED').toUpperCase();
 
-  // Never let an older/pending callback downgrade an active or completed exam
-  // (allow explicit retake reset OR reverting PAYMENT_PENDING on cancelled/failed payment)
+  // Never downgrade a captured/paid/enrolled/completed exam (unless explicit retake reset OR reset from pending/failed)
+  const isProtectedPaid =
+    existingPayStatus === 'PAID' ||
+    ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(existingExamStatus);
+
   const allowDowngrade =
     Boolean(payload.allowResetForRetake) ||
-    (Boolean(payload.allowResetFromPending) && existingExamStatus === 'PAYMENT_PENDING');
+    (Boolean(payload.allowResetFromPending) && !isProtectedPaid && ['PAYMENT_PENDING', 'PAYMENT_FAILED', 'NOT_PURCHASED', 'FAILED'].includes(existingExamStatus));
+
   const existingRank = EXAM_STATUS_RANK[existingExamStatus] ?? 0;
   const incomingRank = EXAM_STATUS_RANK[incomingExamStatus] ?? 0;
   const finalExamStatus =
-    !allowDowngrade && existingRank > incomingRank && existingExamStatus !== 'FAILED'
+    !allowDowngrade && existingRank > incomingRank && existingExamStatus !== 'FAILED' && existingExamStatus !== 'PAYMENT_FAILED'
       ? existingExamStatus
       : incomingExamStatus;
 
   const finalPaymentStatus =
     payload.paymentStatus ||
-    existing?.paymentStatus ||
-    (finalExamStatus === 'PAID' || finalExamStatus === 'ENROLLED' || finalExamStatus === 'IN_PROGRESS' || finalExamStatus === 'COMPLETED'
+    (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
       ? 'PAID'
       : finalExamStatus === 'PAYMENT_PENDING'
         ? 'PAYMENT_PENDING'
-        : 'NOT_PURCHASED');
+        : finalExamStatus === 'PAYMENT_FAILED'
+          ? 'PAYMENT_FAILED'
+          : existing?.paymentStatus || 'NOT_PURCHASED');
 
   const finalEnrollmentStatus =
     payload.enrollmentStatus ||
-    existing?.enrollmentStatus ||
     (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
       ? 'ENROLLED'
       : finalExamStatus === 'PAYMENT_PENDING'
         ? 'PENDING'
-        : 'NOT_ENROLLED');
+        : finalExamStatus === 'PAYMENT_FAILED'
+          ? 'FAILED'
+          : existing?.enrollmentStatus || 'NOT_ENROLLED');
 
   const nowIso = new Date().toISOString();
-  const record = {
+  const examCode = payload.examCode || getLevelExamCode(payload.certificationCode || existing?.certificationCode || rawBaseCertId, levelKey);
+
+  return {
     ...(existing || {}),
     id: docKey,
     enrollmentId: payload.enrollmentId || existing?.enrollmentId || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -98,12 +157,13 @@ export function upsertExamEnrollment(payload = {}) {
     candidateUid: payload.candidateUid || existing?.candidateUid || '',
     candidateEmail: (payload.candidateEmail || existing?.candidateEmail || '').toLowerCase(),
     candidateName: payload.candidateName || existing?.candidateName || 'Candidate',
+    certificationId: rawBaseCertId,
     examId,
-    certificationId: payload.certificationId || existing?.certificationId || examId,
-    examCode: payload.examCode || payload.certificationCode || existing?.examCode || '',
-    certificationCode: payload.certificationCode || payload.examCode || existing?.certificationCode || '',
+    examCode,
+    certificationCode: payload.certificationCode || existing?.certificationCode || examCode,
     examName: payload.examName || existing?.examName || 'Certification Exam',
-    examLevel: payload.examLevel || existing?.examLevel || 'Professional Level',
+    examLevel,
+    levelKey,
     examDuration: Number(payload.examDuration || existing?.examDuration || 90),
     passingPercentage: Number(payload.passingPercentage || existing?.passingPercentage || 70),
     scheduleId: payload.scheduleId || existing?.scheduleId || null,
@@ -113,50 +173,172 @@ export function upsertExamEnrollment(payload = {}) {
     paymentStatus: finalPaymentStatus,
     enrollmentStatus: finalEnrollmentStatus,
     examStatus: finalExamStatus,
+    failureReason: ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
+      ? null
+      : (payload.failureReason !== undefined ? payload.failureReason : (existing?.failureReason ?? null)),
     amount: Number(payload.amount ?? existing?.amount ?? 0),
     currency: payload.currency || existing?.currency || 'INR',
     purchasedAt: payload.purchasedAt || existing?.purchasedAt || (finalPaymentStatus === 'PAID' ? nowIso : null),
+    paymentTimestamp: payload.paymentTimestamp || payload.purchasedAt || existing?.paymentTimestamp || (finalPaymentStatus === 'PAID' ? nowIso : null),
     startedAt: payload.startedAt || existing?.startedAt || null,
     completedAt: payload.completedAt || existing?.completedAt || null,
+    result: payload.result !== undefined ? payload.result : (existing?.result ?? null),
     updatedAt: nowIso,
   };
+}
 
-  return db.setDoc('examEnrollments', docKey, record);
+function findLocalMatchingExamEnrollment(payload = {}) {
+  const rawBaseCertId = extractBaseCertId(payload.certificationId || payload.examId || payload.certificationCode);
+  const examLevel = canonicalLevelName(payload.examLevel || payload.certificationLevel || payload.levelName || 'Professional Level');
+  const levelKey = normalizeLevelKey(examLevel);
+  const examId = getScopedExamId(rawBaseCertId, levelKey);
+
+  return db.findOne(
+    'examEnrollments',
+    e =>
+      matchesCandidateEnrollment(e, payload.candidateUid, payload.candidateId, payload.candidateEmail) &&
+      (e.examId === examId ||
+        (extractBaseCertId(e.certificationId || e.examId) === rawBaseCertId &&
+          normalizeLevelKey(e.examLevel || 'Professional Level') === levelKey) ||
+        (payload.certificationCode &&
+          normVal(extractBaseCertId(e.certificationCode || e.examCode)) === normVal(extractBaseCertId(payload.certificationCode)) &&
+          normalizeLevelKey(e.examLevel || 'Professional Level') === levelKey))
+  );
 }
 
 /**
- * Fetch candidate's examEnrollments using Firestore as single source of truth when connected,
- * backfilling any legacy enrollments/payments/certificates cleanly.
+ * Synchronous local + async Firestore mirror upsert keyed by candidateId + examId.
+ */
+export function upsertExamEnrollment(payload = {}) {
+  const existing = findLocalMatchingExamEnrollment(payload);
+  const record = buildExamEnrollmentPayload(payload, existing);
+  if (!record) return null;
+  return db.setDoc('examEnrollments', record.id, record);
+}
+
+/**
+ * Atomic Firestore transaction upsert keyed by candidateId + examId.
+ * Guarantees idempotent creation and protects captured/enrolled records across concurrent webhook/callback writes.
+ */
+export async function upsertExamEnrollmentAtomic(payload = {}) {
+  const existingLocal = findLocalMatchingExamEnrollment(payload);
+  const initialRecord = buildExamEnrollmentPayload(payload, existingLocal);
+  if (!initialRecord) return null;
+
+  const fsDb = getFirestore();
+  if (!fsDb) {
+    return db.setDoc('examEnrollments', initialRecord.id, initialRecord);
+  }
+
+  try {
+    const docRef = fsDb.collection('examEnrollments').doc(String(initialRecord.id));
+    const committedRecord = await fsDb.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef);
+      const existingRemote = snap.exists ? { id: snap.id, ...snap.data() } : existingLocal;
+      const merged = buildExamEnrollmentPayload(payload, existingRemote || existingLocal);
+      tx.set(
+        docRef,
+        {
+          ...merged,
+          syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return merged;
+    });
+    db.hydrateDoc('examEnrollments', committedRecord.id, committedRecord);
+    return committedRecord;
+  } catch (err) {
+    console.warn(`[examEnrollments] Transaction fallback (${initialRecord.id}):`, err.message);
+    return db.setDoc('examEnrollments', initialRecord.id, initialRecord);
+  }
+}
+
+/**
+ * Pull candidate's cloud Firestore state across core exam/payment collections into local container cache
+ * so Vercel serverless containers and multi-device logins always see Firestore as single source of truth.
+ */
+export async function hydrateCandidateStateFromFirestore(uid, candidateId, email) {
+  const fbStatus = getFirebaseStatus();
+  if (!fbStatus.isConnected) return false;
+  // On persistent local Node server (non-Vercel), local JSON DB is already warm in memory and mirrored to Firestore on write.
+  if (!process.env.VERCEL && !process.env.FORCE_FIRESTORE_HYDRATE) {
+    return true;
+  }
+
+  const collections = ['payments', 'enrollments', 'examSchedules', 'results', 'certificates', 'examAttempts'];
+  const emailLower = email ? String(email).trim().toLowerCase() : '';
+
+  try {
+    await Promise.all(
+      collections.map(async (col) => {
+        const queryPromises = [];
+        if (candidateId) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateId', '==', candidateId)));
+        else if (uid) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateUid', '==', uid)));
+        if (emailLower) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateEmail', '==', emailLower)));
+        const batches = await Promise.all(queryPromises);
+        for (const docs of batches) {
+          for (const doc of docs) {
+            if (!doc || !doc.id) continue;
+            const localExisting = db.findOne(col, item => item.id === doc.id);
+            const remotePayDone = col === 'payments' && (doc.paymentStatus === 'success' || doc.payment_status === 'successful');
+            const localPayDone = col === 'payments' && localExisting && (localExisting.paymentStatus === 'success' || localExisting.payment_status === 'successful');
+            const remoteUpdatedMs = doc.updatedAt ? new Date(doc.updatedAt).getTime() : 0;
+            const localUpdatedMs = localExisting?.updatedAt ? new Date(localExisting.updatedAt).getTime() : 0;
+
+            if (!localExisting || (remotePayDone && !localPayDone) || (!localPayDone && remoteUpdatedMs >= localUpdatedMs)) {
+              db.hydrateDoc(col, doc.id, doc);
+            }
+          }
+        }
+      })
+    );
+    return true;
+  } catch (err) {
+    console.warn('[Firestore] Candidate state hydration warning:', err.message);
+    return false;
+  }
+}
+
+/**
+ * Fetch candidate's level-scoped examEnrollments using Firestore as single source of truth when connected.
  */
 export async function getCandidateExamEnrollments(uid, candidateId, email) {
   const fbStatus = getFirebaseStatus();
   if (fbStatus.isConnected) {
     try {
-      const queries = [];
-      if (candidateId) {
-        queries.push(fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateId', '==', candidateId)));
-      }
-      if (uid) {
-        queries.push(fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateUid', '==', uid)));
-      }
-      if (email) {
-        queries.push(fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateEmail', '==', email.toLowerCase())));
-      }
-      const batches = await Promise.all(queries);
-      for (const docs of batches) {
+      const [, eeBatches] = await Promise.all([
+        hydrateCandidateStateFromFirestore(uid, candidateId, email),
+        Promise.all([
+          candidateId ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateId', '==', candidateId)) : Promise.resolve([]),
+          uid ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateUid', '==', uid)) : Promise.resolve([]),
+          email ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateEmail', '==', email.toLowerCase())) : Promise.resolve([]),
+        ]),
+      ]);
+
+      for (const docs of eeBatches) {
         for (const doc of docs) {
-          if (doc && doc.id && doc.examId) {
-            const localExisting = db.findOne('examEnrollments', e => e.id === doc.id);
+          if (doc && doc.id && (doc.examId || doc.certificationId)) {
+            const normalizedLvl = canonicalLevelName(doc.examLevel || 'Professional Level');
+            const scopedId = getScopedExamId(extractBaseCertId(doc.certificationId || doc.examId), normalizedLvl);
+            const normalizedDoc = {
+              ...doc,
+              certificationId: extractBaseCertId(doc.certificationId || doc.examId),
+              examId: scopedId,
+              examLevel: normalizedLvl,
+              levelKey: normalizeLevelKey(normalizedLvl),
+            };
+            const localExisting = db.findOne('examEnrollments', e => e.id === doc.id || (matchesCandidateEnrollment(e, uid, candidateId, email) && e.examId === scopedId));
             const localRank = EXAM_STATUS_RANK[String(localExisting?.examStatus || 'NOT_PURCHASED').toUpperCase()] ?? 0;
             const remoteRank = EXAM_STATUS_RANK[String(doc.examStatus || 'NOT_PURCHASED').toUpperCase()] ?? 0;
             const localUpdatedMs = localExisting?.updatedAt ? new Date(localExisting.updatedAt).getTime() : 0;
             const remoteUpdatedMs = doc.updatedAt ? new Date(doc.updatedAt).getTime() : 0;
             const isStaleRemotePending =
-              localExisting?.examStatus === 'NOT_PURCHASED' &&
+              (localExisting?.examStatus === 'NOT_PURCHASED' || localExisting?.examStatus === 'PAYMENT_FAILED') &&
               doc.examStatus === 'PAYMENT_PENDING' &&
               localUpdatedMs >= remoteUpdatedMs;
             if (!isStaleRemotePending && (!localExisting || remoteRank >= localRank)) {
-              db.setDoc('examEnrollments', doc.id, doc);
+              db.hydrateDoc('examEnrollments', doc.id, normalizedDoc);
             }
           }
         }
@@ -166,24 +348,42 @@ export async function getCandidateExamEnrollments(uid, candidateId, email) {
     }
   }
 
-  // Ensure legacy enrollments / verified payments / certificates are also reflected in examEnrollments
+  // Backfill legacy enrollments strictly by (certificationId + examLevel)
   const enrollments = db.find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));
   const payments = db.find('payments', p => matchesCandidateEnrollment(p, uid, candidateId, email));
   const schedules = db.find('examSchedules', s => matchesCandidateEnrollment(s, uid, candidateId, email));
   const certificates = db.find('certificates', c => matchesCandidateEnrollment(c, uid, candidateId, email));
+  const results = db.find('results', r => matchesCandidateEnrollment(r, uid, candidateId, email));
 
   for (const enr of enrollments) {
     const cId = enr.certificationId || enr.certification_id;
     const cCode = enr.certificationCode;
-    const matchedCert = certificates.find(c => c.certificationId === cId || (cCode && normVal(c.certificationCode) === normVal(cCode)));
-    const matchedSched = schedules.find(s => s.certificationId === cId || (cCode && normVal(s.certificationCode) === normVal(cCode)));
+    const enrLevel = canonicalLevelName(enr.certificationLevel || enr.certification_level || enr.examLevel || 'Professional Level');
+    const enrLvlKey = normalizeLevelKey(enrLevel);
+
+    const matchedCert = certificates.find(
+      c => (c.certificationId === cId || (cCode && normVal(c.certificationCode) === normVal(cCode))) &&
+        normalizeLevelKey(c.credentialLevel || c.certificationLevel || enrLevel) === enrLvlKey
+    );
+    const matchedResult = results.find(
+      r => (r.certificationId === cId || (cCode && normVal(r.certificationCode) === normVal(cCode))) &&
+        normalizeLevelKey(r.certificationLevel || r.examLevel || enrLevel) === enrLvlKey &&
+        r.passed === true
+    );
+    const matchedSched = schedules.find(
+      s => (s.certificationId === cId || (cCode && normVal(s.certificationCode) === normVal(cCode))) &&
+        normalizeLevelKey(s.level || s.examLevel || s.certificationLevel || enrLevel) === enrLvlKey
+    );
     const matchedPay = payments.find(p =>
       (p.paymentId && enr.paymentId && p.paymentId === enr.paymentId) ||
-      ((p.payment_status === 'successful' || p.paymentStatus === 'success') && (p.certificationId === cId || (cCode && normVal(p.certificationCode) === normVal(cCode))))
+      ((p.payment_status === 'successful' || p.paymentStatus === 'success') &&
+        (p.certificationId === cId || (cCode && normVal(p.certificationCode) === normVal(cCode))) &&
+        normalizeLevelKey(p.certificationLevel || p.levelName || enrLevel) === enrLvlKey)
     );
 
     const isDone =
       Boolean(matchedCert) ||
+      Boolean(matchedResult) ||
       String(enr.status || '').toLowerCase() === 'completed' ||
       String(enr.examStatus || '').toUpperCase() === 'PASSED' ||
       String(enr.examStatus || '').toUpperCase() === 'COMPLETED';
@@ -195,12 +395,12 @@ export async function getCandidateExamEnrollments(uid, candidateId, email) {
       candidateUid: uid || enr.candidateUid,
       candidateEmail: email || enr.candidateEmail,
       candidateName: enr.candidateName,
-      examId: cId || cCode,
       certificationId: cId,
-      examCode: cCode,
+      examId: getScopedExamId(cId || cCode, enrLevel),
+      examCode: getLevelExamCode(cCode, enrLevel),
       certificationCode: cCode,
       examName: enr.certificationName,
-      examLevel: enr.certificationLevel || enr.certification_level || 'Professional Level',
+      examLevel: enrLevel,
       examDuration: enr.examDuration || matchedSched?.durationMinutes || 90,
       passingPercentage: enr.passingPercentage || 70,
       scheduleId: matchedSched?.id || matchedSched?.scheduleId || enr.scheduleId,
@@ -212,9 +412,10 @@ export async function getCandidateExamEnrollments(uid, candidateId, email) {
       examStatus: isDone ? 'COMPLETED' : isInProg ? 'IN_PROGRESS' : 'ENROLLED',
       amount: enr.amount || matchedPay?.amount || 0,
       currency: enr.currency || matchedPay?.currency || 'INR',
-      purchasedAt: enr.enrollmentDate || enr.createdAt || matchedPay?.paidAt,
+      purchasedAt: enr.purchasedAt || enr.enrollmentDate || enr.createdAt || matchedPay?.paidAt,
       startedAt: enr.startedAt || null,
       completedAt: enr.completedAt || matchedCert?.issueDate || null,
+      result: matchedResult ? { score: matchedResult.score, maxScore: matchedResult.maxScore, percentage: matchedResult.percentage, passed: matchedResult.passed } : null,
     });
   }
 

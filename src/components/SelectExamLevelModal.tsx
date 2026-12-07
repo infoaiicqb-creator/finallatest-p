@@ -49,6 +49,7 @@ interface SelectExamLevelModalProps {
     currency?: string;
   };
   initialLevelId?: string;
+  purchasedLevels?: string[];
   onContinue: (selectedLevel: {
     levelId: string;
     levelName: string;
@@ -66,6 +67,7 @@ interface SelectExamLevelModalProps {
 export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
   certification,
   initialLevelId,
+  purchasedLevels = [],
   onContinue,
   onClose,
 }) => {
@@ -143,13 +145,27 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
 
   const [levelOptions, setLevelOptions] = useState<DynamicExamLevelOption[]>(defaultLevels);
 
-  // Default selected level is "Professional Level" or initialLevelId
+  const isLevelPurchased = (lvlId: string) => {
+    const k = lvlId.toLowerCase();
+    return purchasedLevels.some((p) => {
+      const s = String(p || '').toLowerCase();
+      if (k === 'foundation') return s.includes('foundation') || s === 'foundation';
+      if (k === 'expert' || k === 'advanced') return s.includes('expert') || s.includes('advanced') || s === 'expert';
+      return s.includes('professional') || s === 'professional';
+    });
+  };
+
+  // Default selected level to initialLevelId or first unpurchased level
   const normalizeInitialId = (id?: string) => {
-    if (!id) return 'professional';
-    const l = id.toLowerCase();
-    if (l.includes('found')) return 'foundation';
-    if (l.includes('exp') || l.includes('adv')) return 'expert';
-    return 'professional';
+    if (id) {
+      const l = id.toLowerCase();
+      if (l.includes('found') && !isLevelPurchased('foundation')) return 'foundation';
+      if ((l.includes('exp') || l.includes('adv')) && !isLevelPurchased('expert')) return 'expert';
+      if (!isLevelPurchased('professional')) return 'professional';
+    }
+    const order = ['foundation', 'professional', 'expert'];
+    const firstAvailable = order.find((k) => !isLevelPurchased(k));
+    return firstAvailable || 'professional';
   };
 
   const [selectedLevelId, setSelectedLevelId] = useState<string>(() =>
@@ -213,9 +229,11 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
     };
   }, [certification.id]);
 
-  const selectedLevel = levelOptions.find((l) => l.id === selectedLevelId) || levelOptions[1] || levelOptions[0];
+  const selectedLevel = levelOptions.find((l) => l.id === selectedLevelId) || levelOptions.find((l) => !isLevelPurchased(l.id)) || levelOptions[0];
+  const allLevelsPurchased = levelOptions.every((l) => isLevelPurchased(l.id));
 
   const handleContinue = () => {
+    if (!selectedLevel || isLevelPurchased(selectedLevel.id)) return;
     const finalCertCode = `${baseCodePrefix}-${selectedLevel.certificateSuffix}®`;
     onContinue({
       levelId: selectedLevel.levelId,
@@ -291,19 +309,25 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
           <div className="mt-2.5 space-y-2">
             {levelOptions.map((lvl) => {
               const isSelected = selectedLevelId === lvl.id;
+              const alreadyPurchased = isLevelPurchased(lvl.id);
               const certCodeDisplay = `${baseCodePrefix}-${lvl.certificateSuffix}® (${lvl.certificateTitle})`;
 
               return (
                 <div
                   key={lvl.id}
-                  onClick={() => setSelectedLevelId(lvl.id)}
-                  className={`rounded-xl p-2.5 sm:p-3 border transition-all cursor-pointer flex flex-col gap-2 select-none ${isSelected
-                      ? 'border-2 border-[#F47716] bg-[#FFF8F3] shadow-xs'
+                  onClick={() => {
+                    if (!alreadyPurchased) setSelectedLevelId(lvl.id);
+                  }}
+                  className={`rounded-xl p-2.5 sm:p-3 border transition-all flex flex-col gap-2 select-none ${
+                    alreadyPurchased
+                      ? 'border-emerald-200 bg-emerald-50/40 opacity-75 cursor-not-allowed'
+                      : isSelected
+                      ? 'border-2 border-[#F47716] bg-[#FFF8F3] shadow-xs cursor-pointer'
                       : lvl.id === 'foundation'
-                        ? 'border-blue-200 bg-white hover:border-blue-300 hover:bg-blue-50/20'
+                        ? 'border-blue-200 bg-white hover:border-blue-300 hover:bg-blue-50/20 cursor-pointer'
                         : (lvl.id === 'expert' || lvl.id === 'advanced')
-                          ? 'border-purple-200 bg-white hover:border-purple-300 hover:bg-purple-50/20'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+                          ? 'border-purple-200 bg-white hover:border-purple-300 hover:bg-purple-50/20 cursor-pointer'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50 cursor-pointer'
                     }`}
                 >
                   <div className="flex items-center justify-between gap-2.5">
@@ -350,6 +374,11 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
                           {(lvl.badgeType === 'expert' || lvl.badgeType === 'advanced') && (
                             <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
                               Expert
+                            </span>
+                          )}
+                          {alreadyPurchased && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 inline-flex items-center gap-0.5">
+                              <CheckCircle2 className="w-2.5 h-2.5" /> Enrolled
                             </span>
                           )}
                         </div>
@@ -446,10 +475,10 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
           <button
             type="button"
             onClick={handleContinue}
-            disabled={loading}
+            disabled={loading || allLevelsPurchased || isLevelPurchased(selectedLevel?.id || '')}
             className="w-2/3 py-2 sm:py-2.5 px-4 rounded-xl bg-[#F47716] hover:bg-[#E35D00] text-white font-black text-xs sm:text-sm transition-all shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-1.5 cursor-pointer hover:scale-[1.01] disabled:opacity-50"
           >
-            <span>Continue to Enrollment</span>
+            <span>{allLevelsPurchased ? 'All Levels Enrolled' : 'Continue to Enrollment'}</span>
             <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
           </button>
         </div>

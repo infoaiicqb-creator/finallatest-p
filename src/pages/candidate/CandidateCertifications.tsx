@@ -7,6 +7,14 @@ import { RazorpayModal } from '../../components/RazorpayModal';
 import { CertificateModal } from '../../components/CertificateModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import { formatInr, getInrPrice, getUsdPrice } from '../../utils/currency';
+import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import {
+  ExamLevelKey,
+  canonicalLevelName,
+  getLevelExamCode,
+  getScopedExamId,
+  normalizeLevelKey,
+} from '../../utils/examLevels';
 import {
   Search,
   Award,
@@ -47,12 +55,14 @@ export const CandidateCertifications: React.FC = () => {
   const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>([]);
   const [initialLevelModalId, setInitialLevelModalId] = useState<'foundation' | 'professional' | 'expert'>('professional');
 
-  // Candidate status (Enrolled, Pending & Completed)
+  // Candidate status (Level-Scoped Enrolled, Pending, Failed & Completed)
   const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_enrolled_cert_ids'));
   const [pendingCertIds, setPendingCertIds] = useState<string[]>([]);
+  const [failedCertIds, setFailedCertIds] = useState<string[]>([]);
   const [completedCertIds, setCompletedCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_completed_cert_ids'));
   const [candidateCertificates, setCandidateCertificates] = useState<Certificate[]>([]);
   const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>(() => safeReadArray<any>('aicqb_my_enrollments'));
+  const [examEnrollments, setExamEnrollments] = useState<any[]>(() => safeReadArray<any>('aicqb_exam_enrollments'));
 
   // Modals
   const [selectedForLevelModal, setSelectedForLevelModal] = useState<Certification | null>(null);
@@ -67,13 +77,26 @@ export const CandidateCertifications: React.FC = () => {
   useEffect(() => {
     const syncPortal = (evt: any) => {
       const cId = evt?.detail?.certificationId;
-      const cCode = evt?.detail?.certificationCode;
-      if (evt?.type === 'aicqb:exam-enrolled' && (cId || cCode)) {
-        setEnrolledCertIds((prev) => Array.from(new Set([...prev, cId, cCode].filter(Boolean) as string[])));
+      const evtExamId = evt?.detail?.examId || (cId && evt?.detail?.certificationLevel ? getScopedExamId(cId, evt.detail.certificationLevel) : undefined);
+      const evtLvlKey = evt?.detail?.certificationLevel ? normalizeLevelKey(evt.detail.certificationLevel) : undefined;
+      const scopedCode = (cId && evt?.detail?.certificationCode && evtLvlKey)
+        ? getLevelExamCode(evt.detail.certificationCode, evtLvlKey)
+        : evt?.detail?.certificationCode;
+      if (evt?.type === 'aicqb:exam-enrolled' && (evtExamId || cId)) {
+        setEnrolledCertIds((prev) => Array.from(new Set([...prev, evtExamId, scopedCode].filter(Boolean) as string[])));
         if (evt?.detail?.enrollment) {
           setCandidateEnrollments((prev) => [
             evt.detail.enrollment,
-            ...prev.filter((e) => e.certificationId !== cId),
+            ...prev.filter((e) => {
+              const eLvl = normalizeLevelKey(e?.certificationLevel || e?.examLevel || e?.levelName);
+              return !(e?.examId === evtExamId || (e?.certificationId === cId && evtLvlKey && eLvl === evtLvlKey));
+            }),
+          ]);
+        }
+        if (evt?.detail?.examEnrollment) {
+          setExamEnrollments((prev) => [
+            evt.detail.examEnrollment,
+            ...prev.filter((e) => e?.examId !== (evt.detail.examEnrollment.examId || evtExamId)),
           ]);
         }
       }
@@ -86,6 +109,11 @@ export const CandidateCertifications: React.FC = () => {
       window.removeEventListener('aicqb:exam-completed', syncPortal);
     };
   }, []);
+
+  // Live Firestore & mobile-return focus synchronization
+  useExamEnrollmentSync(() => {
+    loadData();
+  }, user?.uid || (user as any)?.id);
 
   const loadData = async () => {
     try {
@@ -110,8 +138,12 @@ export const CandidateCertifications: React.FC = () => {
       }
 
       if (statusRes.success) {
-        const freshCompleted = Array.isArray(statusRes.completedCertIds) ? statusRes.completedCertIds : [];
-        const freshEnrolledRaw = Array.isArray(statusRes.enrolledCertIds) ? statusRes.enrolledCertIds : [];
+        const freshCompleted = Array.isArray((statusRes as any).completedExamIds)
+          ? (statusRes as any).completedExamIds
+          : (Array.isArray(statusRes.completedCertIds) ? statusRes.completedCertIds : []);
+        const freshEnrolledRaw = Array.isArray((statusRes as any).enrolledExamIds)
+          ? (statusRes as any).enrolledExamIds
+          : (Array.isArray(statusRes.enrolledCertIds) ? statusRes.enrolledCertIds : []);
         const freshEnrolled = freshEnrolledRaw.filter((id: string) => !freshCompleted.includes(id));
         setEnrolledCertIds(freshEnrolled);
         setCompletedCertIds(freshCompleted);
@@ -121,8 +153,18 @@ export const CandidateCertifications: React.FC = () => {
             localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
           } catch (_) { }
         }
-        if (Array.isArray(statusRes.pendingCertIds)) {
+        if (Array.isArray((statusRes as any).examEnrollments)) {
+          setExamEnrollments((statusRes as any).examEnrollments);
+        }
+        if (Array.isArray((statusRes as any).pendingExamIds)) {
+          setPendingCertIds((statusRes as any).pendingExamIds);
+        } else if (Array.isArray(statusRes.pendingCertIds)) {
           setPendingCertIds(statusRes.pendingCertIds);
+        }
+        if (Array.isArray((statusRes as any).failedExamIds)) {
+          setFailedCertIds((statusRes as any).failedExamIds);
+        } else if (Array.isArray((statusRes as any).failedCertIds)) {
+          setFailedCertIds((statusRes as any).failedCertIds);
         }
         try {
           localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(freshEnrolled));
@@ -148,85 +190,10 @@ export const CandidateCertifications: React.FC = () => {
     ...Array.from(new Set(certifications.map((c) => c.domain).filter(Boolean))),
   ];
 
-  // Helper matchers
+  // Helper matchers (strictly level-scoped so Foundation, Professional & Expert remain independent)
   const normalize = (val?: string) => (val || '').replace(/®/g, '').trim().toLowerCase();
 
-  const isCertPending = (cert: Certification) => {
-    if (isCertCompleted(cert) || isCertEnrolled(cert)) return false;
-    const certCodeClean = normalize(cert.code);
-    return pendingCertIds.some(
-      (id) => id === cert.id || normalize(id) === certCodeClean || (certCodeClean && normalize(id).includes(certCodeClean))
-    );
-  };
-
-  const isCertCompleted = (cert: Certification) => {
-    const certCodeClean = normalize(cert.code);
-    const certNameClean = normalize(cert.name);
-    return (
-      completedCertIds.some(
-        (id) =>
-          id === cert.id ||
-          normalize(id) === certCodeClean ||
-          (certCodeClean && normalize(id).includes(certCodeClean)) ||
-          (certCodeClean && certCodeClean.includes(normalize(id)))
-      ) ||
-      candidateCertificates.some(
-        (c) =>
-          c.certificationId === cert.id ||
-          normalize(c.certificationCode) === certCodeClean ||
-          normalize(c.certificationName) === certNameClean ||
-          (certCodeClean && normalize(c.certificationCode).includes(certCodeClean))
-      )
-    );
-  };
-
-  const isCertEnrolled = (cert: Certification) => {
-    const certCodeClean = normalize(cert.code);
-    return (
-      !isCertCompleted(cert) &&
-      enrolledCertIds.some(
-        (id) =>
-          id === cert.id ||
-          normalize(id) === certCodeClean ||
-          (certCodeClean && normalize(id).includes(certCodeClean)) ||
-          (certCodeClean && certCodeClean.includes(normalize(id)))
-      )
-    );
-  };
-
-  const getCertificateForCert = (cert: Certification) => {
-    const certCodeClean = normalize(cert.code);
-    const certNameClean = normalize(cert.name);
-    return candidateCertificates.find(
-      (c) =>
-        c.certificationId === cert.id ||
-        normalize(c.certificationCode) === certCodeClean ||
-        normalize(c.certificationName) === certNameClean ||
-        (c.certificationCode && certCodeClean.includes(normalize(c.certificationCode))) ||
-        (certCodeClean && normalize(c.certificationCode).includes(certCodeClean))
-    );
-  };
-
-  const getEnrollmentForCert = (cert: Certification) => {
-    const certCodeClean = normalize(cert.code);
-    const certNameClean = normalize(cert.name);
-    return candidateEnrollments.find(
-      (e) =>
-        e.certificationId === cert.id ||
-        normalize(e.certificationCode) === certCodeClean ||
-        normalize(e.certificationName) === certNameClean ||
-        (certCodeClean && normalize(e.certificationCode).includes(certCodeClean)) ||
-        (certCodeClean && certCodeClean.includes(normalize(e.certificationCode)))
-    );
-  };
-
-  // Resolve active backend level configuration for any certification & target level (zero hardcoded prices)
-  const levelKeyFromName = (name?: string): 'foundation' | 'professional' | 'expert' => {
-    const l = (name || '').toLowerCase();
-    if (l.includes('foundation')) return 'foundation';
-    if (l.includes('expert') || l.includes('advanced')) return 'expert';
-    return 'professional';
-  };
+  const levelKeyFromName = (name?: string): ExamLevelKey => normalizeLevelKey(name);
 
   const getActiveLevelsForCert = (cert: Certification): any[] => {
     const fromCatalog = examLevelsCatalog.filter(
@@ -239,54 +206,178 @@ export const CandidateCertifications: React.FC = () => {
     return embedded.filter((el: any) => (el.levelStatus || 'Active').toLowerCase() === 'active');
   };
 
-  const getLevelConfigForCert = (cert: Certification, targetLevelKey: 'All' | 'foundation' | 'professional' | 'expert') => {
+  const getLevelConfigForCert = (cert: Certification, targetLevelKey: 'All' | ExamLevelKey) => {
     const activeLevels = getActiveLevelsForCert(cert);
     const desiredKey = targetLevelKey === 'All' ? levelKeyFromName(cert.level) : targetLevelKey;
     const matched = activeLevels.find((el: any) => levelKeyFromName(el.levelName) === desiredKey);
     if (matched) {
       return {
         levelId: matched.levelId || matched.id,
-        levelName: matched.levelName,
+        levelName: canonicalLevelName(matched.levelName),
         levelKey: levelKeyFromName(matched.levelName),
         examFee: Number(matched.examFee ?? matched.examFeeINR ?? cert.examFee ?? 0),
         examFeeUSD: Number(matched.examFeeUSD ?? getUsdPrice(matched, getUsdPrice(cert))),
         examDuration: Number(matched.examDuration || parseInt(cert.duration) || 90),
         passingPercentage: Number(matched.passingPercentage ?? matched.passingThreshold ?? cert.passingCriteria ?? 70),
-        totalQuestions: Number(matched.totalQuestions || 60),
+        totalQuestions: Number(matched.totalQuestions || (desiredKey === 'foundation' ? 50 : desiredKey === 'expert' ? 100 : 75)),
         taxPercentage: Number(matched.taxPercentage || 0),
       };
     }
-    return null;
+    const defaultDur = desiredKey === 'foundation' ? 60 : desiredKey === 'expert' ? 120 : 90;
+    const defaultQs = desiredKey === 'foundation' ? 50 : desiredKey === 'expert' ? 100 : 75;
+    const defaultPass = desiredKey === 'expert' ? 75 : 70;
+    return {
+      levelId: desiredKey === 'foundation' ? 'lvl_fnd' : desiredKey === 'expert' ? 'lvl_exp' : 'lvl_prf',
+      levelName: canonicalLevelName(desiredKey),
+      levelKey: desiredKey,
+      examFee: getInrPrice(cert, 1),
+      examFeeUSD: getUsdPrice(cert, 0.01),
+      examDuration: defaultDur,
+      passingPercentage: defaultPass,
+      totalQuestions: defaultQs,
+      taxPercentage: 0,
+    };
   };
 
-  // Strict dynamic filter by selected exam level (Foundation / Professional / Expert)
-  const matchesSelectedLevel = (cert: Certification): boolean => {
-    if (selectedLevelFilter === 'All') return true;
-    const enrollment = getEnrollmentForCert(cert);
-    if (activeTab === 'enrolled' && enrollment) {
-      return levelKeyFromName(enrollment.certificationLevel || enrollment.examLevel || cert.level) === selectedLevelFilter;
-    }
-    if (activeTab === 'completed') {
-      const matchedCert = getCertificateForCert(cert);
-      return levelKeyFromName(matchedCert?.credentialLevel || matchedCert?.certificationLevel || cert.level) === selectedLevelFilter;
-    }
-    // For All Certifications: show ONLY certifications that have an active backend config for the selected level
-    return Boolean(getLevelConfigForCert(cert, selectedLevelFilter));
-  };
+  interface ExamLevelCardItem {
+    key: string;
+    cert: Certification;
+    levelKey: ExamLevelKey;
+    levelName: string;
+    examId: string;
+    examCode: string;
+    levelCfg: NonNullable<ReturnType<typeof getLevelConfigForCert>>;
+    feeINR: number;
+    feeUSD: number;
+    durationMinutes: number;
+    passingPercentage: number;
+    totalQuestions?: number;
+    completed: boolean;
+    enrolled: boolean;
+    pendingPayment: boolean;
+    failedPayment: boolean;
+    matchedCertificate?: Certificate;
+    enrollment?: any;
+    examEnrollment?: any;
+  }
 
-  // Dynamic filter collections: Available Certifications EXCLUDE purchased/enrolled & completed exams
-  const enrolledCerts = certifications.filter((c) => isCertEnrolled(c));
-  const completedCerts = certifications.filter((c) => isCertCompleted(c));
-  const availableCerts = certifications.filter((c) => !isCertEnrolled(c) && !isCertCompleted(c));
+  const allExamLevelItems: ExamLevelCardItem[] = certifications.flatMap((cert) => {
+    const activeLevels = getActiveLevelsForCert(cert);
+    const orderedKeys: ExamLevelKey[] = ['foundation', 'professional', 'expert'];
+    const presentKeys = activeLevels.length > 0
+      ? orderedKeys.filter((k) => activeLevels.some((al: any) => levelKeyFromName(al.levelName) === k))
+      : orderedKeys;
+    const keysToRender: ExamLevelKey[] = presentKeys.length > 0 ? presentKeys : orderedKeys;
 
-  const baseTabCertifications =
+    return keysToRender.map((lvlKey) => {
+      const levelName = canonicalLevelName(lvlKey);
+      const examId = getScopedExamId(cert.id, lvlKey);
+      const examCode = getLevelExamCode(cert.code, lvlKey);
+      const levelCfg = getLevelConfigForCert(cert, lvlKey);
+      const certCodeClean = normalize(cert.code);
+
+      const matchedCertificate = candidateCertificates.find(
+        (c) =>
+          (c.certificationId === cert.id || normalize(c.certificationCode) === certCodeClean || normalize(c.certificationName) === normalize(cert.name)) &&
+          normalizeLevelKey(c.credentialLevel || (c as any).certificationLevel || c.certificateNo) === lvlKey
+      );
+
+      const matchedEnrollment = candidateEnrollments.find(
+        (e) =>
+          e?.examId === examId ||
+          (((e?.certificationId === cert.id || normalize(e?.certificationCode) === certCodeClean) &&
+            normalizeLevelKey(e?.certificationLevel || e?.examLevel || e?.levelName) === lvlKey))
+      );
+
+      const matchedEe = examEnrollments.find(
+        (ee) =>
+          ee?.examId === examId ||
+          (ee?.certificationId === cert.id && normalizeLevelKey(ee?.examLevel || ee?.certificationLevel) === lvlKey)
+      );
+
+      const completed =
+        Boolean(matchedCertificate) ||
+        String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' ||
+        String(matchedEnrollment?.status || '').toLowerCase() === 'completed' ||
+        String(matchedEnrollment?.examStatus || '').toUpperCase() === 'PASSED' ||
+        completedCertIds.some((id) => id === examId || normalize(id) === normalize(examCode));
+
+      const enrolled =
+        !completed &&
+        (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
+          ['PAID', 'ENROLLED'].includes(String(matchedEe?.paymentStatus || '').toUpperCase()) ||
+          (['paid', 'enrolled', 'active', 'in-progress', 'success'].includes(String(matchedEnrollment?.status || '').toLowerCase()) &&
+            !matchedEnrollment?.isExhausted) ||
+          enrolledCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
+
+      const pendingPayment =
+        !completed &&
+        !enrolled &&
+        (String(matchedEe?.examStatus || '').toUpperCase() === 'PAYMENT_PENDING' ||
+          pendingCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
+
+      const failedPayment =
+        !completed &&
+        !enrolled &&
+        !pendingPayment &&
+        (String(matchedEe?.examStatus || '').toUpperCase() === 'PAYMENT_FAILED' ||
+          failedCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
+
+      const feeINR = enrolled
+        ? (Number((matchedEnrollment as any)?.amount || matchedEe?.amount) || levelCfg.examFee || getInrPrice(cert, 1))
+        : (levelCfg.examFee ?? getInrPrice(cert, 1));
+      const feeUSD = enrolled
+        ? (Number((matchedEnrollment as any)?.listedAmountUSD) ||
+          ((matchedEnrollment as any)?.currency === 'USD' ? Number(matchedEnrollment?.amount) : 0) ||
+          levelCfg.examFeeUSD ||
+          getUsdPrice(cert))
+        : (levelCfg.examFeeUSD ?? getUsdPrice(cert));
+
+      return {
+        key: examId,
+        cert,
+        levelKey: lvlKey,
+        levelName,
+        examId,
+        examCode,
+        levelCfg,
+        feeINR,
+        feeUSD,
+        durationMinutes: Number(matchedEnrollment?.examDuration || matchedEe?.examDuration || levelCfg.examDuration || parseInt(cert.duration) || 90),
+        passingPercentage: Number(matchedEe?.passingPercentage || levelCfg.passingPercentage || cert.passingCriteria || 70),
+        totalQuestions: levelCfg.totalQuestions,
+        completed,
+        enrolled,
+        pendingPayment,
+        failedPayment,
+        matchedCertificate,
+        enrollment: matchedEnrollment,
+        examEnrollment: matchedEe,
+      };
+    });
+  });
+
+  const getPurchasedLevelsForCert = (cert: Certification): string[] =>
+    allExamLevelItems
+      .filter((item) => item.cert.id === cert.id && (item.enrolled || item.completed))
+      .map((item) => item.levelKey);
+
+  // Dynamic level-wise filter collections:
+  // Paying for Foundation removes ONLY Foundation from Available Certifications, leaving Professional & Expert visible!
+  const enrolledCerts = allExamLevelItems.filter((item) => item.enrolled);
+  const completedCerts = allExamLevelItems.filter((item) => item.completed);
+  const availableCerts = allExamLevelItems.filter((item) => !item.enrolled && !item.completed);
+
+  const baseTabItems =
     activeTab === 'enrolled'
       ? enrolledCerts
       : activeTab === 'completed'
         ? completedCerts
         : availableCerts;
 
-  const displayCertifications = baseTabCertifications.filter(matchesSelectedLevel);
+  const displayCertifications = baseTabItems.filter(
+    (item) => selectedLevelFilter === 'All' || item.levelKey === selectedLevelFilter
+  );
 
   return (
     <div className="space-y-6">
@@ -494,37 +585,29 @@ export const CandidateCertifications: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-3.5">
-          {displayCertifications.map((cert) => {
-            const completed = isCertCompleted(cert);
-            const enrolled = isCertEnrolled(cert);
-            const pendingPayment = isCertPending(cert);
-            const matchedCertificate = getCertificateForCert(cert);
-            const enrollment = getEnrollmentForCert(cert);
-            const lockedPaidLevel = enrollment?.certificationLevel || enrollment?.certification_level || cert.level || 'Professional Level';
-            const activeLevelCfg = enrolled
-              ? getLevelConfigForCert(cert, levelKeyFromName(lockedPaidLevel))
-              : getLevelConfigForCert(cert, selectedLevelFilter);
-            const displayLevelName = enrolled
-              ? lockedPaidLevel
-              : activeLevelCfg?.levelName || cert.level || 'Professional Level';
-            const displayLevelKey = levelKeyFromName(displayLevelName);
-            const displayDurationText = enrolled
-              ? `${enrollment?.examDuration || activeLevelCfg?.examDuration || parseInt(cert.duration) || 90} Minutes`
-              : `${activeLevelCfg?.examDuration || parseInt(cert.duration) || 90} Minutes`;
-            const displayPassingPct = activeLevelCfg?.passingPercentage ?? cert.passingCriteria ?? 70;
-            const displayTotalQuestions = activeLevelCfg?.totalQuestions;
-            const displayInrFee = enrolled
-              ? (Number((enrollment as any)?.amount) ||
-                activeLevelCfg?.examFee ||
-                getInrPrice(cert, 1))
-              : (activeLevelCfg?.examFee ?? getInrPrice(cert, 1));
-            const displayUsdFee = enrolled
-              ? (Number((enrollment as any)?.listedAmountUSD) ||
-                ((enrollment as any)?.currency === 'USD' ? Number(enrollment?.amount) : 0) ||
-                activeLevelCfg?.examFeeUSD ||
-                getUsdPrice(cert))
-              : (activeLevelCfg?.examFeeUSD ?? getUsdPrice(cert));
-            const rawExamStatus = (enrollment?.examStatus || 'NOT_STARTED').toUpperCase();
+          {displayCertifications.map((item) => {
+            const {
+              cert,
+              levelKey: displayLevelKey,
+              levelName: displayLevelName,
+              examId,
+              examCode: displayExamCode,
+              levelCfg: activeLevelCfg,
+              feeINR: displayInrFee,
+              feeUSD: displayUsdFee,
+              durationMinutes,
+              passingPercentage: displayPassingPct,
+              totalQuestions: displayTotalQuestions,
+              completed,
+              enrolled,
+              pendingPayment,
+              failedPayment,
+              matchedCertificate,
+              enrollment,
+              examEnrollment,
+            } = item;
+            const displayDurationText = `${durationMinutes} Minutes`;
+            const rawExamStatus = (examEnrollment?.examStatus || enrollment?.examStatus || 'NOT_STARTED').toUpperCase();
             const enrAttemptsRemaining = Number(enrollment?.attemptsRemaining ?? 3);
             const enrTotalAttempts = Number(enrollment?.totalAttemptsAllowed ?? 3);
             const isRetakeReady = enrolled && (rawExamStatus === 'FAILED' || Boolean(enrollment?.isRetake)) && enrAttemptsRemaining > 0;
@@ -539,7 +622,7 @@ export const CandidateCertifications: React.FC = () => {
 
             return (
               <div
-                key={cert.id}
+                key={item.key}
                 className={`bg-white rounded-2xl sm:rounded-xl border p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4 ${completed
                   ? 'border-emerald-200 bg-emerald-50/10'
                   : enrolled
@@ -562,7 +645,7 @@ export const CandidateCertifications: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <h3 className="text-sm sm:text-base font-bold text-[#10264B] leading-snug">{cert.name}</h3>
                       <span className="text-[10px] sm:text-[11px] font-mono text-gray-500 font-semibold">
-                        ({cert.code})
+                        ({displayExamCode})
                       </span>
                       {completed && (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white shadow-2xs">
@@ -573,6 +656,11 @@ export const CandidateCertifications: React.FC = () => {
                       {pendingPayment && (
                         <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">
                           <span>Payment Pending</span>
+                        </span>
+                      )}
+                      {failedPayment && (
+                        <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300">
+                          <span>Payment Failed</span>
                         </span>
                       )}
                     </div>
@@ -616,7 +704,7 @@ export const CandidateCertifications: React.FC = () => {
                   <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto">
                     {enrolled ? (
                       <div
-                        title="Enrolled & Paid Exam Level (Locked)"
+                        title="Enrolled & Paid Exam Level (Independent Purchase)"
                         className={`px-2.5 py-1 text-[11px] font-bold rounded-md border flex items-center space-x-1.5 shadow-2xs cursor-default ${displayLevelKey === 'foundation'
                           ? 'bg-blue-50 text-blue-700 border-blue-200'
                           : displayLevelKey === 'expert'
@@ -638,18 +726,16 @@ export const CandidateCertifications: React.FC = () => {
                         className="px-2.5 py-1 bg-emerald-50 text-emerald-800 text-[11px] font-bold rounded-md border border-emerald-300 flex items-center space-x-1.5 shadow-2xs cursor-default"
                       >
                         <GraduationCap className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>{matchedCertificate?.credentialLevel || matchedCertificate?.certificationLevel || cert.level}</span>
+                        <span>{displayLevelName}</span>
                       </div>
                     ) : (
                       <button
                         type="button"
                         onClick={() => {
-                          setInitialLevelModalId(
-                            selectedLevelFilter !== 'All' ? selectedLevelFilter : displayLevelKey
-                          );
+                          setInitialLevelModalId(displayLevelKey);
                           setSelectedForLevelModal(cert);
                         }}
-                        title="Click to compare or switch exam level"
+                        title="Click to compare exam levels"
                         className={`px-2.5 py-1 text-[11px] font-bold rounded-md border flex items-center space-x-1 transition-colors cursor-pointer ${displayLevelKey === 'foundation'
                           ? 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
                           : displayLevelKey === 'expert'
@@ -676,7 +762,7 @@ export const CandidateCertifications: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Dynamic Action Button depending on Candidate Status */}
+                  {/* Dynamic Action Button depending on Candidate Status for THIS Level */}
                   <div className="w-full sm:w-auto">
                     {completed ? (
                       <button
@@ -684,20 +770,20 @@ export const CandidateCertifications: React.FC = () => {
                           const loggedName = user?.fullName || candidate?.fullName || 'Candidate';
                           const loggedId = user?.candidateId || candidate?.candidateId || 'AICQB-CAND';
                           const targetCert = matchedCertificate || {
-                            id: `cert_view_${cert.id}`,
-                            certificateNo: `AICQB-${cert.code.replace(/[^A-Z]/g, '')}-2026-001248`,
+                            id: `cert_view_${examId}`,
+                            certificateNo: `AICQB-${displayExamCode.replace(/[^A-Z0-9]/g, '')}-2026-001248`,
                             candidateName: loggedName,
                             candidateId: loggedId,
                             certificationId: cert.id,
                             certificationName: cert.name,
-                            certificationCode: cert.code,
-                            credentialLevel: cert.level,
+                            certificationCode: displayExamCode,
+                            credentialLevel: displayLevelName,
                             grade: 'Grade A+ (Distinction)',
                             score: 90,
                             status: 'Issued',
                             issueDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
                             validUntilFormatted: new Date(Date.now() + 86400000 * 365 * 3).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-                            verificationUrl: `${window.location.origin}/verify?id=${encodeURIComponent(`AICQB-${cert.code.replace(/[^A-Z]/g, '')}-2026-001248`)}`,
+                            verificationUrl: `${window.location.origin}/verify?id=${encodeURIComponent(`AICQB-${displayExamCode.replace(/[^A-Z0-9]/g, '')}-2026-001248`)}`,
                           };
                           setSelectedCertificateModal({
                             ...targetCert,
@@ -713,11 +799,12 @@ export const CandidateCertifications: React.FC = () => {
                     ) : enrolled ? (
                       <button
                         onClick={() => {
-                          navigate(`/portal/exams?level=${encodeURIComponent(lockedPaidLevel)}&cert=${encodeURIComponent(cert.id)}`, {
+                          navigate(`/portal/exams?level=${encodeURIComponent(displayLevelName)}&cert=${encodeURIComponent(cert.id)}`, {
                             state: {
-                              level: lockedPaidLevel,
+                              level: displayLevelName,
+                              examId,
                               certificationId: cert.id,
-                              certificationCode: cert.code,
+                              certificationCode: displayExamCode,
                               openInstructions: true,
                             }
                           });
@@ -743,27 +830,26 @@ export const CandidateCertifications: React.FC = () => {
                             navigate(`/login?redirect=${encodeURIComponent('/portal/certifications')}`);
                             return;
                           }
-                          // Directly open Razorpay payment checkout page (no intermediate level popup)
-                          const targetKey = selectedLevelFilter !== 'All' ? selectedLevelFilter : displayLevelKey;
-                          const cfg = activeLevelCfg || getLevelConfigForCert(cert, targetKey);
-                          const cleanPrefix = cert.code.replace(/®/g, '').replace(/-\d+$/, '').replace(/-(CF|CP|CE)$/i, '');
-                          const suffix = targetKey === 'foundation' ? 'CF' : targetKey === 'expert' ? 'CE' : 'CP';
                           setSelectedForEnroll({
                             ...cert,
-                            level: cfg?.levelName || displayLevelName,
-                            code: `${cleanPrefix}-${suffix}®`,
-                            examFee: cfg?.examFee ?? cert.examFee,
-                            examFeeUSD: cfg?.examFeeUSD ?? displayUsdFee,
-                            examDuration: cfg?.examDuration ?? (parseInt(cert.duration) || 90),
-                            passingPercentage: cfg?.passingPercentage ?? displayPassingPct,
-                            totalQuestions: cfg?.totalQuestions,
-                            taxPercentage: cfg?.taxPercentage ?? 0,
-                            duration: `${cfg?.examDuration ?? (parseInt(cert.duration) || 90)} Minutes`,
+                            level: displayLevelName,
+                            code: `${displayExamCode}®`,
+                            examFee: activeLevelCfg.examFee ?? displayInrFee,
+                            examFeeUSD: activeLevelCfg.examFeeUSD ?? displayUsdFee,
+                            examDuration: durationMinutes,
+                            passingPercentage: displayPassingPct,
+                            totalQuestions: displayTotalQuestions,
+                            taxPercentage: activeLevelCfg.taxPercentage ?? 0,
+                            duration: `${durationMinutes} Minutes`,
                           });
                         }}
                         className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center cursor-pointer"
                       >
-                        {pendingPayment ? 'Payment Pending • Complete Payment >' : 'Enroll Now >'}
+                        {failedPayment
+                          ? 'Retry Payment >'
+                          : pendingPayment
+                            ? 'Payment Pending • Complete Payment >'
+                            : 'Enroll Now >'}
                       </button>
                     )}
                   </div>
@@ -779,13 +865,16 @@ export const CandidateCertifications: React.FC = () => {
         <SelectExamLevelModal
           certification={selectedForLevelModal}
           initialLevelId={initialLevelModalId}
+          purchasedLevels={getPurchasedLevelsForCert(selectedForLevelModal)}
           onClose={() => setSelectedForLevelModal(null)}
           onContinue={(selectedLevel) => {
             const targetCert = selectedForLevelModal;
             setSelectedForLevelModal(null);
-            if (isCertEnrolled(targetCert)) {
-              navigate(`/portal/exams?level=${encodeURIComponent(selectedLevel.levelName)}`, {
-                state: { level: selectedLevel.levelName, certificationCode: targetCert.code },
+            const chosenExamId = getScopedExamId(targetCert.id, selectedLevel.levelName);
+            const chosenItem = allExamLevelItems.find((i) => i.examId === chosenExamId);
+            if (chosenItem?.enrolled || chosenItem?.completed) {
+              navigate(`/portal/exams?level=${encodeURIComponent(selectedLevel.levelName)}&cert=${encodeURIComponent(targetCert.id)}`, {
+                state: { level: selectedLevel.levelName, examId: chosenExamId, certificationId: targetCert.id, certificationCode: targetCert.code },
               });
               return;
             }
@@ -818,17 +907,20 @@ export const CandidateCertifications: React.FC = () => {
             const enrolledItem = selectedForEnroll;
             // Keep RazorpayModal open so the candidate sees the Payment Completed Successfully message & receipt
             if (enrolledItem) {
+              const enrolledScopedId = getScopedExamId(enrolledItem.id, enrolledItem.level);
+              const enrolledScopedCode = getLevelExamCode(enrolledItem.code, enrolledItem.level);
+              const enrolledLvlKey = normalizeLevelKey(enrolledItem.level);
               setEnrolledSuccessBanner({
                 name: enrolledItem.name,
-                code: enrolledItem.code,
+                code: `${enrolledScopedCode} (${canonicalLevelName(enrolledItem.level)})`,
               });
 
-              // Instantly switch to the 'Enrolled' tab so the test is visible immediately
+              // Instantly switch to the 'Enrolled' tab so the purchased level is visible immediately
               setActiveTab('enrolled');
 
-              // Instantly update local enrolled states
+              // Instantly update local enrolled states strictly scoped by examId
               setEnrolledCertIds((prev) => {
-                const next = Array.from(new Set([...prev, enrolledItem.id, enrolledItem.code]));
+                const next = Array.from(new Set([...prev, enrolledScopedId, enrolledScopedCode]));
                 try {
                   localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(next));
                 } catch (_) { }
@@ -838,7 +930,16 @@ export const CandidateCertifications: React.FC = () => {
               if (verifyPayload?.enrollment) {
                 setCandidateEnrollments((prev) => [
                   verifyPayload.enrollment,
-                  ...prev.filter((e) => e.certificationId !== enrolledItem.id),
+                  ...prev.filter((e) => {
+                    const eLvl = normalizeLevelKey(e?.certificationLevel || e?.examLevel || e?.levelName);
+                    return !(e?.examId === enrolledScopedId || (e?.certificationId === enrolledItem.id && eLvl === enrolledLvlKey));
+                  }),
+                ]);
+              }
+              if (verifyPayload?.examEnrollment) {
+                setExamEnrollments((prev) => [
+                  verifyPayload.examEnrollment,
+                  ...prev.filter((e) => e?.examId !== (verifyPayload.examEnrollment.examId || enrolledScopedId)),
                 ]);
               }
 

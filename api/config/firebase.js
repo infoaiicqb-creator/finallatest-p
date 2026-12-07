@@ -285,7 +285,7 @@ export async function fetchCollectionFromFirestore(collectionName, queryBuilder 
     }
     const snap = await Promise.race([
       ref.get(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore read timeout')), 2500)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore read timeout')), 4500)),
     ]);
     if (!snap || snap.empty) return [];
     return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));

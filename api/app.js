@@ -121,6 +121,7 @@ app.use(
     limit: '10mb',
     verify: (req, _res, buf) => {
       try {
+        req.rawBodyBuffer = buf;
         req.rawBody = buf.toString('utf8');
       } catch (_) {}
     },
@@ -130,8 +131,17 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Vercel Serverless Function URL normalizer middleware
 app.use((req, res, next) => {
-  const originalUrl = req.headers['x-vercel-matched-path'] || req.headers['x-matched-path'] || req.headers['x-forwarded-uri'] || req.headers['x-invoke-path'];
-  if (originalUrl && originalUrl.startsWith('/api')) {
+  const originalUrl =
+    req.headers['x-forwarded-uri'] ||
+    req.headers['x-invoke-path'] ||
+    req.headers['x-vercel-matched-path'] ||
+    req.headers['x-matched-path'];
+  if (
+    originalUrl &&
+    typeof originalUrl === 'string' &&
+    originalUrl.startsWith('/api') &&
+    !originalUrl.startsWith('/api/index')
+  ) {
     req.url = originalUrl;
   }
   next();
@@ -154,6 +164,7 @@ const createApiRouter = () => {
   router.use('/certifications', certificationRoutes);
   router.use('/payment', paymentRoutes);
   router.use('/payments', paymentRoutes);
+  router.use('/razorpay', paymentRoutes);
   router.use('/exams', examRoutes);
   router.use('/exam-levels', examRoutes);
   router.use('/exam-registrations', examRoutes);
