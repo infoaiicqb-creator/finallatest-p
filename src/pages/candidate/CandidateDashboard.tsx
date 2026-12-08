@@ -6,6 +6,7 @@ import { CertificateModal } from '../../components/CertificateModal';
 import { Certificate, ExamSchedule } from '../../types';
 import { getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 import {
   Award,
   CalendarCheck,
@@ -54,6 +55,7 @@ export const CandidateDashboard: React.FC = () => {
   });
   const [completedExams, setCompletedExams] = useState<any[]>(() => safeReadArray<any>('aicqb_my_completed'));
   const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_enrolled_cert_ids'));
+  const [examEnrollments, setExamEnrollments] = useState<any[]>(() => safeReadArray<any>('aicqb_exam_enrollments'));
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [loading, setLoading] = useState(false);
   const [showReferModal, setShowReferModal] = useState(false);
@@ -89,6 +91,15 @@ export const CandidateDashboard: React.FC = () => {
       }
       if (scopedId || scopedCode) {
         setEnrolledCertIds((prev) => Array.from(new Set([...prev, scopedId, scopedCode].filter(Boolean) as string[])));
+      }
+      if (evt?.detail?.examEnrollment) {
+        const addedEe = evt.detail.examEnrollment;
+        setExamEnrollments((prev) => {
+          const filtered = prev.filter((e: any) => e && e.id !== addedEe.id && e.examId !== addedEe.examId);
+          const next = [addedEe, ...filtered];
+          try { localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(next)); } catch (_) { }
+          return next;
+        });
       }
       loadDashboardData(addedSchedule);
     };
@@ -155,16 +166,73 @@ export const CandidateDashboard: React.FC = () => {
         try { localStorage.setItem('aicqb_my_certs', JSON.stringify(certRes.certificates)); } catch (_) { }
       }
 
-      if (statusRes?.success) {
-        const freshCompleted = Array.isArray(statusRes.completedCertIds) ? statusRes.completedCertIds : [];
-        const freshEnrolled = Array.isArray(statusRes.enrolledCertIds)
-          ? statusRes.enrolledCertIds.filter((id: string) => !freshCompleted.includes(id))
-          : [];
+      const serverEe = Array.isArray((statusRes as any)?.examEnrollments) ? (statusRes as any).examEnrollments : [];
+      let mergedEe: any[] = [...serverEe];
+
+      // Always merge direct Firestore examEnrollments by candidateUid/email so all paid exams reflect immediately
+      if (user?.uid || user?.email) {
+        const fsEe = await fetchCandidateEnrollmentsFromClientFirestore(
+          user?.uid,
+          user?.email,
+          candidate?.candidateId || user?.candidateId
+        );
+        if (seq !== fetchSeqRef.current) return;
+        const mapByExam = new Map<string, any>();
+        for (const ee of [...mergedEe, ...fsEe]) {
+          if (!ee) continue;
+          const k = ee.examId || `${ee.certificationId || ee.certificationCode}__${normalizeLevelKey(ee.examLevel || ee.certificationLevel)}`;
+          const prev = mapByExam.get(k);
+          const isPrevPaid = String(prev?.paymentStatus || '').toUpperCase() === 'PAID';
+          const isCurrPaid = String(ee?.paymentStatus || '').toUpperCase() === 'PAID';
+          if (!prev || (!isPrevPaid && isCurrPaid) || String(ee?.examStatus || '').toUpperCase() === 'COMPLETED') {
+            mapByExam.set(k, ee);
+          }
+        }
+        mergedEe = Array.from(mapByExam.values());
+      }
+
+      const isExcludedStatus = (rec: any) => {
+        const tokens = [rec?.status, rec?.paymentStatus, rec?.payment_status, rec?.enrollmentStatus, rec?.examStatus]
+          .filter(Boolean)
+          .map((v) => String(v).toUpperCase());
+        return tokens.some((t) =>
+          ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'REJECTED', 'EXHAUSTED'].includes(t)
+        );
+      };
+
+      const eligibleActiveEe = mergedEe.filter((ee) => {
+        const paySt = String(ee?.paymentStatus || '').toUpperCase();
+        const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
+        const exSt = String(ee?.examStatus || '').toUpperCase();
+        if (exSt === 'COMPLETED' || isExcludedStatus(ee)) return false;
+        return paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || ['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(exSt);
+      });
+
+      const completedEeList = mergedEe.filter((ee) => String(ee?.examStatus || '').toUpperCase() === 'COMPLETED');
+
+      if (mergedEe.length > 0 || statusRes?.success) {
+        setExamEnrollments(mergedEe);
+        try { localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(mergedEe)); } catch (_) { }
+      }
+
+      if (statusRes?.success || mergedEe.length > 0) {
+        const freshCompleted = Array.from(
+          new Set([
+            ...(Array.isArray(statusRes?.completedCertIds) ? statusRes.completedCertIds : []),
+            ...completedEeList.map((e) => e.examId).filter(Boolean),
+          ])
+        );
+        const freshEnrolled = Array.from(
+          new Set([
+            ...(Array.isArray(statusRes?.enrolledCertIds) ? statusRes.enrolledCertIds : []),
+            ...eligibleActiveEe.map((e) => e.examId).filter(Boolean),
+          ])
+        ).filter((id: string) => !freshCompleted.includes(id));
         setEnrolledCertIds(freshEnrolled);
         try {
           localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(freshEnrolled));
           localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(freshCompleted));
-          if (Array.isArray(statusRes.enrollments)) {
+          if (Array.isArray(statusRes?.enrollments)) {
             localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
           }
         } catch (_) { }
@@ -175,11 +243,54 @@ export const CandidateDashboard: React.FC = () => {
         return u.length > 0 ? u : safeReadArray<ExamSchedule>('aicqb_my_schedules');
       })();
 
-      if (examRes?.success) {
-        const freshUpcoming = Array.isArray(examRes.upcoming) ? [...examRes.upcoming] : [];
-        const freshCompleted = Array.isArray((examRes as any).completed) ? (examRes as any).completed : [];
+      if (examRes?.success || eligibleActiveEe.length > 0 || completedEeList.length > 0) {
+        const freshUpcoming = Array.isArray(examRes?.upcoming) ? [...examRes.upcoming] : [];
+        const freshCompleted = Array.isArray((examRes as any)?.completed) ? [...(examRes as any).completed] : [];
+
+        // Project every eligible paid Firestore examEnrollment missing from upcoming so count matches ALL paid exams
+        const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
+        for (const ee of eligibleActiveEe) {
+          const eeLvl = normalizeLevelKey(ee.examLevel || ee.certificationLevel);
+          const alreadyDone = freshCompleted.some(
+            (c: any) =>
+              c.examId === ee.examId ||
+              (normalizeLevelKey(c.level || c.examLevel || c.certificationLevel || c.credentialLevel) === eeLvl &&
+                ((ee.certificationId && c.certificationId === ee.certificationId) ||
+                  (ee.certificationCode && normC(c.certificationCode) === normC(ee.certificationCode))))
+          );
+          const alreadyInUpcoming = freshUpcoming.some(
+            (u: any) =>
+              u.examId === ee.examId ||
+              (normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === eeLvl &&
+                ((ee.certificationId && u.certificationId === ee.certificationId) ||
+                  (ee.certificationCode && normC(u.certificationCode) === normC(ee.certificationCode))))
+          );
+          if (!alreadyDone && !alreadyInUpcoming) {
+            freshUpcoming.push({
+              id: ee.scheduleId || `sch_${ee.id}`,
+              scheduleId: ee.scheduleId || `sch_${ee.id}`,
+              enrollmentId: ee.enrollmentId || ee.id,
+              examId: ee.examId,
+              examName: ee.examName,
+              examCode: ee.examCode,
+              certificationId: ee.certificationId,
+              certificationName: ee.examName,
+              certificationCode: ee.certificationCode,
+              level: ee.examLevel,
+              examLevel: ee.examLevel,
+              certificationLevel: ee.examLevel,
+              durationMinutes: ee.examDuration || 90,
+              passingPercentage: ee.passingPercentage || 70,
+              paymentStatus: 'PAID',
+              enrollmentStatus: ee.enrollmentStatus || 'ACTIVE',
+              examStatus: ee.examStatus || 'ENROLLED',
+              scheduledTime: 'Available Now • Online Proctored',
+              purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
+            } as any);
+          }
+        }
+
         if (optimisticSchedule) {
-          const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
           const optLvl = normalizeLevelKey(optimisticSchedule.level || optimisticSchedule.examLevel || optimisticSchedule.certificationLevel);
           const alreadyUp = freshUpcoming.some(
             (u: any) =>
@@ -228,16 +339,35 @@ export const CandidateDashboard: React.FC = () => {
       const base = cId || (cCode || '').replace(/®/g, '').trim().toLowerCase();
       return base ? `${base}__${normalizeLevelKey(lvl)}` : '';
     };
+    const isExcluded = (rec: any) => {
+      const tokens = [rec?.status, rec?.paymentStatus, rec?.enrollmentStatus, rec?.examStatus]
+        .filter(Boolean)
+        .map((v) => String(v).toUpperCase());
+      return tokens.some((t) =>
+        ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
+      );
+    };
     const compSet = new Set(
       activeCertificates
         .map((c: any) => makeScopedKey(c.certificationId, c.certificationCode, c.credentialLevel || c.certificationLevel))
         .filter(Boolean)
     );
+    completedExams.forEach((c: any) => {
+      const k = makeScopedKey(c.certificationId, c.certificationCode, c.level || c.examLevel || c.certificationLevel || c.credentialLevel);
+      if (k) compSet.add(k);
+    });
+    examEnrollments.forEach((ee: any) => {
+      if (String(ee?.examStatus || '').toUpperCase() === 'COMPLETED' || isExcluded(ee)) return;
+      const paySt = String(ee?.paymentStatus || '').toUpperCase();
+      const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
+      if (paySt !== 'PAID' && !['ACTIVE', 'ENROLLED'].includes(enrSt)) return;
+      const sKey = makeScopedKey(ee?.certificationId, ee?.certificationCode, ee?.examLevel || ee?.certificationLevel);
+      if (sKey && !compSet.has(sKey)) keys.add(sKey);
+    });
     enrs.forEach((e: any) => {
-      const st = String(e?.status || '').toLowerCase();
+      if (isExcluded(e) || String(e?.status || '').toLowerCase() === 'completed') return;
       const sKey = makeScopedKey(e?.certificationId, e?.certificationCode, e?.certificationLevel || e?.examLevel || e?.levelName);
-      if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || (sKey && compSet.has(sKey))) return;
-      if (sKey) keys.add(sKey);
+      if (sKey && !compSet.has(sKey)) keys.add(sKey);
     });
     upcomingExams.forEach((u: any) => {
       const sKey = makeScopedKey(u?.certificationId, u?.certificationCode, u?.level || u?.examLevel || u?.certificationLevel);
@@ -245,12 +375,31 @@ export const CandidateDashboard: React.FC = () => {
     });
     return keys.size;
   })();
+  const completedExamKeysCount = (() => {
+    const keys = new Set<string>();
+    const makeKey = (cId?: string, cCode?: string, lvl?: string) => {
+      const base = cId || (cCode || '').replace(/®/g, '').trim().toLowerCase();
+      return base ? `${base}__${normalizeLevelKey(lvl)}` : '';
+    };
+    completedExams.forEach((c: any) => {
+      const k = makeKey(c.certificationId, c.certificationCode, c.level || c.examLevel || c.certificationLevel || c.credentialLevel);
+      if (k) keys.add(k);
+    });
+    examEnrollments.forEach((ee: any) => {
+      if (String(ee?.examStatus || '').toUpperCase() === 'COMPLETED') {
+        const k = makeKey(ee.certificationId, ee.certificationCode, ee.examLevel || ee.certificationLevel);
+        if (k) keys.add(k);
+      }
+    });
+    return Math.max(completedExams.length, keys.size);
+  })();
   const activeCertsCount = Math.max(upcomingExams.length, activeEnrollmentsCount);
   const upcomingCount = upcomingExams.length;
+  const completedExamsCount = Math.max(completedExamKeysCount, activeCertificates.length);
   const earnedCertsCount = activeCertificates.length;
 
-  const totalTracked = activeCertsCount + earnedCertsCount;
-  const progressPercent = totalTracked > 0 ? Math.min(100, Math.round((earnedCertsCount / totalTracked) * 100)) : 0;
+  const totalTracked = activeCertsCount + completedExamsCount;
+  const progressPercent = totalTracked > 0 ? Math.min(100, Math.round((completedExamsCount / totalTracked) * 100)) : 0;
 
   return (
     <div>
@@ -277,6 +426,38 @@ export const CandidateDashboard: React.FC = () => {
             <p className="text-xs text-gray-600 font-medium mt-0.5">
               Candidate Portal
             </p>
+          </div>
+        </div>
+
+        {/* Mobile Live Dynamic Counters (All Paid Enrollments Reflected) */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
+            <div>
+              <p className="text-lg font-black text-[#10264B] leading-none">{activeCertsCount}</p>
+              <p className="text-[10px] font-semibold text-gray-500 mt-1">Active Certifications</p>
+            </div>
+            <Award className="w-4 h-4 text-[#F47716]" />
+          </div>
+          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
+            <div>
+              <p className="text-lg font-black text-[#10264B] leading-none">{upcomingCount}</p>
+              <p className="text-[10px] font-semibold text-gray-500 mt-1">Upcoming Exams</p>
+            </div>
+            <CalendarCheck className="w-4 h-4 text-[#10264B]" />
+          </div>
+          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
+            <div>
+              <p className="text-lg font-black text-[#10264B] leading-none">{completedExamsCount}</p>
+              <p className="text-[10px] font-semibold text-gray-500 mt-1">Completed Exams</p>
+            </div>
+            <ClipboardCheck className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
+            <div>
+              <p className="text-lg font-black text-[#10264B] leading-none">{earnedCertsCount}</p>
+              <p className="text-[10px] font-semibold text-gray-500 mt-1">Certificates Earned</p>
+            </div>
+            <FileCheck2 className="w-4 h-4 text-green-600" />
           </div>
         </div>
 
@@ -436,13 +617,13 @@ export const CandidateDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* 4 Top Stat Cards matching Image 2 #1 */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3.5">
+        {/* Top Stat Cards: All Dynamic Firestore Counters */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
           {/* Stat 1 */}
           <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
             <div>
-              <p className="text-2xl font-black text-[#10264B]">{activeCertsCount}</p>
-              <p className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5">Active Certification</p>
+              <p className="text-2xl font-black text-[#10264B]" data-testid="dash-active-certs">{activeCertsCount}</p>
+              <p className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5">Active Certifications</p>
             </div>
             <div className="w-10 h-10 rounded-lg bg-orange-50 text-[#F47716] flex items-center justify-center flex-shrink-0">
               <Award className="w-5 h-5" />
@@ -452,7 +633,7 @@ export const CandidateDashboard: React.FC = () => {
           {/* Stat 2 */}
           <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
             <div>
-              <p className="text-2xl font-black text-[#10264B]">{upcomingCount}</p>
+              <p className="text-2xl font-black text-[#10264B]" data-testid="dash-upcoming-exams">{upcomingCount}</p>
               <p className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5">Upcoming Exams</p>
             </div>
             <div className="w-10 h-10 rounded-lg bg-blue-50 text-[#10264B] flex items-center justify-center flex-shrink-0">
@@ -463,7 +644,18 @@ export const CandidateDashboard: React.FC = () => {
           {/* Stat 3 */}
           <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
             <div>
-              <p className="text-2xl font-black text-[#10264B]">{earnedCertsCount}</p>
+              <p className="text-2xl font-black text-[#10264B]" data-testid="dash-completed-exams">{completedExamsCount}</p>
+              <p className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5">Completed Exams</p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
+              <ClipboardCheck className="w-5 h-5" />
+            </div>
+          </div>
+
+          {/* Stat 4 */}
+          <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
+            <div>
+              <p className="text-2xl font-black text-[#10264B]" data-testid="dash-earned-certs">{earnedCertsCount}</p>
               <p className="text-[11px] font-medium text-gray-500 leading-tight mt-0.5">Certificates Earned</p>
             </div>
             <div className="w-10 h-10 rounded-lg bg-green-50 text-green-600 flex items-center justify-center flex-shrink-0">
@@ -471,7 +663,7 @@ export const CandidateDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Stat 4 */}
+          {/* Stat 5 */}
           <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
             <div>
               <p className="text-2xl font-black text-[#10264B]">{rewardPoints}</p>
@@ -494,7 +686,7 @@ export const CandidateDashboard: React.FC = () => {
               </h3>
               {upcomingExams.length > 0 && (
                 <span className="text-[11px] text-[#F47716] font-bold">
-                  {upcomingExams[0]?.certificationCode}
+                  {upcomingExams.length} Active {upcomingExams.length === 1 ? 'Exam' : 'Exams'}
                 </span>
               )}
             </div>
@@ -538,8 +730,14 @@ export const CandidateDashboard: React.FC = () => {
                 {/* Details & Stage Steps */}
                 <div className="space-y-4 flex-1">
                   <div>
-                    <h4 className="text-sm font-bold text-[#10264B]">{upcomingExams[0]?.examName}</h4>
-                    <p className="text-xs text-gray-500 font-mono">({upcomingExams[0]?.certificationCode})</p>
+                    <h4 className="text-sm font-bold text-[#10264B]">
+                      {upcomingExams.length > 1
+                        ? `${upcomingExams.length} Paid Exams Enrolled & Ready`
+                        : upcomingExams[0]?.examName}
+                    </h4>
+                    <p className="text-xs text-gray-500 font-mono">
+                      {upcomingExams.map((u) => u.examCode || u.certificationCode).filter(Boolean).join(' • ')}
+                    </p>
                   </div>
 
                   {/* Progress Milestones */}
@@ -655,44 +853,55 @@ export const CandidateDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <h3 className="font-bold text-sm text-[#10264B] flex items-center space-x-2">
                   <CalendarCheck className="w-4 h-4 text-[#F47716]" />
-                  <span>Upcoming Examination</span>
+                  <span>Upcoming Examinations ({upcomingExams.length})</span>
                 </h3>
-                <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${upcomingExams.length > 0 ? (upcomingExams[0]?.attemptsRemaining === 0 ? 'bg-red-50 text-red-700 border border-red-200' : upcomingExams[0]?.isRetake ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-green-50 text-green-700') : 'bg-slate-100 text-slate-500'}`}>
-                  {upcomingExams.length > 0 ? (upcomingExams[0]?.attemptsRemaining === 0 ? 'Attempts Exhausted' : upcomingExams[0]?.isRetake ? 'Retake Window Open' : 'Scheduled') : 'None'}
+                <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${upcomingExams.length > 0 ? 'bg-green-50 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
+                  {upcomingExams.length > 0 ? `${upcomingExams.length} Paid & Active` : 'None'}
                 </span>
               </div>
 
               {upcomingExams.length > 0 ? (
-                <div className="space-y-3.5">
-                  <div className="flex items-start space-x-4">
-                    {/* Date Box */}
-                    <div className="w-16 h-16 rounded-xl bg-orange-50 border border-orange-200 text-center flex flex-col items-center justify-center flex-shrink-0">
-                      <span className="text-xl font-black text-[#F47716] leading-none">
-                        {upcomingExams[0]?.scheduledDateDay || (upcomingExams[0]?.scheduledDate ? new Date(upcomingExams[0].scheduledDate).getDate() : '24/7')}
-                      </span>
-                      <span className="text-[10px] font-bold text-gray-600 uppercase mt-0.5">
-                        {upcomingExams[0]?.scheduledDateMonth || (upcomingExams[0]?.scheduledDate ? new Date(upcomingExams[0].scheduledDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'LIVE')}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h4 className="text-xs sm:text-sm font-bold text-[#10264B] leading-snug">
-                          {upcomingExams[0]?.examName}
-                        </h4>
-                        <span className="px-2 py-0.5 bg-[#10264B] text-white font-extrabold text-[10px] rounded-full shadow-2xs">
-                          {upcomingExams[0]?.level || upcomingExams[0]?.examLevel || upcomingExams[0]?.certificationLevel || 'Professional Level'}
+                <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                  {upcomingExams.map((exam) => (
+                    <div key={exam.examId || exam.id} className="flex items-start space-x-3.5 p-2.5 rounded-xl bg-slate-50/80 border border-gray-100">
+                      {/* Date Box */}
+                      <div className="w-12 h-12 rounded-xl bg-orange-50 border border-orange-200 text-center flex flex-col items-center justify-center flex-shrink-0">
+                        <span className="text-sm font-black text-[#F47716] leading-none">
+                          {exam?.scheduledDateDay || (exam?.scheduledDate ? new Date(exam.scheduledDate).getDate() : '24/7')}
+                        </span>
+                        <span className="text-[9px] font-bold text-gray-600 uppercase mt-0.5">
+                          {exam?.scheduledDateMonth || (exam?.scheduledDate ? new Date(exam.scheduledDate).toLocaleDateString('en-US', { month: 'short' }) : 'LIVE')}
                         </span>
                       </div>
-                      <div className="flex items-center space-x-1 text-xs text-gray-500">
-                        <Clock className="w-3.5 h-3.5 text-gray-400" />
-                        <span>{upcomingExams[0]?.scheduledTime && !upcomingExams[0].scheduledTime.includes('Retake Window Open') ? upcomingExams[0].scheduledTime : 'Available Now • Online Proctored'}</span>
+
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h4 className="text-xs font-bold text-[#10264B] leading-snug truncate">
+                            {exam?.examName || exam?.certificationName}
+                          </h4>
+                          <span className="px-2 py-0.5 bg-[#10264B] text-white font-extrabold text-[9px] rounded-full shadow-2xs">
+                            {exam?.level || exam?.examLevel || exam?.certificationLevel || 'Professional Level'}
+                          </span>
+                        </div>
+                        <div className="flex items-center space-x-1 text-[11px] text-gray-500">
+                          <Clock className="w-3 h-3 text-gray-400 flex-shrink-0" />
+                          <span className="truncate">
+                            {exam?.scheduledTime && !exam.scheduledTime.includes('Retake Window Open')
+                              ? exam.scheduledTime
+                              : 'Available Now • Online Proctored'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] text-[#F47716] font-mono font-semibold">
+                            {exam?.examCode || exam?.certificationCode}
+                          </span>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                            {exam?.paymentStatus || 'PAID'} • {exam?.enrollmentStatus || 'ACTIVE'}
+                          </span>
+                        </div>
                       </div>
-                      <span className="inline-block text-[11px] text-[#F47716] font-mono font-semibold">
-                        {upcomingExams[0]?.certificationCode}
-                      </span>
                     </div>
-                  </div>
+                  ))}
                 </div>
               ) : (
                 <div className="py-6 text-center space-y-2">

@@ -391,7 +391,14 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
     const certId = item.certificationId || item.certification_id;
     const certCode = item.certificationCode || item.certification_code;
     const certName = item.certificationName || item.certification_name || item.name;
-    const rawLvl = item.level || item.certification_level || item.credentialLevel || 'Professional Level';
+    const rawLvl =
+      item.level ||
+      item.certificationLevel ||
+      item.certification_level ||
+      item.examLevel ||
+      item.levelName ||
+      item.credentialLevel ||
+      'Professional Level';
     const lvlCode = parseLevelCode(rawLvl, certCode, certName);
 
     const exists = certificates.some(c => {
@@ -429,10 +436,11 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
 
         certificates.push(newCert);
 
-        // Update enrollment status
+        // Update enrollment status ONLY for the matching purchased level
         const enr = db.findOne('enrollments', e =>
           ((uid && e.candidateUid === uid) || (cleanEmail && e.candidateEmail?.toLowerCase() === cleanEmail)) &&
-          (e.certificationId === certId || e.certificationCode === certCode)
+          (e.certificationId === certId || e.certificationCode === certCode) &&
+          parseLevelCode(e.certificationLevel || e.examLevel || e.levelName || e.level || 'Professional Level', e.certificationCode, e.certificationName) === lvlCode
         );
         if (enr && enr.status !== 'completed') {
           db.updateDoc('enrollments', enr.id, { status: 'completed', progressPercentage: 100 });

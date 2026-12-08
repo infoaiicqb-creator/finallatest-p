@@ -181,6 +181,11 @@ export interface ExamSchedule {
   level?: string;
   examLevel?: string;
   certificationLevel?: string;
+  levelId?: string;
+  enrollmentId?: string;
+  paymentId?: string;
+  paymentStatus?: string;
+  enrollmentStatus?: string;
   status: 'scheduled' | 'in-progress' | 'completed' | 'expired';
   isRetake?: boolean;
   retakeAttemptNumber?: number;

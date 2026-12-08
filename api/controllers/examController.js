@@ -522,11 +522,14 @@ export async function getCandidateSchedules(req, res) {
       }
     }
 
-    // Also project any PAID/ENROLLED/IN_PROGRESS Firestore examEnrollment directly into My Exams if schedule wasn't hydrated yet
+    // Also project any PAID/ACTIVE/ENROLLED/IN_PROGRESS Firestore examEnrollment directly into My Exams if schedule wasn't hydrated yet
     for (const ee of candidateExamEnrollments) {
       const paySt = String(ee.paymentStatus || '').toUpperCase();
+      const enrSt = String(ee.enrollmentStatus || '').toUpperCase();
       const exSt = String(ee.examStatus || '').toUpperCase();
-      if (exSt === 'COMPLETED') continue;
+      if (['COMPLETED', 'FAILED', 'PAYMENT_FAILED', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED'].includes(exSt)) continue;
+      if (['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED'].includes(paySt)) continue;
+      if (['CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'FAILED', 'PENDING'].includes(enrSt)) continue;
       if (paySt !== 'PAID' && !['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(exSt)) continue;
 
       const eeCertId = ee.certificationId;
@@ -545,6 +548,9 @@ export async function getCandidateSchedules(req, res) {
       const synthSched = {
         id: ee.scheduleId || `sch_${ee.id}`,
         scheduleId: ee.scheduleId || `sch_${ee.id}`,
+        enrollmentId: ee.enrollmentId || ee.id,
+        paymentId: ee.paymentId || null,
+        levelId: ee.levelId || null,
         candidateUid: req.user.uid,
         candidateId: req.user.candidateId || ee.candidateId,
         candidateName: req.user.fullName || ee.candidateName || 'Candidate',

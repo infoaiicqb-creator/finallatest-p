@@ -148,6 +148,10 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
 
   const nowIso = new Date().toISOString();
   const examCode = payload.examCode || getLevelExamCode(payload.certificationCode || existing?.certificationCode || rawBaseCertId, levelKey);
+  const resolvedLevelId =
+    payload.levelId ||
+    existing?.levelId ||
+    (levelKey === 'foundation' ? 'lvl_fnd' : levelKey === 'expert' ? 'lvl_exp' : 'lvl_prf');
 
   return {
     ...(existing || {}),
@@ -158,6 +162,7 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
     candidateEmail: (payload.candidateEmail && payload.candidateEmail !== 'candidate@aicqb.org') ? payload.candidateEmail.toLowerCase() : (existing?.candidateEmail || '').toLowerCase(),
     candidateName: (payload.candidateName && payload.candidateName !== 'Candidate') ? payload.candidateName : (existing?.candidateName || 'Candidate'),
     certificationId: rawBaseCertId,
+    levelId: resolvedLevelId,
     examId,
     examCode,
     certificationCode: payload.certificationCode || existing?.certificationCode || examCode,
@@ -442,6 +447,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
         candidateEmail: email || pay.candidateEmail,
         candidateName: pay.candidateName,
         certificationId: cId,
+        levelId: pay.levelId,
         examId: scopedId,
         examCode: getLevelExamCode(cCode, pLevel),
         certificationCode: cCode,

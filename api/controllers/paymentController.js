@@ -597,6 +597,7 @@ export async function createOrder(req, res) {
       candidateName: fullName,
       examId: scopedExamId,
       certificationId: cert.id,
+      levelId: paymentRecord.levelId,
       examCode: scopedExamCode,
       certificationCode: cert.code,
       examName: cert.name,
@@ -708,13 +709,21 @@ export function syncCandidateCounters(uid, candidateId, email) {
   const isCompletedItem = (cId, cCode, lvl) =>
     makeScopedKey(cId, cCode, lvl).some(k => completedKeys.has(k));
 
+  const isExcludedRecord = (rec) => {
+    const tokens = [rec?.status, rec?.paymentStatus, rec?.payment_status, rec?.enrollmentStatus, rec?.examStatus]
+      .filter(Boolean)
+      .map(v => String(v).toUpperCase());
+    return tokens.some(t =>
+      ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
+    );
+  };
+
   const activeCertKeys = new Set();
   enrollments.forEach(e => {
     const cId = e.certificationId || e.certification_id;
     const cCode = e.certificationCode;
     const lvl = e.certificationLevel || e.examLevel || e.levelName;
-    const st = String(e.status || '').toLowerCase();
-    if (st === 'exhausted' || st === 'completed' || st === 'cancelled' || isCompletedItem(cId, cCode, lvl)) return;
+    if (isExcludedRecord(e) || String(e.status || '').toLowerCase() === 'completed' || isCompletedItem(cId, cCode, lvl)) return;
     if (cId || cCode) activeCertKeys.add(`${cId || normCodeVal(cCode)}__${normalizeLevelKey(lvl)}`);
   });
 
@@ -724,7 +733,7 @@ export function syncCandidateCounters(uid, candidateId, email) {
     const cCode = s.certificationCode;
     const lvl = s.certificationLevel || s.examLevel || s.level || s.levelName;
     const st = String(s.status || 'scheduled').toLowerCase();
-    if ((st === 'scheduled' || st === 'in-progress') && s.attemptsRemaining !== 0 && !isCompletedItem(cId, cCode, lvl)) {
+    if (!isExcludedRecord(s) && (st === 'scheduled' || st === 'in-progress') && s.attemptsRemaining !== 0 && !isCompletedItem(cId, cCode, lvl)) {
       const key = `${cId || normCodeVal(cCode)}__${normalizeLevelKey(lvl)}`;
       upcomingCertKeys.add(key);
       activeCertKeys.add(key);
@@ -735,8 +744,8 @@ export function syncCandidateCounters(uid, candidateId, email) {
     const paySt = String(ee.paymentStatus || '').toUpperCase();
     const enrSt = String(ee.enrollmentStatus || '').toUpperCase();
     const exSt = String(ee.examStatus || '').toUpperCase();
-    if (exSt === 'COMPLETED') return;
-    if (paySt === 'PAID' || enrSt === 'ENROLLED' || exSt === 'IN_PROGRESS') {
+    if (exSt === 'COMPLETED' || isExcludedRecord(ee)) return;
+    if (paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || ['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(exSt)) {
       const cId = ee.certificationId;
       const cCode = ee.certificationCode;
       if (!isCompletedItem(cId, cCode, ee.examLevel)) {
@@ -747,11 +756,13 @@ export function syncCandidateCounters(uid, candidateId, email) {
     }
   });
 
+  const completedExamKeys = new Set(Array.from(completedKeys).map(k => k.replace(/^(id|code):/, '')));
   const counts = {
     activeCertifications: activeCertKeys.size,
     upcomingExams: upcomingCertKeys.size,
+    completedExams: results.length > 0 || certificates.length > 0 ? Math.max(certificates.length, results.length) : completedExamKeys.size,
     earnedCertificates: certificates.length,
-    totalEnrolled: enrollments.length,
+    totalEnrolled: activeCertKeys.size,
   };
 
   const candUser = db.findOne('candidates', c =>
@@ -1069,6 +1080,7 @@ async function fulfillVerifiedPayment({
       candidateName: effectiveName,
       examId: scopedExamId,
       certificationId: cert.id,
+      levelId: examRegistrationRecord?.levelId || payment?.levelId || undefined,
       examCode: scopedExamCode,
       certificationCode: cert.code,
       examName: cert.name,
