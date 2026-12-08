@@ -132,7 +132,8 @@ export function getFullLevelName(levelCode) {
  * AIICQB-AI-FND-2026-000003
  * AIICQB-AT-EXP-2026-000004
  */
-export function generateUniqueCertificateNumber({ certificationCode, levelCode, year, customCertNo }) {
+export async function generateUniqueCertificateNumber({ certificationCode, levelCode, year, customCertNo }) {
+  await db.hydrateCollection('certificates');
   if (customCertNo && customCertNo.trim()) {
     return {
       certificateNo: customCertNo.trim(),
@@ -144,15 +145,15 @@ export function generateUniqueCertificateNumber({ certificationCode, levelCode, 
   const certAbbr = certificationCode || 'AT';
   const lvlAbbr = levelCode || 'PRF';
 
-  // Obtain atomic sequence counter from database
-  let seq = db.getNextSequence('certificate_serial', 1);
+  // Obtain atomic sequence counter from Firestore / database
+  let seq = await db.getNextSequenceAsync('certificate_serial', 1);
   let serialNumber = String(seq).padStart(6, '0');
   let candidateCertNo = `AIICQB-${certAbbr}-${lvlAbbr}-${effectiveYear}-${serialNumber}`;
 
   // Collision prevention loop against entire database
   const allCerts = db.getCollection('certificates');
   while (allCerts.some(c => c && (c.certificateNo === candidateCertNo || c.certificateNumber === candidateCertNo))) {
-    seq = db.getNextSequence('certificate_serial');
+    seq = await db.getNextSequenceAsync('certificate_serial');
     serialNumber = String(seq).padStart(6, '0');
     candidateCertNo = `AIICQB-${certAbbr}-${lvlAbbr}-${effectiveYear}-${serialNumber}`;
   }
@@ -188,13 +189,18 @@ export async function generateCertificate({
   certificateNo: customCertNo,
   forceNew = false,
 }) {
-  // 1. Strict Minimum 70% Passing Criteria Check
-  const effectiveScore = score !== undefined ? Number(score) : (percentage !== undefined ? Number(percentage) : 85);
+  // 1. Strict Minimum Passing Criteria Check
+  if (score === undefined && percentage === undefined) {
+    throw new Error('Cannot generate certificate without an exam score.');
+  }
+  const effectiveScore = score !== undefined ? Number(score) : Number(percentage);
   if (percentage !== undefined && percentage !== null && Number(percentage) < 70) {
     throw new Error(
       `Cannot generate certificate: Candidate scored ${percentage}%, which is below the mandatory 70% passing standard.`
     );
   }
+
+  await db.hydrateCollections(['systemSettings', 'certificates']);
 
   // 2. Derive Standardized Codes & Levels
   const certCode = parseCertificationCode(certificationCode, certificationName, domainCode);
@@ -243,7 +249,7 @@ export async function generateCertificate({
   const validUntilFormatted = validUntil.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
   // 5. Generate Guaranteed Unique Number in AIICQB-[CERTIFICATION]-[LEVEL]-[YEAR]-[SERIAL NUMBER] format
-  const { certificateNo: finalCertificateNo } = generateUniqueCertificateNumber({
+  const { certificateNo: finalCertificateNo } = await generateUniqueCertificateNumber({
     certificationCode: certCode,
     levelCode,
     year: issueYear,
@@ -278,11 +284,11 @@ export async function generateCertificate({
     },
   });
 
-  // 9. Signatories
-  const generalSettings = db.findOne('systemSettings', s => s.id === 'general') || {};
-  const currentCeo = generalSettings.ceoName || 'Pushpak Wani';
+  // 9. Signatories from database systemSettings
+  const generalSettings = db.findOne('systemSettings', s => s.id === 'general' || s.key === 'general') || {};
+  const currentCeo = generalSettings.ceoName || '';
   const currentCeoTitle = generalSettings.ceoTitle || 'Chief Executive Officer (CEO)';
-  const currentDirector = generalSettings.directorName || 'Dr. Neha Kulkarni';
+  const currentDirector = generalSettings.directorName || '';
   const currentDirectorTitle = generalSettings.directorTitle || 'Director – Certification';
 
   // 10. Assemble Full Database Record
@@ -291,11 +297,11 @@ export async function generateCertificate({
     certificateId: certificateId,
     certificateNo: finalCertificateNo,
     certificateNumber: finalCertificateNo,
-    candidateName: candidateName || 'Certified Candidate',
-    candidateId: candidateId || 'AICQB-CAND',
-    candidateEmail: candidateEmail || 'candidate@aicqb.org',
+    candidateName: candidateName || '',
+    candidateId: candidateId || '',
+    candidateEmail: candidateEmail || '',
     candidateUid: candidateUid || null,
-    certificationName: certificationName || 'AIICQB Professional Certification',
+    certificationName: certificationName || '',
     certificationId: certificationId || `cert_${certCode.toLowerCase()}`,
     certificationCode: certificationCode || `AIICQB-${certCode}-${levelCode}`,
     certificationLevel: fullLevelName,
@@ -345,6 +351,7 @@ export async function generateCertificate({
  * Ensures candidate receives all certificates for passed exams, schedules, and completed enrollments.
  */
 export async function ensureCandidateCertificates({ uid, email, candidateId, fullName }) {
+  await db.hydrateCollections(['certificates', 'results', 'examSchedules', 'enrollments', 'certifications', 'systemSettings']);
   const cleanEmail = email ? email.toLowerCase().trim() : '';
 
   // 1. Current certificates
@@ -405,17 +412,19 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
           (certCode && c.code === certCode)
         );
 
+        const resolvedScore = item.score ?? item.percentage;
+        if (resolvedScore === undefined || resolvedScore === null) continue;
         const newCert = await generateCertificate({
           candidateUid: uid || item.candidateUid,
-          candidateName: fullName || item.candidateName || item.candidate_name || 'Candidate',
-          candidateId: candidateId || item.candidateId || item.candidate_id || 'AICQB-CAND',
-          candidateEmail: cleanEmail || item.candidateEmail || item.candidate_email,
+          candidateName: fullName || item.candidateName || item.candidate_name || '',
+          candidateId: candidateId || item.candidateId || item.candidate_id || '',
+          candidateEmail: cleanEmail || item.candidateEmail || item.candidate_email || '',
           certificationId: certId || certCatalog?.id,
-          certificationName: certName || certCatalog?.name || 'AIICQB Certification',
+          certificationName: certName || certCatalog?.name || '',
           certificationCode: certCode || certCatalog?.code,
           credentialLevel: rawLvl,
-          percentage: item.percentage || item.score || 85,
-          score: item.score || item.percentage || 85,
+          percentage: Number(resolvedScore),
+          score: Number(resolvedScore),
         });
 
         certificates.push(newCert);

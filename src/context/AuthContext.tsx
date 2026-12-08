@@ -24,8 +24,34 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, collection, query, where, limit, getDocs } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
+
+const resolveFirestoreIdentityByEmail = async (uid: string, cleanEmail: string) => {
+  let foundUser: any = null;
+  let foundCand: any = null;
+  try {
+    if (uid) {
+      const [uDoc, cDoc] = await Promise.all([
+        getDoc(doc(db, 'users', uid)).catch(() => null),
+        getDoc(doc(db, 'candidates', uid)).catch(() => null),
+      ]);
+      if (uDoc?.exists()) foundUser = uDoc.data();
+      if (cDoc?.exists()) foundCand = cDoc.data();
+    }
+    if (cleanEmail) {
+      if (!foundUser) {
+        const uSnap = await getDocs(query(collection(db, 'users'), where('email', '==', cleanEmail), limit(1))).catch(() => null);
+        if (uSnap && !uSnap.empty) foundUser = uSnap.docs[0].data();
+      }
+      if (!foundCand) {
+        const cSnap = await getDocs(query(collection(db, 'candidates'), where('email', '==', cleanEmail), limit(1))).catch(() => null);
+        if (cSnap && !cSnap.empty) foundCand = cSnap.docs[0].data();
+      }
+    }
+  } catch (_) {}
+  return { userData: foundUser, candData: foundCand };
+};
 
 export interface SessionReplacedNotice {
   message: string;
@@ -455,18 +481,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn('[syncFirebaseSession] fallback to client Firestore session:', syncErr?.message);
       }
 
-      const isAdmin = email.includes('admin');
-
-      let userData: any = null;
-      let candData: CandidateProfile | null = null;
-      try {
-        const [uDoc, cDoc] = await Promise.all([
-          withTimeout(getDoc(doc(db, 'users', userCredential.user.uid)), 800, null as any),
-          withTimeout(getDoc(doc(db, 'candidates', userCredential.user.uid)), 800, null as any),
-        ]);
-        if (uDoc && uDoc.exists && uDoc.exists()) userData = uDoc.data();
-        if (cDoc && cDoc.exists && cDoc.exists()) candData = cDoc.data() as CandidateProfile;
-      } catch (_) { }
+      const cleanEmailLower = email.trim().toLowerCase();
+      const { userData: resolvedUser, candData: resolvedCand } = await withTimeout(
+        resolveFirestoreIdentityByEmail(userCredential.user.uid, cleanEmailLower),
+        2500,
+        { userData: null, candData: null }
+      ).catch(() => ({ userData: null, candData: null }));
+      let userData = resolvedUser;
+      const candData = resolvedCand;
 
       if (!userData) {
         const cached = localStorage.getItem('aicqb_user');
@@ -478,13 +500,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const sessionId = clientSessionId;
 
+      const existingCandId = userData?.candidateId || candData?.candidateId;
+      const fallbackCandId = existingCandId || `AICQB-${String(Date.now()).slice(-7)}${Math.floor(10 + Math.random() * 89)}`;
       const finalUser: User = userData || {
         id: userCredential.user.uid,
         uid: userCredential.user.uid,
         email,
         fullName: userCredential.user.displayName || email.split('@')[0],
-        role: isAdmin ? 'Super Admin' : 'Candidate',
-        candidateId: 'AICQB-1004721',
+        role: 'Candidate',
+        candidateId: fallbackCandId,
         status: 'Active',
         emailVerified: userCredential.user.emailVerified,
       };
@@ -492,18 +516,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const finalCand: CandidateProfile = candData || {
         id: userCredential.user.uid,
         uid: userCredential.user.uid,
-        candidateId: finalUser.candidateId || 'AICQB-1004721',
+        candidateId: finalUser.candidateId || fallbackCandId,
         fullName: finalUser.fullName,
         email,
         phoneNumber: '',
-        country: 'India',
+        country: '',
         address: '',
         gender: '',
         dateOfBirth: '',
         aboutMe: '',
-        profileCompletion: 80,
+        profileCompletion: 0,
         emailVerified: userCredential.user.emailVerified,
-        rewardPoints: 100,
+        rewardPoints: 0,
         activeCertificationsCount: 0,
         upcomingExamsCount: 0,
         certificatesEarnedCount: 0,
@@ -629,15 +653,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
 
-    // Step 3: Construct local and Firestore user records using the genuine Firebase UID
-    const candidateId = `AICQB-${Math.floor(1004700 + Math.random() * 9000)}`;
+    // Step 3: Resolve or obtain canonical unique Candidate ID from backend / Firestore
+    const cleanRegEmail = email.trim().toLowerCase();
+    const { userData: preUser, candData: preCand } = await withTimeout(
+      resolveFirestoreIdentityByEmail(firebaseUid, cleanRegEmail),
+      2000,
+      { userData: null, candData: null }
+    ).catch(() => ({ userData: null, candData: null }));
+    const existingCanonicalCandId = preUser?.candidateId || preCand?.candidateId;
+
+    const deviceId = getOrCreateDeviceId();
+    const deviceInfo = getDeviceInfo();
+    const initialSessionId = createClientSessionId();
+    const nowIso = new Date().toISOString();
+    const token = await firebaseUser.getIdToken();
     const formattedPhone = formData.phoneNumber ? `${formData.countryCode || '+91'} ${formData.phoneNumber.trim()}` : '';
 
-    const newUser: User = {
+    // Register with backend first so Firestore atomic counter guarantees zero collisions across users
+    const regRes = await api
+      .register({
+        ...formData,
+        uid: firebaseUid,
+        id: firebaseUid,
+        ...(existingCanonicalCandId ? { candidateId: existingCanonicalCandId } : {}),
+        firebaseUid,
+        deviceId,
+        deviceInfo,
+      })
+      .catch((apiErr: any) => {
+        console.warn('[API Sync] Backend registration sync warning:', apiErr?.message);
+        return null;
+      });
+
+    const candidateId =
+      regRes?.user?.candidateId ||
+      existingCanonicalCandId ||
+      `AICQB-${String(Date.now()).slice(-7)}${Math.floor(10 + Math.random() * 89)}`;
+
+    const newUser: User = regRes?.user || {
       id: firebaseUid,
       uid: firebaseUid,
-      email,
-      fullName: formData.fullName?.trim() || email.split('@')[0],
+      email: cleanRegEmail,
+      fullName: formData.fullName?.trim() || cleanRegEmail.split('@')[0],
       role: 'Candidate',
       candidateId,
       organization: formData.organization || formData.companyName || '',
@@ -647,21 +704,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       emailVerified: firebaseUser.emailVerified,
     };
 
-    const newCand: CandidateProfile = {
+    const newCand: CandidateProfile = regRes?.candidate || {
       id: firebaseUid,
       uid: firebaseUid,
       candidateId,
       fullName: newUser.fullName,
-      email,
-      country: formData.country || 'India',
+      email: cleanRegEmail,
+      country: formData.country || '',
       phoneNumber: formattedPhone,
       address: '',
       gender: 'Not specified',
       dateOfBirth: '',
       aboutMe: '',
-      profileCompletion: 80,
+      profileCompletion: 0,
       emailVerified: firebaseUser.emailVerified,
-      rewardPoints: 100,
+      rewardPoints: 0,
       activeCertificationsCount: formData.selectedCertificationId ? 1 : 0,
       upcomingExamsCount: 0,
       certificatesEarnedCount: 0,
@@ -670,47 +727,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       employeeId: newUser.employeeId,
     };
 
-    const deviceId = getOrCreateDeviceId();
-    const deviceInfo = getDeviceInfo();
-    const initialSessionId = createClientSessionId();
-    const nowIso = new Date().toISOString();
-
-    // Step 4 & 5: Persist Firestore profile + sync Backend API in parallel for fast registration
-    const token = await firebaseUser.getIdToken();
-    let finalSessionId = initialSessionId;
-    const [, regRes] = await Promise.all([
-      withTimeout(
-        Promise.all([
-          setDoc(doc(db, 'users', firebaseUid), {
-            ...newUser,
-            activeSessionId: initialSessionId,
-            activeDeviceId: deviceId,
-            activeDeviceInfo: deviceInfo,
-            activeSessionAt: nowIso,
-            createdAt: nowIso,
-          }),
-          setDoc(doc(db, 'candidates', firebaseUid), {
-            ...newCand,
-            createdAt: nowIso,
-          }),
-        ]),
-        2500,
-        null
-      ).catch(() => null),
-      api.register({
-        ...formData,
-        uid: firebaseUid,
-        id: firebaseUid,
-        candidateId,
-        firebaseUid,
-        deviceId,
-        deviceInfo,
-      }).catch((apiErr: any) => {
-        console.warn('[API Sync] Backend registration sync warning:', apiErr?.message);
-        return null;
-      }),
-    ]);
-    if (regRes?.sessionId) finalSessionId = regRes.sessionId;
+    let finalSessionId = regRes?.sessionId || initialSessionId;
+    await withTimeout(
+      Promise.all([
+        setDoc(doc(db, 'users', firebaseUid), {
+          ...newUser,
+          activeSessionId: finalSessionId,
+          activeDeviceId: deviceId,
+          activeDeviceInfo: deviceInfo,
+          activeSessionAt: nowIso,
+          createdAt: nowIso,
+        }, { merge: true }),
+        setDoc(doc(db, 'candidates', firebaseUid), {
+          ...newCand,
+          createdAt: nowIso,
+        }, { merge: true }),
+      ]),
+      2500,
+      null
+    ).catch(() => null);
     const persistentToken = regRes?.token || token;
 
     // Step 6: Set persistent 30-day user session
@@ -815,14 +850,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } else if (firebaseUid) {
         try {
+          const { userData: matchedByEmailUser, candData: matchedByEmailCand } = await resolveFirestoreIdentityByEmail(firebaseUid, cleanEmail);
           const userDocRef = doc(db, 'users', firebaseUid);
-          const userSnap = await withTimeout(getDoc(userDocRef), 4500, null as any);
+          const existingData = matchedByEmailUser;
 
-          if (userSnap && userSnap.exists()) {
-            const existingData = userSnap.data();
-
-            // Existing user: update last login timestamp & active session
+          if (existingData) {
+            // Existing user by UID or Email: update last login & session while preserving canonical candidateId
+            const preservedCandId = existingData.candidateId || matchedByEmailCand?.candidateId;
             const updatedFields = {
+              ...(preservedCandId ? { candidateId: preservedCandId } : {}),
               lastLoginAt: nowIso,
               loginMethod: 'google',
               photoUrl: photoUrl || existingData.photoUrl || '',
@@ -831,16 +867,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               activeDeviceInfo: deviceInfo,
               activeSessionAt: nowIso,
             };
-            await withTimeout(updateDoc(userDocRef, updatedFields), 3000, null).catch(() => { });
+            await withTimeout(setDoc(userDocRef, { ...existingData, ...updatedFields, id: firebaseUid, uid: firebaseUid }, { merge: true }), 3000, null).catch(() => { });
             userProfile = {
               ...(existingData as any),
               ...updatedFields,
               id: firebaseUid,
               uid: firebaseUid,
             };
+            candidateProfile = matchedByEmailCand || null;
           } else {
-            // New user: create record in Firestore 'users' collection with default Candidate role
-            const candidateId = backendData?.user?.candidateId || `AIICQB-${Math.floor(1004700 + Math.random() * 9000)}`;
+            // New user: assign unique candidateId if none exists anywhere in Firestore for this email
+            const candidateId =
+              backendData?.user?.candidateId ||
+              matchedByEmailCand?.candidateId ||
+              `AICQB-${String(Date.now()).slice(-7)}${Math.floor(10 + Math.random() * 89)}`;
             const newUser: any = {
               id: firebaseUid,
               uid: firebaseUid,
@@ -867,15 +907,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               fullName,
               email: cleanEmail,
               phoneNumber: '',
-              country: 'India',
+              country: '',
               address: '',
               gender: 'Not specified',
               dateOfBirth: '',
               aboutMe: '',
               photoUrl,
-              profileCompletion: 60,
+              profileCompletion: 0,
               emailVerified,
-              rewardPoints: 100,
+              rewardPoints: 0,
               activeCertificationsCount: 0,
               upcomingExamsCount: 0,
               certificatesEarnedCount: 0,
@@ -930,14 +970,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: cleanEmail,
         photoUrl,
         phoneNumber: '',
-        country: 'India',
+        country: '',
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
         aboutMe: '',
-        profileCompletion: 60,
+        profileCompletion: 0,
         emailVerified,
-        rewardPoints: 100,
+        rewardPoints: 0,
         activeCertificationsCount: 0,
         upcomingExamsCount: 0,
         certificatesEarnedCount: 0,

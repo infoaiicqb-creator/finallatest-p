@@ -23,49 +23,31 @@ import {
   BookOpen,
 } from 'lucide-react';
 
-const FALLBACK_SCHEDULES = [
-  {
-    id: 'fallback-playwright',
-    name: 'AIICQB-Playwright Automation Testing',
-    code: 'AIICQB-ST-CT-001',
-  },
-  {
-    id: 'fallback-java',
-    name: 'AIICQB-Java Developer',
-    code: 'AIICQB-JD-CT-001',
-  },
-  {
-    id: 'fallback-datascience',
-    name: 'AIICQB-Data Science Professional',
-    code: 'AIICQB-DS-CT-001',
-  },
-];
-
 export const Exams: React.FC = () => {
   const [certifications, setCertifications] = useState<Certification[]>([]);
+  const [loading, setLoading] = useState(true);
   const [showAllSchedules, setShowAllSchedules] = useState(false);
 
   useEffect(() => {
     api
-      .getCertifications()
+      .getCertifications({ publicOnly: 'true' })
       .then((res) => {
         if (res.success && Array.isArray(res.certifications)) {
           setCertifications(res.certifications);
         }
       })
-      .catch(() => {
-        // Fallback rows render cleanly if backend is unreachable
-      });
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
 
-  const scheduleSource =
-    certifications.length > 0
-      ? certifications.map((c) => ({
-          id: c.id,
-          name: c.name,
-          code: c.code || 'AIICQB-CERT-001',
-        }))
-      : FALLBACK_SCHEDULES;
+  const scheduleSource = certifications.map((c) => ({
+    id: c.id,
+    name: c.name,
+    code: c.code || c.id,
+    scheduleWindow: (c as any).scheduleWindow || (c.duration ? `${c.duration} Exam Window` : '24/7 Online Proctored'),
+    deliveryMode: (c as any).deliveryMethod || 'Online Proctored',
+    availability: c.status || 'Active',
+  }));
 
   const visibleSchedules = showAllSchedules ? scheduleSource : scheduleSource.slice(0, 3);
 
@@ -403,18 +385,18 @@ export const Exams: React.FC = () => {
                       <td className="py-3.5 px-4 text-slate-700 font-medium text-xs lg:text-[13.5px]">
                         <span className="inline-flex items-center gap-2">
                           <Calendar className="w-4 h-4 text-[#0B2D6B] flex-shrink-0" />
-                          <span>Daily Slots (On-Demand)</span>
+                          <span>{item.scheduleWindow}</span>
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-slate-700 font-medium text-xs lg:text-[13.5px]">
                         <span className="inline-flex items-center gap-2">
                           <Laptop className="w-4 h-4 text-[#0B2D6B] flex-shrink-0" />
-                          <span>Online Proctored</span>
+                          <span>{item.deliveryMode}</span>
                         </span>
                       </td>
                       <td className="py-3.5 px-5 text-center">
                         <span className="inline-flex items-center justify-center px-3.5 py-1 rounded-full bg-[#DCFCE7] border border-emerald-200 text-[#15803D] font-bold text-xs">
-                          Slots Open
+                          {item.availability}
                         </span>
                       </td>
                     </tr>
@@ -433,11 +415,7 @@ export const Exams: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <Link
-                    to={
-                      item.id.startsWith('fallback-')
-                        ? '/certifications'
-                        : `/certifications/${item.code || item.id}`
-                    }
+                    to={`/certifications/${item.code || item.id}`}
                     className="flex items-center gap-2.5 min-w-0"
                   >
                     {renderCertIcon(item.name, idx)}
@@ -446,7 +424,7 @@ export const Exams: React.FC = () => {
                     </span>
                   </Link>
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] font-bold text-[11px] flex-shrink-0">
-                    Slots Open
+                    {item.availability}
                   </span>
                 </div>
 
@@ -456,11 +434,11 @@ export const Exams: React.FC = () => {
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
                     <Calendar className="w-3.5 h-3.5 text-[#0B2D6B]" />
-                    Daily Slots (On-Demand)
+                    {item.scheduleWindow}
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
                     <Laptop className="w-3.5 h-3.5 text-[#0B2D6B]" />
-                    Online Proctored
+                    {item.deliveryMode}
                   </span>
                 </div>
               </div>

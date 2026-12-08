@@ -210,17 +210,17 @@ export async function recoverEnrollment(req, res) {
           signatureVerificationStatus: payment.signatureVerificationStatus || 'recovered_verified',
           req,
         });
-        return res.json({ success: true, recovered: true, ...fulfilled });
+        return res.json({ success: true, recovered: true, firebaseConnected: Boolean(getFirebaseStatus().isConnected), ...fulfilled });
       }
       const reconciled = await reconcilePaymentWithRazorpay(payment, req);
       if (reconciled?.fulfilled) {
-        return res.json({ success: true, recovered: true, ...reconciled });
+        return res.json({ success: true, recovered: true, firebaseConnected: Boolean(getFirebaseStatus().isConnected), ...reconciled });
       }
     }
 
     const reconciledCount = await reconcilePendingPaymentsForCandidate(uid, candidateId, email);
     const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
-    return res.json({ success: true, recoveredCount: reconciledCount, examEnrollments });
+    return res.json({ success: true, recoveredCount: reconciledCount, firebaseConnected: Boolean(getFirebaseStatus().isConnected), examEnrollments });
   } catch (err) {
     console.error('[Razorpay] Recovery error:', err.message);
     return res.status(503).json({
@@ -291,6 +291,7 @@ export async function createOrder(req, res) {
     }
 
     await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmailResolved);
+    await db.hydrateCollections(['certifications', 'examLevels', 'systemSettings']);
 
     const cert = db.findOne('certifications', c => c.id === certificationId || c.code === certificationId);
     if (!cert) {
@@ -311,7 +312,9 @@ export async function createOrder(req, res) {
     // Determine actual amount server-side based on dynamic exam level & region.
     const isIndia = (country && country.trim().toLowerCase() === 'india') || currency.toUpperCase() === 'INR';
     const finalCurrency = isIndia ? 'INR' : 'USD';
-    const exchangeRate = Number(cert.exchangeRate || cert.exchangeRateSnapshot || 85);
+    const rateSetting = db.findOne('systemSettings', s => s.key === 'exchangeRate' || s.id === 'exchangeRate') || {};
+    const genSetting = db.findOne('systemSettings', s => s.id === 'general' || s.key === 'general') || {};
+    const exchangeRate = Number(cert.exchangeRate || cert.exchangeRateSnapshot || rateSetting.usdInrRate || genSetting.exchangeRate || 85);
     const explicitInr = Number(levelConfig?.examFee ?? levelConfig?.examFeeINR ?? cert.examFee ?? cert.examFeeINR ?? 0);
     const baseFeeUSD = Number(
       (
@@ -1240,16 +1243,13 @@ export async function verifyPayment(req, res) {
     const effectivePhone = candidatePhone || payment?.candidate_phone || payment?.candidatePhone || req.user?.phoneNumber || '';
 
     if (!payment) {
+      await db.hydrateCollections(['certifications', 'examLevels']);
       const targetCert = (certificationId || certificationCode)
         ? db.findOne('certifications', c => c.id === certificationId || c.code === certificationId || c.code === certificationCode)
         : null;
-      const defaultCert = targetCert || db.getCollection('certifications')[0] || {
-        id: 'cert_1',
-        name: 'Certified AI & ML Professional (CAIMP)',
-        code: 'CAIMP',
-        level: 'Professional Level',
-        examFee: 4500,
-      };
+      if (!targetCert) {
+        return res.status(404).json({ success: false, message: 'Certification program and payment order not found in database.' });
+      }
 
       const newPayId = paymentId || `pay_${Date.now()}`;
       payment = {
@@ -1270,15 +1270,15 @@ export async function verifyPayment(req, res) {
         candidate_phone: effectivePhone,
         candidatePhone: effectivePhone,
         country: 'India',
-        certification_id: defaultCert.id,
-        certificationId: defaultCert.id,
-        certification_name: defaultCert.name,
-        certificationName: defaultCert.name,
-        certification_level: certificationLevel || level || defaultCert.level || 'Professional Level',
-        certificationLevel: certificationLevel || level || defaultCert.level || 'Professional Level',
-        certificationCode: defaultCert.code,
+        certification_id: targetCert.id,
+        certificationId: targetCert.id,
+        certification_name: targetCert.name,
+        certificationName: targetCert.name,
+        certification_level: certificationLevel || level || targetCert.level || 'Professional Level',
+        certificationLevel: certificationLevel || level || targetCert.level || 'Professional Level',
+        certificationCode: targetCert.code,
         enrollment_id: null,
-        amount: reqAmount || defaultCert.examFee || 4500,
+        amount: Number(reqAmount || targetCert.examFee || 0),
         currency: reqCurrency || 'INR',
         payment_gateway: 'Razorpay',
         payment_status: 'pending',
@@ -1427,6 +1427,7 @@ export async function verifyPayment(req, res) {
 
       return res.json({
         success: true,
+        firebaseConnected: Boolean(getFirebaseStatus().isConnected),
         message: 'Congratulations! Your enrollment payment has been completed successfully. You can now start your certification examination.',
         ...fulfilled,
       });
@@ -1888,6 +1889,7 @@ export async function handleRazorpayCallback(req, res) {
 
 export async function getCandidatePayments(req, res) {
   try {
+    await db.hydrateCollections(['payments', 'enrollments', 'invoices']);
     const { candidateId } = req.params;
     // Security check: candidates can only see their own payments
     if (req.user.role === 'Candidate' && req.user.candidateId !== candidateId && req.user.uid !== candidateId) {
@@ -1958,7 +1960,7 @@ export async function getCandidatePayments(req, res) {
           certificationName: enr.certificationName,
           certificationCode: enr.certificationCode,
           certificationLevel: enr.certificationLevel || 'Professional Level',
-          amount: enr.amount || 9999,
+          amount: Number(enr.amount || 0),
           currency: enr.currency || 'INR',
           status: 'Successful',
           paymentStatus: 'success',
@@ -1980,6 +1982,7 @@ export async function getCandidatePayments(req, res) {
 
 export async function getPaymentById(req, res) {
   try {
+    await db.hydrateCollections(['payments', 'invoices']);
     const { paymentId } = req.params;
     const payment = db.findOne('payments', p => p.paymentId === paymentId || p.id === paymentId);
     if (!payment) {
@@ -2039,6 +2042,7 @@ export async function processRefund(req, res) {
 
 export async function getAllPaymentsAdmin(req, res) {
   try {
+    await db.hydrateCollections(['payments', 'refunds']);
     const payments = db.getCollection('payments');
     const refunds = db.getCollection('refunds');
 
@@ -2103,9 +2107,9 @@ export async function createPaymentAdmin(req, res) {
       candidateName,
       candidateEmail,
       country = 'India',
-      certificationName = 'AICQB Certified AI Professional',
+      certificationName,
       certificationLevel = 'Professional Level',
-      amount = 4500,
+      amount,
       currency = 'INR',
       paymentStatus = 'success',
       razorpayOrderId,
@@ -2113,8 +2117,8 @@ export async function createPaymentAdmin(req, res) {
       paidAt,
     } = req.body;
 
-    if (!candidateName || !candidateEmail) {
-      return res.status(400).json({ success: false, message: 'Candidate name and email are required' });
+    if (!candidateName || !candidateEmail || !certificationName) {
+      return res.status(400).json({ success: false, message: 'Candidate name, email, and certification name are required' });
     }
 
     const now = new Date().toISOString();
@@ -2214,16 +2218,13 @@ export async function handleTestQrScan(req, res) {
     const effectivePhone = candidatePhone || payment?.candidate_phone || payment?.candidatePhone || req.user?.phoneNumber || '';
 
     if (!payment) {
+      await db.hydrateCollection('certifications');
       const targetCert = (certificationId || certificationCode)
         ? db.findOne('certifications', c => c.id === certificationId || c.code === certificationId || c.code === certificationCode)
         : null;
-      const defaultCert = targetCert || db.getCollection('certifications')[0] || {
-        id: 'cert_1',
-        name: 'Certified AI & ML Professional (CAIMP)',
-        code: 'CAIMP',
-        level: 'Professional Level',
-        examFee: 4500,
-      };
+      if (!targetCert) {
+        return res.status(404).json({ success: false, message: 'Payment order or certification not found in database.' });
+      }
 
       const newPayId = paymentId || `pay_qr_${Date.now()}`;
       payment = {
@@ -2240,14 +2241,14 @@ export async function handleTestQrScan(req, res) {
         candidate_phone: effectivePhone,
         candidatePhone: effectivePhone,
         country: 'India',
-        certification_id: defaultCert.id,
-        certificationId: defaultCert.id,
-        certification_name: defaultCert.name,
-        certificationName: defaultCert.name,
-        certification_level: certificationLevel || defaultCert.level || 'Professional Level',
-        certificationLevel: certificationLevel || defaultCert.level || 'Professional Level',
-        certificationCode: defaultCert.code,
-        amount: reqAmount || defaultCert.examFee || 4500,
+        certification_id: targetCert.id,
+        certificationId: targetCert.id,
+        certification_name: targetCert.name,
+        certificationName: targetCert.name,
+        certification_level: certificationLevel || targetCert.level || 'Professional Level',
+        certificationLevel: certificationLevel || targetCert.level || 'Professional Level',
+        certificationCode: targetCert.code,
+        amount: Number(reqAmount || targetCert.examFee || 0),
         currency: reqCurrency || 'INR',
         payment_gateway: 'Razorpay QR',
         payment_status: 'pending',

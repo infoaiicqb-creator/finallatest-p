@@ -5,6 +5,7 @@ import { logAudit } from '../middleware/auth.js';
 
 export async function getCandidateCertificates(req, res) {
   try {
+    await db.hydrateCollections(['certificates', 'results', 'enrollments', 'examSchedules', 'systemSettings']);
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
     const email = req.user.email?.toLowerCase();
@@ -30,6 +31,7 @@ export async function getCandidateCertificates(req, res) {
 
 export async function verifyCertificate(req, res) {
   try {
+    await db.hydrateCollections(['certificates', 'certificateVerification', 'systemSettings']);
     const { certificateNo } = req.params;
     if (!certificateNo) {
       return res.status(400).json({ success: false, message: 'Certificate ID is required' });
@@ -99,7 +101,8 @@ export async function verifyCertificate(req, res) {
       }
     }
 
-    const ipAddress = req.ip || req.connection?.remoteAddress || '127.0.0.1';
+    const forwardedFor = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const ipAddress = forwardedFor || req.ip || req.connection?.remoteAddress || '';
     const userAgent = req.headers['user-agent'] || 'Unknown';
 
     if (!cert) {
@@ -109,7 +112,7 @@ export async function verifyCertificate(req, res) {
         candidateName: 'Unknown',
         certificationName: 'Unregistered Record',
         verifiedAt: new Date().toISOString(),
-        ipAddress: '192.168.1.1',
+        ipAddress,
         userAgent,
         isValid: false,
         status: 'Invalid / Not Found',
@@ -139,7 +142,7 @@ export async function verifyCertificate(req, res) {
       candidateName: cert.candidateName,
       certificationName: cert.certificationName,
       verifiedAt: new Date().toISOString(),
-      ipAddress: cert.certificateNo === 'AICQB-CERT-100567' ? '103.21.14.88' : ipAddress,
+      ipAddress,
       userAgent,
       isValid: isIssued,
       status: isIssued ? 'Valid Record' : isRevoked ? 'Invalid / Revoked' : isExpired ? 'Invalid / Expired' : cert.status,
@@ -169,11 +172,11 @@ export async function verifyCertificate(req, res) {
         candidateEmail: cert.candidateEmail,
         certificationName: cert.certificationName,
         certificationCode: cert.certificationCode,
-        certificationLevel: cert.certificationLevel || cert.credentialLevel || 'Professional Level',
-        credentialLevel: cert.credentialLevel || cert.certificationLevel || 'Professional Level',
-        grade: cert.grade || 'Grade A',
-        examScore: cert.examScore !== undefined ? cert.examScore : (cert.score !== undefined ? cert.score : 85),
-        score: cert.score !== undefined ? cert.score : (cert.examScore !== undefined ? cert.examScore : 85),
+        certificationLevel: cert.certificationLevel || cert.credentialLevel || null,
+        credentialLevel: cert.credentialLevel || cert.certificationLevel || null,
+        grade: cert.grade || null,
+        examScore: cert.examScore !== undefined ? cert.examScore : (cert.score !== undefined ? cert.score : null),
+        score: cert.score !== undefined ? cert.score : (cert.examScore !== undefined ? cert.examScore : null),
         issueDate: cert.issueDateFormatted || cert.issueDate,
         expiryDate: cert.validUntilFormatted || cert.validUntil || cert.expiryDate,
         validUntil: cert.validUntilFormatted || cert.validUntil || cert.expiryDate,
@@ -196,6 +199,7 @@ export async function verifyCertificate(req, res) {
 
 export async function getPublicCertificatesRegistry(req, res) {
   try {
+    await db.hydrateCollection('certificates');
     const list = db.getCollection('certificates') || [];
     const publicList = list
       .filter(c => c && c.status === 'Issued')
@@ -220,6 +224,7 @@ export async function getPublicCertificatesRegistry(req, res) {
 
 export async function getAllCertificatesAdmin(req, res) {
   try {
+    await db.hydrateCollections(['certificates', 'certificateVerification']);
     const list = db.getCollection('certificates');
     const verifications = db.getCollection('certificateVerification');
 
@@ -408,6 +413,7 @@ export async function rejectCertificateAdmin(req, res) {
 
 export async function getVerificationStatsAdmin(req, res) {
   try {
+    await db.hydrateCollections(['certificates', 'certificateVerification']);
     const list = db.getCollection('certificates') || [];
     const verifications = db.getCollection('certificateVerification') || [];
 

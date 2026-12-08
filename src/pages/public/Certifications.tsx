@@ -58,15 +58,36 @@ export const Certifications: React.FC = () => {
     !isAlreadyCompleted(cert) &&
     enrolledCertIds.some((cid) => cid === cert.id || normCodeStr(cid) === normCodeStr(cert.code));
 
-  const domainTabs = [
+  const [domainTabs, setDomainTabs] = useState<Array<{ label: string; value: string; icon: any }>>([
     { label: 'All', value: 'All', icon: LayoutGrid },
-    { label: 'Testing', value: 'Software Testing', icon: Settings },
-    { label: 'AI & Data', value: 'AI & Machine Learning', icon: Database },
-    { label: 'Cloud', value: 'Cloud Computing', icon: Cloud },
-    { label: 'Business', value: 'Business & Management', icon: BarChart3 },
-    { label: 'Development', value: 'Software Engineering', icon: Code2 },
-    { label: 'Cybersecurity', value: 'Cybersecurity', icon: ShieldCheck },
-  ];
+  ]);
+
+  useEffect(() => {
+    api
+      .getCertificationDomains({ status: 'Active' })
+      .then((res) => {
+        if (res?.success && Array.isArray(res.domains)) {
+          const iconForDomain = (name = '') => {
+            const lower = name.toLowerCase();
+            if (lower.includes('test') || lower.includes('qa')) return Settings;
+            if (lower.includes('ai') || lower.includes('data')) return Database;
+            if (lower.includes('cloud')) return Cloud;
+            if (lower.includes('business') || lower.includes('manage')) return BarChart3;
+            if (lower.includes('security') || lower.includes('cyber')) return ShieldCheck;
+            return Code2;
+          };
+          setDomainTabs([
+            { label: 'All', value: 'All', icon: LayoutGrid },
+            ...res.domains.map((d: any) => ({
+              label: d.name,
+              value: d.name,
+              icon: iconForDomain(d.name),
+            })),
+          ]);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const domainFromUrl = searchParams.get('domain');

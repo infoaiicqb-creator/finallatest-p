@@ -80,7 +80,7 @@ export const CandidateCertificates: React.FC = () => {
     ...c,
     candidateName: user?.fullName || candidate?.fullName || c.candidateName || candidateName,
     candidateId: user?.candidateId || candidate?.candidateId || c.candidateId || candidateId,
-    grade: c.grade || 'Grade A+ (Distinction)',
+    grade: c.grade || '',
   }));
 
   const handleShare = (cert: any) => {

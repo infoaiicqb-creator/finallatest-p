@@ -34,14 +34,22 @@ export function recordCertificationAudit(req, { certificationId, certificationCo
   }
 }
 
-// Exchange rate helper (default 1 USD = 85 INR)
+// Exchange rate helper sourced from Firestore/DB systemSettings
 function getExchangeRate() {
-  const settings = db.findOne('systemSettings', s => s.key === 'exchangeRate') || {};
-  return Number(settings.usdInrRate) || 85;
+  const rateDoc = db.findOne('systemSettings', s => s.key === 'exchangeRate' || s.id === 'exchangeRate') || {};
+  const generalDoc = db.findOne('systemSettings', s => s.id === 'general' || s.key === 'general') || {};
+  return Number(rateDoc.usdInrRate || generalDoc.exchangeRate) || 85;
 }
 
 export async function getCertifications(req, res) {
   try {
+    await db.hydrateCollections([
+      'certifications',
+      'certification_domains',
+      'certification_levels',
+      'examLevels',
+      'systemSettings',
+    ]);
     const { domain, level, search, status, includeArchived, sortBy, sortOrder } = req.query;
     let allList = db.getCollection('certifications');
 
@@ -185,6 +193,7 @@ export async function getCertifications(req, res) {
 
 export async function getCertificationById(req, res) {
   try {
+    await db.hydrateCollections(['certifications', 'syllabi', 'questions', 'examLevels']);
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code.toLowerCase() === id.toLowerCase());
     if (!cert) {
@@ -1225,6 +1234,7 @@ export async function deleteCertification(req, res) {
 
 export async function getDomains(req, res) {
   try {
+    await db.hydrateCollection('certification_domains');
     const { search, status } = req.query;
     let domains = db.getCollection('certification_domains');
 
@@ -1394,6 +1404,7 @@ export async function deleteDomain(req, res) {
 
 export async function getLevels(req, res) {
   try {
+    await db.hydrateCollection('certification_levels');
     const { status } = req.query;
     let levels = db.getCollection('certification_levels');
     if (status && status !== 'All') {
@@ -1547,6 +1558,7 @@ export async function deleteLevel(req, res) {
 
 export async function getAuditLogs(req, res) {
   try {
+    await db.hydrateCollection('certification_audit_logs');
     const logs = db.getCollection('certification_audit_logs');
     // Return latest 100 logs
     const sorted = [...logs].sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()).slice(0, 100);
@@ -1562,6 +1574,7 @@ export async function getAuditLogs(req, res) {
 
 export async function getPricingConfig(req, res) {
   try {
+    await db.hydrateCollection('systemSettings');
     const rate = getExchangeRate();
     return res.json({
       success: true,

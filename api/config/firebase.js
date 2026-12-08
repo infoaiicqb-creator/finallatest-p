@@ -35,22 +35,33 @@ export function initFirebase(customConfig = null) {
     let clientEmail = customConfig?.clientEmail || process.env.FIREBASE_CLIENT_EMAIL || '';
     let privateKey = customConfig?.privateKey || process.env.FIREBASE_PRIVATE_KEY || '';
 
-    // Check for raw or base64 service account JSON in environment variables (Vercel-friendly)
-    const envServiceAccountJson = customConfig?.serviceAccountJson ||
+    // Check for raw, escaped-quote, or base64 service account JSON in environment variables (Vercel-friendly)
+    let envServiceAccountJson = customConfig?.serviceAccountJson ||
       process.env.FIREBASE_SERVICE_ACCOUNT ||
+      process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
       process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
+      process.env.FIREBASE_ADMIN_CREDENTIALS ||
       process.env.FIREBASE_CONFIG;
 
     if (envServiceAccountJson) {
       try {
-        let saObj = typeof envServiceAccountJson === 'string'
-          ? (envServiceAccountJson.trim().startsWith('{') ? JSON.parse(envServiceAccountJson) : null)
-          : envServiceAccountJson;
+        let rawSa = typeof envServiceAccountJson === 'string' ? envServiceAccountJson.trim() : envServiceAccountJson;
+        if (typeof rawSa === 'string' && ((rawSa.startsWith('"') && rawSa.endsWith('"')) || (rawSa.startsWith("'") && rawSa.endsWith("'")))) {
+          try {
+            const unwrapped = JSON.parse(rawSa);
+            rawSa = unwrapped;
+          } catch (_) {
+            rawSa = rawSa.slice(1, -1);
+          }
+        }
+        let saObj = typeof rawSa === 'string'
+          ? (rawSa.trim().startsWith('{') ? JSON.parse(rawSa) : null)
+          : rawSa;
 
         // Try base64 decoding if not direct JSON
-        if (!saObj && typeof envServiceAccountJson === 'string') {
+        if (!saObj && typeof rawSa === 'string') {
           try {
-            const decoded = Buffer.from(envServiceAccountJson, 'base64').toString('utf8');
+            const decoded = Buffer.from(rawSa, 'base64').toString('utf8');
             if (decoded.trim().startsWith('{')) {
               saObj = JSON.parse(decoded);
             }
@@ -61,12 +72,13 @@ export function initFirebase(customConfig = null) {
           credential = admin.credential.cert({
             projectId: saObj.project_id || saObj.projectId || projectId,
             clientEmail: saObj.client_email || saObj.clientEmail,
-            privateKey: (saObj.private_key || saObj.privateKey || '').replace(/\\n/g, '\n'),
+            privateKey: String(saObj.private_key || saObj.privateKey || '').replace(/\\n/g, '\n'),
           });
           projectId = saObj.project_id || saObj.projectId || projectId;
           clientEmail = saObj.client_email || saObj.clientEmail || clientEmail;
         }
       } catch (saErr) {
+        connectionStatus.error = `Service Account JSON parse failed: ${saErr.message}`;
         console.warn('[Firebase] Failed to parse provided service account JSON:', saErr.message);
       }
     }
@@ -131,17 +143,26 @@ export function initFirebase(customConfig = null) {
     connectionStatus.clientEmail = clientEmail;
 
     if (credential) {
-      // Re-initialize app if already exists
-      if (admin.apps.length > 0) {
-        const existingApp = admin.app();
-        existingApp.delete().catch(() => {});
+      // Reuse existing default app or create uniquely named app if customConfig re-initializes (avoids async delete race)
+      if (admin.apps.length > 0 && !customConfig) {
+        firebaseApp = admin.app();
+      } else {
+        const appName = admin.apps.length > 0 ? `aiicqb_${Date.now()}` : '[DEFAULT]';
+        firebaseApp = appName === '[DEFAULT]'
+          ? admin.initializeApp({
+              credential,
+              projectId,
+              databaseURL: process.env.FIREBASE_DATABASE_URL || "https://aiicqb-default-rtdb.firebaseio.com",
+            })
+          : admin.initializeApp(
+              {
+                credential,
+                projectId,
+                databaseURL: process.env.FIREBASE_DATABASE_URL || "https://aiicqb-default-rtdb.firebaseio.com",
+              },
+              appName
+            );
       }
-
-      firebaseApp = admin.initializeApp({
-        credential,
-        projectId,
-        databaseURL: process.env.FIREBASE_DATABASE_URL || "https://aiicqb-default-rtdb.firebaseio.com",
-      });
 
       const firestoreDbId = process.env.FIRESTORE_DATABASE_ID || 'defalut';
       firestoreDb = getAdminFirestore(firebaseApp, firestoreDbId);
@@ -199,6 +220,17 @@ export function getFirebaseStatus() {
   return {
     ...connectionStatus,
     databaseId: getFirestoreDatabaseId(),
+    envReady: {
+      hasServiceAccountEnv: Boolean(
+        process.env.FIREBASE_SERVICE_ACCOUNT ||
+        process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+        process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
+        process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 ||
+        process.env.FIREBASE_ADMIN_CREDENTIALS
+      ),
+      hasClientEmailEnv: Boolean(process.env.FIREBASE_CLIENT_EMAIL),
+      hasPrivateKeyEnv: Boolean(process.env.FIREBASE_PRIVATE_KEY),
+    },
     timestamp: new Date().toISOString(),
   };
 }
@@ -242,38 +274,75 @@ export async function deleteDocFromFirestore(collectionName, docId) {
 }
 
 /**
- * Fully sync an entire collection to Firebase Firestore
+ * Fully sync an entire collection to Firebase Firestore (chunked in batches of 400)
  */
 export async function syncCollectionToFirestore(collectionName, items) {
-  if (!firestoreDb || !connectionStatus.isConnected) {
+  const dbInstance = getFirestore();
+  if (!dbInstance || !connectionStatus.isConnected) {
     return { success: false, message: 'Firebase Firestore is not connected', count: 0 };
   }
   try {
-    const batch = firestoreDb.batch();
-    const colRef = firestoreDb.collection(collectionName);
+    const colRef = dbInstance.collection(collectionName);
+    const list = Array.isArray(items) ? items : [];
     let count = 0;
 
-    for (const item of items) {
-      const docId = String(item.id || item.uid || item.candidateId || item.certificateNo || `item_${count}`);
-      const docRef = colRef.doc(docId);
-      batch.set(
-        docRef,
-        {
-          ...item,
-          syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-      count++;
+    for (let i = 0; i < list.length; i += 400) {
+      const chunk = list.slice(i, i + 400);
+      const batch = dbInstance.batch();
+      for (const item of chunk) {
+        const docId = String(item.id || item.uid || item.candidateId || item.certificateNo || `item_${count}`);
+        const docRef = colRef.doc(docId);
+        batch.set(
+          docRef,
+          {
+            ...item,
+            syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+        count++;
+      }
+      await batch.commit();
     }
 
-    await batch.commit();
     connectionStatus.lastSyncAt = new Date().toISOString();
     connectionStatus.syncedCollectionsCount = (connectionStatus.syncedCollectionsCount || 0) + 1;
     return { success: true, count, collection: collectionName };
   } catch (err) {
     console.error(`[Firebase] Bulk sync failed for ${collectionName}:`, err.message);
     return { success: false, error: err.message, count: 0 };
+  }
+}
+
+/**
+ * Atomically increment and persist a sequence counter in Firestore
+ */
+export async function incrementCounterInFirestore(sequenceName, initialVal = 1) {
+  const dbInstance = getFirestore();
+  if (!dbInstance || !connectionStatus.isConnected) return null;
+  try {
+    const docRef = dbInstance.collection('counters').doc(String(sequenceName));
+    const nextVal = await dbInstance.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef);
+      const existing = snap.exists ? Number(snap.data()?.currentVal || 0) : 0;
+      const resolved = snap.exists ? existing + 1 : initialVal;
+      tx.set(
+        docRef,
+        {
+          id: sequenceName,
+          name: sequenceName,
+          currentVal: resolved,
+          updatedAt: new Date().toISOString(),
+          syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return resolved;
+    });
+    return nextVal;
+  } catch (err) {
+    console.warn(`[Firebase] Counter transaction note (${sequenceName}):`, err.message);
+    return null;
   }
 }
 
@@ -348,8 +417,11 @@ export default {
   getFirestore,
   getAuth,
   getFirebaseStatus,
+  getFirestoreDatabaseId,
   syncDocToFirestore,
   deleteDocFromFirestore,
   syncCollectionToFirestore,
+  incrementCounterInFirestore,
+  fetchCollectionFromFirestore,
   testFirebaseConnection,
 };

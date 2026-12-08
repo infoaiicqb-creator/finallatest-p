@@ -666,9 +666,17 @@ export const CandidateSettings: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSessionTerminated(true);
-                      showToast('All other active device sessions have been revoked.');
+                    onClick={async () => {
+                      try {
+                        const res = await api.revokeOtherSessions();
+                        if (res?.sessionId) {
+                          localStorage.setItem('aicqb_session_id', res.sessionId);
+                        }
+                        setSessionTerminated(true);
+                        showToast('All other active device sessions have been revoked in database.');
+                      } catch {
+                        showToast('Failed to revoke active sessions.');
+                      }
                     }}
                     disabled={sessionTerminated}
                     className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${sessionTerminated

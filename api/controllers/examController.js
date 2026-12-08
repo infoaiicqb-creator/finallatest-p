@@ -16,6 +16,7 @@ import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 
 export async function getExams(req, res) {
   try {
+    await db.hydrateCollection('exams');
     const list = db.getCollection('exams');
     return res.json({ success: true, count: list.length, exams: list });
   } catch (err) {
@@ -702,6 +703,7 @@ export async function scheduleExam(req, res) {
 
 export async function startExam(req, res) {
   try {
+    await db.hydrateCollections(['examSchedules', 'questions', 'examLevels', 'certifications', 'examAttempts', 'systemSettings']);
     const { scheduleId } = req.params;
     const uid = req.user?.uid;
     if (!uid) {
@@ -974,69 +976,11 @@ export async function startExam(req, res) {
 
     let questions = selectedQuestions;
 
-    // Guaranteed high-standard questions if bank is empty
     if (!questions || questions.length === 0) {
-      questions = [
-        {
-          id: 'q1',
-          questionType: 'mcq',
-          question: `In modern ${schedule.certificationName}, which metric best balances precision and recall for imbalanced datasets?`,
-          options: ['Accuracy', 'F1-Score / Harmonic Mean', 'Mean Absolute Error', 'Root Mean Square Deviation'],
-          correctAnswer: 1,
-          points: 4,
-          rubric: 'Knowledge of standard model performance evaluation metrics under imbalanced conditions.',
-        },
-        {
-          id: 'q2',
-          questionType: 'mcq',
-          question: 'Which of the following architectural principles is essential for high-throughput zero-downtime microservices?',
-          options: ['Synchronous RPC chaining', 'Idempotent consumer patterns & circuit breaking', 'Single shared database schema', 'Monolithic thread locks'],
-          correctAnswer: 1,
-          points: 4,
-          rubric: 'Distributed systems resilience and fault-tolerant architecture.',
-        },
-        {
-          id: 'q3',
-          questionType: 'mcq',
-          question: 'What is the primary purpose of CI/CD pipeline automated regression gating before production releases?',
-          options: ['Manual sign-off logging', 'Early defect detection & ensuring deterministic artifact builds', 'Increasing server latency', 'Replacing source version control'],
-          correctAnswer: 1,
-          points: 4,
-          rubric: 'Continuous Integration & Quality Engineering standard best practices.',
-        },
-        {
-          id: 'q4',
-          questionType: 'mcq',
-          question: 'In deep learning neural networks, what is the mathematical role of the Backpropagation algorithm during training?',
-          options: ['Decreasing model layers', 'Calculating gradient of loss function with respect to weights using chain rule', 'Formatting input dataset', 'Selecting hardware architecture'],
-          correctAnswer: 1,
-          points: 4,
-          rubric: 'Neural network training and mathematical foundation.',
-        },
-        {
-          id: 'q5',
-          questionType: 'mcq',
-          question: 'When deploying LLM applications to production, which technique best prevents prompt injection vulnerabilities?',
-          options: ['Removing system prompts', 'Input sandboxing, strict output schemas, and dual-LLM verification', 'Increasing temperature', 'Disabling API keys'],
-          correctAnswer: 1,
-          points: 4,
-          rubric: 'AI security and prompt engineering hygiene.',
-        },
-        {
-          id: 'q6',
-          questionType: 'mcq',
-          question: 'In modern secure architectures, what is the best practice for verifying JWT authentication tokens in API gateways?',
-          options: [
-            'Direct cryptographic signature verification against public keys with strict expiry claims checks',
-            'Allowing unverified tokens without signature headers',
-            'Accepting expired tokens for background refreshes without verification',
-            'Storing raw unsigned tokens in cleartext URL query parameters',
-          ],
-          correctAnswer: 0,
-          points: 10,
-          rubric: 'Enterprise API security standards, cryptographic verification, and token claims handling.',
-        },
-      ];
+      return res.status(404).json({
+        success: false,
+        message: 'No examination questions found in the database for this certification level. Please contact support@aiicqb.org.',
+      });
     }
 
     // Check if there is already an unsubmitted in-progress attempt for this candidate and schedule
@@ -1291,13 +1235,17 @@ function findAttemptByIdOrSchedule(attemptId, scheduleId) {
 
 export async function submitExam(req, res) {
   try {
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'certifications', 'examLevels', 'systemSettings']);
     const { attemptId, answers = {}, scheduleId } = req.body;
-    const uid = req.user?.uid || 'guest_user';
+    const uid = req.user?.uid;
+    if (!uid) {
+      return res.status(401).json({ success: false, message: 'Authentication required to submit an examination.' });
+    }
     const candidateId = req.user?.candidateId;
 
     let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
 
-    // If attempt not found or initialized client-side, dynamically auto-create or link from schedule
+    // Link strictly from DB schedule & certification if attempt was started concurrently
     if (!attempt) {
       let schedule = db.findOne('examSchedules', s => (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) || (attemptId && (s.id === attemptId || s.scheduleId === attemptId)));
       if (!schedule) {
@@ -1305,23 +1253,27 @@ export async function submitExam(req, res) {
           (uid && s.candidateUid === uid) || (candidateId && (s.candidateId === candidateId || s.candidate_id === candidateId))
         )[0];
       }
-      const cert = schedule
-        ? db.findOne('certifications', c => c.id === schedule.certificationId || c.code === schedule.certificationCode)
-        : db.getCollection('certifications')[0];
+      if (!schedule) {
+        return res.status(404).json({ success: false, message: 'Examination attempt or schedule not found in database.' });
+      }
+      const cert = db.findOne('certifications', c => c.id === schedule.certificationId || c.code === schedule.certificationCode);
+      if (!cert) {
+        return res.status(404).json({ success: false, message: 'Certification program for this exam was not found in database.' });
+      }
 
       attempt = {
         id: attemptId || `att_${Date.now()}`,
         attemptId: attemptId || `att_${Date.now()}`,
-        scheduleId: schedule?.id || scheduleId || `sch_${Date.now()}`,
+        scheduleId: schedule.id,
         candidateUid: uid,
-        candidateId: candidateId || schedule?.candidateId || req.user?.candidateId || 'AICQB-1004581',
-        candidateName: req.user?.fullName || schedule?.candidateName || 'Candidate',
-        candidateEmail: req.user?.email || schedule?.candidateEmail || 'candidate@aicqb.org',
-        certificationId: cert?.id || 'cert_aicqb_ai_cp',
-        certificationName: cert?.name || 'AICQB Certified AI Professional',
-        certificationCode: cert?.code || 'AICQB-AI-CP',
+        candidateId: candidateId || schedule.candidateId || '',
+        candidateName: req.user?.fullName || schedule.candidateName || '',
+        candidateEmail: req.user?.email || schedule.candidateEmail || '',
+        certificationId: cert.id,
+        certificationName: cert.name,
+        certificationCode: cert.code,
         startTime: new Date().toISOString(),
-        durationMinutes: 90,
+        durationMinutes: Number(schedule.durationMinutes || cert.duration || 90),
         status: 'in-progress',
         answers: answers || {},
       };
@@ -1946,6 +1898,7 @@ export async function deleteExamAdmin(req, res) {
 
 export async function getQuestionsAdmin(req, res) {
   try {
+    await db.hydrateCollection('questions');
     const { certificationCode, level } = req.query;
     let questions = db.getCollection('questions');
 
@@ -2274,13 +2227,14 @@ export async function saveIdentityVerification(req, res) {
       scheduleId,
       candidatePhoto,
       idCardPhoto,
-      matchScore = 96.5,
+      matchScore = null,
       verificationStatus = 'Identity Verified',
     } = req.body;
 
     const uid = req.user?.uid;
     const candidateId = req.user?.candidateId;
     const candidateName = req.user?.fullName || 'Candidate';
+    const candidateEmail = req.user?.email || '';
 
     const verificationRecord = {
       id: `idv_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
@@ -2402,6 +2356,7 @@ export async function reviewSessionAdmin(req, res) {
 
 export async function getExamMonitoringAdmin(req, res) {
   try {
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'identityVerifications', 'examProctoringLogs']);
     const attempts = db.getCollection('examAttempts');
     const schedules = db.getCollection('examSchedules');
     const allVerifications = db.getCollection('identityVerifications') || [];
@@ -2436,8 +2391,8 @@ export async function getExamMonitoringAdmin(req, res) {
         // Candidate Live Photo & ID Card from Verification
         candidatePhoto: matchedVerification?.candidatePhoto || matchedSchedule?.candidatePhoto || null,
         idCardPhoto: matchedVerification?.idCardPhoto || matchedSchedule?.idCardPhoto || null,
-        verificationStatus: matchedVerification?.verificationStatus || matchedSchedule?.identityVerificationStatus || 'Identity Verified',
-        verificationMatchScore: matchedVerification?.matchScore || matchedSchedule?.verificationMatchScore || 96.5,
+        verificationStatus: matchedVerification?.verificationStatus || matchedSchedule?.identityVerificationStatus || 'Pending Verification',
+        verificationMatchScore: matchedVerification?.matchScore ?? matchedSchedule?.verificationMatchScore ?? null,
         // Events
         events: events.map(e => ({
           id: e.id,
@@ -2468,6 +2423,7 @@ export async function getExamMonitoringAdmin(req, res) {
 
 export async function getResultsAdmin(req, res) {
   try {
+    await db.hydrateCollections(['results', 'certificates', 'examAttempts']);
     const rawResults = db.getCollection('results');
     const certificates = db.getCollection('certificates');
     const allAttempts = db.getCollection('examAttempts');
@@ -2521,101 +2477,31 @@ export async function getResultsAdmin(req, res) {
 
 export async function getExamLevels(req, res) {
   try {
+    await db.hydrateCollections(['examLevels', 'certifications']);
     const { certificationId, status } = req.query;
     let list = db.getCollection('examLevels') || [];
 
     if (certificationId) {
       const cert = db.findOne('certifications', c => c.id === certificationId || c.code === certificationId);
-      const filtered = list.filter(l => 
-        l.certificationId === certificationId || 
-        (cert && l.certificationId === cert.id) || 
+      list = list.filter(l =>
+        l.certificationId === certificationId ||
+        (cert && l.certificationId === cert.id) ||
         (cert && l.certificationCode === cert.code)
       );
-
-      if (filtered.length > 0) {
-        list = filtered;
-      } else {
-        // Dynamic fallback generation based on certification specifications
-        list = [
-          {
-            id: `ex_lvl_fnd_${certificationId}`,
-            levelId: 'lvl_fnd',
-            certificationId,
-            certificationCode: cert?.code || 'AICQB-FND',
-            levelName: 'Foundation Level',
-            examFee: 4500,
-            examFeeUSD: 59,
-            examDuration: 60,
-            totalQuestions: 50,
-            totalMarks: 100,
-            passingPercentage: 70,
-            allowedAttempts: 3,
-            questionBankId: `qb_fnd_${certificationId}`,
-            levelStatus: 'Active',
-            examSyllabus: [
-              'Fundamental conceptual principles and terminology',
-              'Core architecture, installation, and environment setup',
-              'Basic automation workflow, assertions, and test validation',
-              'Debugging, log inspections, and execution reports',
-            ],
-            examEligibility: 'Open to all candidates, students, and entry-level QA testers.',
-            certificationDetails: 'Foundational certification validating core technical competencies.',
-          },
-          {
-            id: `ex_lvl_prf_${certificationId}`,
-            levelId: 'lvl_prf',
-            certificationId,
-            certificationCode: cert?.code || 'AICQB-PRF',
-            levelName: 'Professional Level',
-            examFee: cert?.examFee || 9999,
-            examFeeUSD: cert?.examFeeUSD || 119,
-            examDuration: 90,
-            totalQuestions: 75,
-            totalMarks: 150,
-            passingPercentage: 70,
-            allowedAttempts: 3,
-            questionBankId: `qb_prf_${certificationId}`,
-            levelStatus: 'Active',
-            examSyllabus: [
-              'Advanced practical workflows and framework implementation',
-              'Parallel execution, orchestration, and continuous integration gating',
-              'Performance profiling, network mocking, and custom reporters',
-              'Cross-platform testing and production-grade reliability patterns',
-            ],
-            examEligibility: 'Minimum 1+ years professional practitioner experience.',
-            certificationDetails: 'Industry standard professional credential validating applied expertise.',
-          },
-          {
-            id: `ex_lvl_exp_${certificationId}`,
-            levelId: 'lvl_exp',
-            certificationId,
-            certificationCode: cert?.code || 'AICQB-EXP',
-            levelName: 'Expert Level',
-            examFee: 13999,
-            examFeeUSD: 169,
-            examDuration: 120,
-            totalQuestions: 100,
-            totalMarks: 200,
-            passingPercentage: 70,
-            allowedAttempts: 3,
-            questionBankId: `qb_exp_${certificationId}`,
-            levelStatus: 'Active',
-            examSyllabus: [
-              'Enterprise-scale system design, containerization, and distributed grids',
-              'AI-assisted self-healing test automation and predictive quality metrics',
-              'Telemetry, security compliance, zero-trust gating, and audit trails',
-              'Executive engineering governance and architectural leadership',
-            ],
-            examEligibility: 'Minimum 3+ years engineering experience or architectural lead role.',
-            certificationDetails: 'Elite technical credential demonstrating architectural authority.',
-          },
-        ];
-      }
     }
 
     if (status && status !== 'All') {
       list = list.filter(l => (l.levelStatus || 'Active').toLowerCase() === status.toLowerCase());
     }
+
+    const levelRank = (lvlName = '') => {
+      const n = String(lvlName).toLowerCase();
+      if (n.includes('foundation') || n.includes('fnd')) return 1;
+      if (n.includes('professional') || n.includes('prf')) return 2;
+      if (n.includes('expert') || n.includes('exp')) return 3;
+      return 9;
+    };
+    list.sort((a, b) => levelRank(a.levelName) - levelRank(b.levelName));
 
     return res.json({ success: true, count: list.length, levels: list });
   } catch (err) {
@@ -2796,6 +2682,7 @@ export async function deleteExamLevel(req, res) {
 
 export async function getExamRegistrations(req, res) {
   try {
+    await db.hydrateCollection('examRegistrations');
     const norm = (str) => (str || '').toString().trim().toLowerCase();
     const userUid = norm(req.user.uid);
     const userEmail = norm(req.user.email);
@@ -2818,6 +2705,7 @@ export async function getExamRegistrations(req, res) {
 
 export async function getExamRegistrationsAdmin(req, res) {
   try {
+    await db.hydrateCollection('examRegistrations');
     const { levelName, certificationId, paymentStatus } = req.query;
     let list = db.getCollection('examRegistrations') || [];
 

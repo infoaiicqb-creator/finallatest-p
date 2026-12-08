@@ -19,8 +19,15 @@ export const CandidatePayments: React.FC = () => {
   });
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'history' | 'invoices' | 'methods'>('history');
+  const [companyInfo, setCompanyInfo] = useState<{ gstin?: string; verificationEmail?: string; boardName?: string }>({});
 
   const candidateId = candidate?.candidateId || user?.candidateId || '';
+
+  useEffect(() => {
+    api.getSiteConfig().then((res) => {
+      if (res?.success && res.company) setCompanyInfo(res.company);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (candidateId) {
@@ -109,7 +116,8 @@ export const CandidatePayments: React.FC = () => {
         payment,
         candidate?.fullName || user?.fullName,
         candidate?.email || user?.email,
-        candidateId
+        candidateId,
+        companyInfo
       );
     } catch (err) {
       console.error('PDF export notice:', err);
@@ -144,8 +152,8 @@ export const CandidatePayments: React.FC = () => {
             <div class="header">
               <div>
                 <div class="title">AIICQB</div>
-                <div class="subtitle">AI International Certification & Qualification Board</div>
-                <div class="subtitle">GSTIN: 27AABCA1234F1Z8 | verification@aiicqb.org</div>
+                <div class="subtitle">${companyInfo.boardName || 'AI International Certification & Qualification Board'}</div>
+                <div class="subtitle">${companyInfo.gstin ? `GSTIN: ${companyInfo.gstin} | ` : ''}${companyInfo.verificationEmail || 'verification@aiicqb.org'}</div>
               </div>
               <div style="text-align: right;">
                 <h2 style="margin: 0; color: #f47716;">TAX INVOICE</h2>

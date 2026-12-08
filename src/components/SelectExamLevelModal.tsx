@@ -80,70 +80,9 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
   const defaultProfessionalFeeUSD = certification.examFeeUSD || 0.01;
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dbLevels, setDbLevels] = useState<any[]>([]);
-
-  // Standard 3 Levels fallback while fetching
-  const defaultLevels: DynamicExamLevelOption[] = [
-    {
-      id: 'foundation',
-      levelId: 'lvl_fnd',
-      name: 'Foundation Level',
-      badge: 'Beginner',
-      badgeType: 'foundation',
-      mcqs: 50,
-      durationMinutes: 60,
-      passingPercentage: 70,
-      allowedAttempts: 3,
-      difficulty: 'Easy',
-      certificateSuffix: 'CF',
-      certificateTitle: 'Certified Foundation',
-      feeINR: 1,
-      feeUSD: 0.01,
-      syllabus: ['Core Principles', 'Basic Architecture', 'Fundamental Verification'],
-      eligibility: 'Open to all candidates and graduates.',
-      details: 'Fundamental qualification validating baseline technical knowledge.',
-    },
-    {
-      id: 'professional',
-      levelId: 'lvl_prf',
-      name: 'Professional Level',
-      badge: '★ Most Popular',
-      badgeType: 'professional',
-      mcqs: 75,
-      durationMinutes: 90,
-      passingPercentage: 70,
-      allowedAttempts: 3,
-      difficulty: 'Medium',
-      certificateSuffix: 'CP',
-      certificateTitle: 'Certified Professional',
-      feeINR: defaultProfessionalFee,
-      feeUSD: defaultProfessionalFeeUSD,
-      syllabus: ['Applied Architecture', 'Real-world Frameworks', 'Production Workflows'],
-      eligibility: '1+ years practitioner experience.',
-      details: 'Industry standard professional credential validating applied expertise.',
-    },
-    {
-      id: 'expert',
-      levelId: 'lvl_exp',
-      name: 'Expert Level',
-      badge: 'Expert',
-      badgeType: 'expert',
-      mcqs: 100,
-      durationMinutes: 120,
-      passingPercentage: 70,
-      allowedAttempts: 3,
-      difficulty: 'Expert',
-      certificateSuffix: 'CE',
-      certificateTitle: 'Certified Expert',
-      feeINR: 1,
-      feeUSD: 0.01,
-      syllabus: ['Enterprise Scaling', 'Zero-Trust Security', 'Architectural Governance'],
-      eligibility: '3+ years engineering experience or lead QA role.',
-      details: 'Elite credential demonstrating enterprise architectural mastery.',
-    },
-  ];
-
-  const [levelOptions, setLevelOptions] = useState<DynamicExamLevelOption[]>(defaultLevels);
+  const [levelOptions, setLevelOptions] = useState<DynamicExamLevelOption[]>([]);
 
   const isLevelPurchased = (lvlId: string) => {
     const k = lvlId.toLowerCase();
@@ -196,18 +135,18 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
               name: item.levelName || (isFnd ? 'Foundation Level' : isExp ? 'Expert Level' : 'Professional Level'),
               badge: isFnd ? 'Beginner' : isExp ? 'Expert' : '★ Most Popular',
               badgeType: isFnd ? 'foundation' : isExp ? 'expert' : 'professional',
-              mcqs: Number(item.totalQuestions) || (isFnd ? 50 : isExp ? 100 : 75),
-              durationMinutes: Number(item.examDuration) || (isFnd ? 60 : isExp ? 120 : 90),
-              passingPercentage: Number(item.passingPercentage) || 70,
-              allowedAttempts: Number(item.allowedAttempts) || 3,
-              difficulty: isFnd ? 'Easy' : isExp ? 'Expert' : 'Medium',
+              mcqs: Number(item.totalQuestions || 0),
+              durationMinutes: Number(item.examDuration || 0),
+              passingPercentage: Number(item.passingPercentage || 70),
+              allowedAttempts: Number(item.allowedAttempts || 1),
+              difficulty: item.difficulty || (isFnd ? 'Easy' : isExp ? 'Expert' : 'Medium'),
               certificateSuffix: isFnd ? 'CF' : isExp ? 'CE' : 'CP',
               certificateTitle: isFnd ? 'Certified Foundation' : isExp ? 'Certified Expert' : 'Certified Professional',
-              feeINR: Number(item.examFee) || (isFnd ? 4500 : isExp ? 13999 : defaultProfessionalFee),
-              feeUSD: Number(item.examFeeUSD) || (isFnd ? 59 : isExp ? 169 : defaultProfessionalFeeUSD),
-              syllabus: Array.isArray(item.examSyllabus) ? item.examSyllabus : ['Comprehensive Syllabus & Objectives'],
-              eligibility: item.examEligibility || 'Open to all candidates.',
-              details: item.certificationDetails || 'AICQB Official Examination.',
+              feeINR: Number(item.examFee ?? item.examFeeINR ?? 0),
+              feeUSD: Number(item.examFeeUSD ?? 0),
+              syllabus: Array.isArray(item.examSyllabus) ? item.examSyllabus : [],
+              eligibility: item.examEligibility || '',
+              details: item.certificationDetails || '',
             };
           });
 
@@ -215,9 +154,16 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
           const order = ['foundation', 'professional', 'expert', 'advanced'];
           mapped.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
           setLevelOptions(mapped);
+          setLoadError(null);
+        } else if (isMounted) {
+          setLevelOptions([]);
+          setLoadError('No exam levels found in database for this certification.');
         }
-      } catch (err) {
-        console.warn('Failed to load dynamic levels from Firestore:', err);
+      } catch (err: any) {
+        if (isMounted) {
+          setLevelOptions([]);
+          setLoadError(err?.message || 'Unable to load exam levels from database.');
+        }
       } finally {
         if (isMounted) setLoading(false);
       }

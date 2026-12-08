@@ -159,12 +159,6 @@ export async function authenticate(req, res, next) {
       req.user.email = userDoc.email || req.user.email;
     }
 
-    // Always elevate Pushpak or Admin account to Super Admin privileges for administrative actions
-    const normEmail = (req.user.email || '').toLowerCase().trim();
-    if (normEmail === 'admin@aicqb.org' || normEmail === 'pushpak@gmail.com') {
-      req.user.role = 'Super Admin';
-    }
-
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
@@ -226,15 +220,13 @@ export function requireRole(allowedRoles = []) {
       return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
 
-    const userRole = (req.user.role || 'Super Admin').toString().trim();
+    const userRole = (req.user.role || 'Candidate').toString().trim();
     const norm = (s) => (s || '').toString().trim().toLowerCase();
-    // Super Admin and Admin always possess full global permissions
+    // Super Admin and Admin always possess full global permissions (strictly sourced from database user record)
     if (
       norm(userRole) === 'super admin' ||
       norm(userRole) === 'admin' ||
       norm(userRole) === 'super_admin' ||
-      norm(req.user.email) === 'pushpak@gmail.com' ||
-      norm(req.user.email) === 'admin@aiicqb.org' ||
       allowedRoles.some(r => norm(r) === norm(userRole))
     ) {
       return next();

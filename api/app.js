@@ -15,6 +15,7 @@ import examRoutes from './routes/examRoutes.js';
 import certificateRoutes from './routes/certificateRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
+import contentRoutes from './routes/contentRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,6 +164,8 @@ app.get(['/api/health', '/health'], (req, res) => {
       mode: fbStatus.mode,
       projectId: fbStatus.projectId,
       databaseId: fbStatus.databaseId,
+      error: fbStatus.isConnected ? null : (fbStatus.error || null),
+      envReady: fbStatus.envReady || null,
     },
     razorpay: {
       configured: Boolean(rzpKeyId && getRazorpayKeySecret()),
@@ -187,6 +190,7 @@ const createApiRouter = () => {
   router.use('/certificates', certificateRoutes);
   router.use('/admin', adminRoutes);
   router.use('/support', supportRoutes);
+  router.use('/content', contentRoutes);
   return router;
 };
 

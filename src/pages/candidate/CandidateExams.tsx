@@ -6,6 +6,7 @@ import { ExamEngineModal } from '../../components/ExamEngineModal';
 import { CertificateModal } from '../../components/CertificateModal';
 import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 import {
   Calendar,
   Clock,
@@ -229,6 +230,50 @@ export const CandidateExams: React.FC = () => {
           );
           if (!alreadyInServer && !alreadyDone) {
             mergedUpcoming.unshift(justEnrolledSchedule);
+          }
+        }
+
+        // If backend returned empty upcoming (e.g. cold serverless container without Admin SDK env), read directly from Client Firestore
+        if (mergedUpcoming.length === 0 && (user?.uid || user?.email)) {
+          const fsEnrollments = await fetchCandidateEnrollmentsFromClientFirestore(
+            user?.uid,
+            user?.email,
+            candidate?.candidateId || user?.candidateId
+          );
+          const activePaid = fsEnrollments.filter((ee: any) => {
+            const pSt = String(ee?.paymentStatus || '').toUpperCase();
+            const eSt = String(ee?.examStatus || '').toUpperCase();
+            return (pSt === 'PAID' || pSt === 'SUCCESS') && eSt !== 'COMPLETED';
+          });
+          for (const ee of activePaid) {
+            const alreadyDone = cleanCompleted.some(
+              (c) =>
+                c.examId === ee.examId ||
+                (c.certificationId === ee.certificationId &&
+                  normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === normalizeLevelKey(ee.examLevel))
+            );
+            if (!alreadyDone) {
+              mergedUpcoming.push({
+                id: ee.scheduleId || `sch_${ee.id}`,
+                scheduleId: ee.scheduleId || `sch_${ee.id}`,
+                examId: ee.examId,
+                examName: ee.examName,
+                examCode: ee.examCode,
+                certificationId: ee.certificationId,
+                certificationName: ee.examName,
+                certificationCode: ee.certificationCode,
+                level: ee.examLevel,
+                examLevel: ee.examLevel,
+                certificationLevel: ee.examLevel,
+                durationMinutes: ee.examDuration || 90,
+                passingPercentage: ee.passingPercentage || 70,
+                paymentStatus: 'PAID',
+                enrollmentStatus: ee.enrollmentStatus || 'ACTIVE',
+                examStatus: ee.examStatus || 'ENROLLED',
+                scheduledTime: 'Available Now • Online Proctored',
+                purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
+              });
+            }
           }
         }
 
@@ -578,10 +623,10 @@ export const CandidateExams: React.FC = () => {
                                   : 'Grade B (Pass)',
                             issueDate: comp.scheduledDate || new Date().toISOString().split('T')[0],
                             expiryDate: new Date(Date.now() + 86400000 * 365 * 3).toISOString().split('T')[0],
-                            ceoName: 'Pushpak Wani',
-                            ceo: 'Pushpak Wani',
-                            directorName: 'Dr. Neha Kulkarni',
-                            director: 'Dr. Neha Kulkarni',
+                            ceoName: comp.ceoName || '',
+                            ceo: comp.ceo || '',
+                            directorName: comp.directorName || '',
+                            director: comp.director || '',
                           })
                         }
                         className="w-full sm:w-auto min-h-[40px] px-5 py-2 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-1.5 cursor-pointer text-center whitespace-nowrap"
@@ -669,7 +714,9 @@ export const CandidateExams: React.FC = () => {
               <li className="flex items-start space-x-2.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
                 <span>
-                  <strong>Assessment Timing & Threshold:</strong> Total duration is 90 minutes. 70% passing threshold. No negative marking.
+                  <strong>Assessment Timing &amp; Threshold:</strong> Total duration is{' '}
+                  {selectedExamForGuidelines?.durationMinutes || selectedExamForGuidelines?.duration || 90} minutes.{' '}
+                  {selectedExamForGuidelines?.passingPercentage || 70}% passing threshold.
                 </span>
               </li>
               <li className="flex items-start space-x-2.5">
@@ -695,19 +742,19 @@ export const CandidateExams: React.FC = () => {
               <div className="grid grid-cols-2 gap-2 text-[11px] text-gray-600">
                 <div className="flex items-center space-x-2">
                   <Monitor className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Screen: 1920x1080 (HD)</span>
+                  <span>Screen: {typeof window !== 'undefined' ? `${window.screen.width}x${window.screen.height}` : 'Browser Viewport'}</span>
                 </div>
                 <div className="flex items-center space-x-2">
                   <Video className="w-3.5 h-3.5 text-green-600" />
-                  <span>Webcam: Ready</span>
+                  <span>Webcam: {typeof navigator !== 'undefined' && navigator.mediaDevices ? 'Media API Available' : 'Unavailable'}</span>
                 </div>
                 <div className="flex items-center space-x-2">
                   <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Network: 18ms Latency</span>
+                  <span>Connection: {typeof navigator !== 'undefined' && navigator.onLine ? 'Online' : 'Offline'}</span>
                 </div>
                 <div className="flex items-center space-x-2">
                   <ShieldAlert className="w-3.5 h-3.5 text-orange-600" />
-                  <span>Integrity: Ready</span>
+                  <span>Integrity: {systemCheckPassed ? 'Verified' : 'Pending Check'}</span>
                 </div>
               </div>
             </div>
@@ -889,10 +936,10 @@ export const CandidateExams: React.FC = () => {
                           validUntil: new Date(Date.now() + 86400000 * 365 * 3).toISOString().split('T')[0],
                           validUntilFormatted: '3 Years from Issue',
                           expiryDate: new Date(Date.now() + 86400000 * 365 * 3).toISOString().split('T')[0],
-                          ceoName: 'Pushpak Wani',
-                          ceo: 'Pushpak Wani',
-                          directorName: 'Dr. Neha Kulkarni',
-                          director: 'Dr. Neha Kulkarni',
+                          ceoName: showScoreModal.ceoName || '',
+                          ceo: showScoreModal.ceo || '',
+                          directorName: showScoreModal.directorName || '',
+                          director: showScoreModal.director || '',
                         });
                       }}
                       className="flex-1 py-3 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-1.5 cursor-pointer"

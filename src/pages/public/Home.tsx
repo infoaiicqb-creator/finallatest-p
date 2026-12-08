@@ -55,39 +55,60 @@ export const Home: React.FC = () => {
     exams: 0,
     satisfaction: 0,
   });
+  const [partners, setPartners] = useState<any[]>([]);
   const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const targets = {
-      professionals: 150000,
-      countries: 40,
-      certifications: 75,
-      exams: 100000,
-      satisfaction: 99,
-    };
-    const duration = 1400;
-    const start = performance.now();
     let rafId = 0;
+    let active = true;
 
-    const tick = (now: number) => {
-      const elapsed = now - start;
-      const progress = Math.min(1, elapsed / duration);
-      // Cubic ease-out for silky smooth deceleration
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setStatCounts({
-        professionals: Math.round(targets.professionals * eased),
-        countries: Math.round(targets.countries * eased),
-        certifications: Math.round(targets.certifications * eased),
-        exams: Math.round(targets.exams * eased),
-        satisfaction: Math.round(targets.satisfaction * eased),
-      });
-      if (progress < 1) {
+    api
+      .getSiteConfig()
+      .then((res) => {
+        if (!active || !res?.success || !res.stats) return;
+        const targets = {
+          professionals: Number(res.stats.certifiedProfessionals ?? 0),
+          countries: Number(res.stats.countriesCount ?? 0),
+          certifications: Number(res.stats.activeCertifications ?? 0),
+          exams: Number(res.stats.examsDelivered ?? 0),
+          satisfaction: Number(res.stats.satisfactionRate ?? 0),
+        };
+        const duration = 1200;
+        const start = performance.now();
+
+        const tick = (now: number) => {
+          const elapsed = now - start;
+          const progress = Math.min(1, elapsed / duration);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          setStatCounts({
+            professionals: Math.round(targets.professionals * eased),
+            countries: Math.round(targets.countries * eased),
+            certifications: Math.round(targets.certifications * eased),
+            exams: Math.round(targets.exams * eased),
+            satisfaction: Math.round(targets.satisfaction * eased),
+          });
+          if (progress < 1) {
+            rafId = requestAnimationFrame(tick);
+          }
+        };
+
         rafId = requestAnimationFrame(tick);
-      }
-    };
+      })
+      .catch(() => {});
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    api
+      .getPublicPartners()
+      .then((res) => {
+        if (active && res?.success && Array.isArray(res.partners)) {
+          setPartners(res.partners);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const handleMobileQuickVerify = (e: React.FormEvent) => {
@@ -218,10 +239,10 @@ export const Home: React.FC = () => {
           {/* Overlapping 3-Column White Stats Card */}
           <div className="px-4 -mt-4 relative z-20">
             <div className="bg-white rounded-2xl shadow-[0_12px_32px_rgba(6,19,43,0.32)] border border-slate-100 py-3.5 px-1.5 grid grid-cols-3 divide-x divide-slate-200 text-center">
-              {/* Stat 1: 50K+ */}
+              {/* Stat 1: DB count */}
               <div className="px-1.5 flex flex-col items-center justify-start">
                 <Users className="w-6 h-6 text-[#F47716] mb-1" strokeWidth={2.2} />
-                <p className="text-[17px] font-extrabold text-[#0B1B36] leading-tight">50K+</p>
+                <p className="text-[17px] font-extrabold text-[#0B1B36] leading-tight">{statCounts.professionals.toLocaleString()}</p>
                 <p className="text-[10.5px] font-medium text-slate-600 leading-tight mt-0.5">
                   Certified
                   <br />
@@ -229,10 +250,10 @@ export const Home: React.FC = () => {
                 </p>
               </div>
 
-              {/* Stat 2: 40+ */}
+              {/* Stat 2: DB countries */}
               <div className="px-1.5 flex flex-col items-center justify-start">
                 <Globe2 className="w-6 h-6 text-[#F47716] mb-1" strokeWidth={2.1} />
-                <p className="text-[17px] font-extrabold text-[#0B1B36] leading-tight">40+</p>
+                <p className="text-[17px] font-extrabold text-[#0B1B36] leading-tight">{statCounts.countries}+</p>
                 <p className="text-[10.5px] font-medium text-slate-600 leading-tight mt-0.5">
                   Countries
                 </p>
@@ -962,43 +983,15 @@ export const Home: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 pt-1">
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <WiproLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <CapgeminiLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <InfosysLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <TelusLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <DnbLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <IrisSoftwareLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <TcsLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <CognizantLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <AccentureLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <HclTechLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <MicrosoftLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
-            <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14">
-              <AwsLogo className="h-6 w-auto max-w-full object-contain" />
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+            {partners.map((p) => (
+              <div
+                key={p.id || p.name}
+                className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14 text-center"
+              >
+                <span className="text-xs font-bold text-[#10264B] truncate px-1">{p.name || p.companyName}</span>
+              </div>
+            ))}
           </div>
         </section>
       </div>
@@ -1045,54 +1038,15 @@ export const Home: React.FC = () => {
             </h2>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-6 items-center justify-items-center">
-            {/* 1. Wipro */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <WiproLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 2. Capgemini */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <CapgeminiLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 3. Infosys */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <InfosysLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 4. TELUS */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <TelusLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 5. DNB */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <DnbLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 6. AWS */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <AwsLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 7. Iris Software */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <IrisSoftwareLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 8. TCS */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <TcsLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 9. Cognizant */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <CognizantLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 10. Accenture */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <AccentureLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 11. HCLTech */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <HclTechLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
-            {/* 12. Microsoft */}
-            <div className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 group">
-              <MicrosoftLogo className="h-8 w-auto max-w-[130px] object-contain transition-transform group-hover:scale-105" />
-            </div>
+            {partners.map((p) => (
+              <div
+                key={p.id || p.name}
+                className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex flex-col items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 text-center"
+              >
+                <span className="text-xs font-bold text-[#10264B] line-clamp-1">{p.name || p.companyName}</span>
+                {p.country && <span className="text-[10px] text-gray-400 mt-0.5">{p.country}</span>}
+              </div>
+            ))}
           </div>
         </div>
       </section>

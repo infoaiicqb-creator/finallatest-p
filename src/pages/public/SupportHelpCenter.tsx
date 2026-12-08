@@ -1,5 +1,6 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { api } from '../../services/api';
 import {
   Headphones,
   Search,
@@ -20,55 +21,43 @@ import {
 } from 'lucide-react';
 
 interface FaqItem {
-  category: 'Registration' | 'Examination' | 'Certification' | 'Account';
+  id?: string;
+  category: string;
   q: string;
   a: string;
 }
 
-const ALL_FAQS: FaqItem[] = [
-  {
-    category: 'Registration',
-    q: 'How do I register and enroll for a certification?',
-    a: 'Browse the Certifications catalogue, select your desired program, click "Enroll Now", and complete the secure payment. Your candidate account will immediately reflect the active enrollment.',
-  },
-  {
-    category: 'Examination',
-    q: 'How does the online proctored exam work?',
-    a: 'Once enrolled, navigate to "My Exams" in your Candidate Portal and choose an available exam window. When your slot opens, click "Join Exam" to enter the secure browser-based testing environment with live timer countdown and automated evaluation.',
-  },
-  {
-    category: 'Certification',
-    q: 'How and when do I receive my certificate?',
-    a: 'Examinations scoring 70% or higher pass automatically. Your official AIICQB Professional Certificate—complete with a unique Certificate ID and verifiable QR code—is issued immediately in your Candidate Portal for PDF download and sharing.',
-  },
-  {
-    category: 'Examination',
-    q: 'What is the retake policy if I score below 70%?',
-    a: 'Candidates who score below the 70% passing threshold can review their domain performance breakdown and schedule a retake directly from "My Exams" after the recommended 48-hour preparation window.',
-  },
-  {
-    category: 'Certification',
-    q: 'Can employers verify my certificate without an account?',
-    a: 'Yes. Employers and institutions can visit the public Certificate Verification Registry (/verify), enter your unique Certificate ID or Candidate ID, or scan the QR code on your certificate to instantly confirm authenticity and active standing.',
-  },
-  {
-    category: 'Account',
-    q: 'How do I update my candidate profile or reset my password?',
-    a: 'Sign in to your Candidate Portal and open "Profile" or "Settings" to update your contact details or change your password. If you cannot sign in, use the "Forgot Password" option on the Login page for instant email recovery.',
-  },
-  {
-    category: 'Registration',
-    q: 'What payment methods are accepted for exam enrollment?',
-    a: 'AIICQB accepts major credit/debit cards, UPI, net banking, and international payment methods through our encrypted checkout gateway, with automated payment receipts generated in your portal.',
-  },
-];
-
 export const SupportHelpCenter: React.FC = () => {
+  const [faqs, setFaqs] = useState<FaqItem[]>([]);
+  const [supportConfig, setSupportConfig] = useState<{
+    supportPhone?: string;
+    supportWhatsApp?: string;
+    supportEmail?: string;
+  }>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [showAllFaqs, setShowAllFaqs] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const faqSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api
+      .getFaqs()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.faqs)) {
+          setFaqs(res.faqs);
+        }
+      })
+      .catch(() => {});
+    api
+      .getSiteConfig()
+      .then((res) => {
+        if (res?.success && res.company) {
+          setSupportConfig(res.company);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const scrollToFaqs = () => {
     faqSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -91,7 +80,7 @@ export const SupportHelpCenter: React.FC = () => {
     scrollToFaqs();
   };
 
-  const filteredFaqs = ALL_FAQS.filter((item) => {
+  const filteredFaqs = faqs.filter((item) => {
     if (activeCategory && item.category !== activeCategory) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
@@ -506,7 +495,7 @@ export const SupportHelpCenter: React.FC = () => {
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-500">Phone Support</p>
                     <p className="text-sm sm:text-[15px] font-black text-[#0B1B36] truncate">
-                      +49 30 6543 2100
+                      {supportConfig.supportPhone || supportConfig.supportEmail || 'See Contact Center'}
                     </p>
                     <p className="text-[11px] text-slate-500">
                       Mon – Fri, 9:00 AM – 6:00 PM (CET)
@@ -518,8 +507,8 @@ export const SupportHelpCenter: React.FC = () => {
 
               {/* WhatsApp Support */}
               <a
-                href="https://wa.me/4915234567890"
-                target="_blank"
+                href={supportConfig.supportWhatsApp ? `https://wa.me/${supportConfig.supportWhatsApp.replace(/[^0-9]/g, '')}` : '/contact'}
+                target={supportConfig.supportWhatsApp ? '_blank' : undefined}
                 rel="noopener noreferrer"
                 className="group flex items-center justify-between gap-3 bg-white hover:bg-orange-50/60 text-[#0B1B36] rounded-xl p-3.5 sm:p-4 shadow-md transition-all hover:-translate-y-0.5"
               >
@@ -530,7 +519,7 @@ export const SupportHelpCenter: React.FC = () => {
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-500">WhatsApp Support</p>
                     <p className="text-sm sm:text-[15px] font-black text-[#0B1B36] truncate">
-                      +49 152 3456 7890
+                      {supportConfig.supportWhatsApp || supportConfig.supportEmail || 'Support Desk'}
                     </p>
                     <p className="text-[11px] text-slate-500">Quick assistance via WhatsApp</p>
                   </div>

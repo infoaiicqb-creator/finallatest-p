@@ -155,19 +155,17 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
     }
   };
 
-  // DYNAMIC CERTIFICATE FIELDS:
-  // 1. Candidate Name: ALWAYS display the name officially allocated to this specific certificate
+  // DYNAMIC CERTIFICATE FIELDS (strictly sourced from database / certificate record):
   const candidateName = (
     certificate.candidateName &&
       certificate.candidateName.trim() !== '' &&
-      certificate.candidateName !== 'Henry Thomas' &&
       certificate.candidateName !== 'Candidate'
       ? certificate.candidateName
-      : (user?.fullName || candidate?.fullName || 'Certified Candidate')
+      : (user?.fullName || candidate?.fullName || '')
   ).trim().toUpperCase();
 
-  // 2. Certificate Specialization / Title (strip brand prefix & any leading hyphen/dash)
-  const rawCertName = certificate.certificationName || 'Certified AI Practitioner';
+  // 2. Certificate Specialization / Title
+  const rawCertName = certificate.certificationName || '';
   const cleanQualificationTitle = (
     rawCertName
       .replace(/^(AIICQB|AICQB)[\s\-–—:|]*/i, '')
@@ -177,22 +175,20 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
   ).toUpperCase();
 
   // 3. Date of Issue
-  const issueDateText =
-    certificate.issueDateFormatted || certificate.issueDate || '17 Nov 2026';
+  const issueDateText = certificate.issueDateFormatted || certificate.issueDate || '';
 
   // 4. Valid Till
-  const validUntilText =
-    certificate.validUntilFormatted || certificate.validUntil || '17 Nov 2029';
+  const validUntilText = certificate.validUntilFormatted || certificate.validUntil || '';
 
   // 5. Certificate ID
-  const certificateIdText =
-    certificate.certificateNo || certificate.id || 'AIICQB-PW-2026-000152';
+  const certificateIdText = certificate.certificateNo || certificate.id || '';
 
   // 6. Signatory Name
   const signatoryName =
     certificate.issuer?.authorizedSignatory ||
     certificate.issuer?.ceo ||
-    'Pushpak Wani';
+    certificate.ceoName ||
+    '';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-3 overflow-hidden">

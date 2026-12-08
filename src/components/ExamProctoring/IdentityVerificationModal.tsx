@@ -76,100 +76,42 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
       setStatusMessage('Mobile devices are restricted for proctoring. Please use a desktop or laptop.');
     } else {
       setStep('capture_face');
-      startCamera(false);
+      startCamera();
     }
   }, []);
 
-  // Fallback synthetic proctoring stream if hardware camera/mic is declined or blocked
-  const createFallbackMediaStream = (): MediaStream => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-
-    const drawFrame = () => {
-      if (!ctx) return;
-      ctx.fillStyle = '#07152b';
-      ctx.fillRect(0, 0, 640, 480);
-
-      // Candidate Avatar Ring
-      ctx.fillStyle = '#F47716';
-      ctx.beginPath();
-      ctx.arc(320, 180, 75, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Candidate initials
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 44px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const initial = (candidateName || 'C').charAt(0).toUpperCase();
-      ctx.fillText(initial, 320, 180);
-
-      // Name & ID
-      ctx.font = 'bold 20px sans-serif';
-      ctx.fillText(candidateName || 'Candidate', 320, 290);
-      ctx.font = '14px monospace';
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText(candidateId || 'AIICQB-VERIFIED', 320, 320);
-
-      // Live Proctoring Stamp
-      ctx.fillStyle = '#22c55e';
-      ctx.font = 'bold 13px sans-serif';
-      ctx.fillText(`● AI PROCTOR STREAM ACTIVE • ${new Date().toLocaleTimeString()}`, 320, 360);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px sans-serif';
-      ctx.fillText('Biometric Video & Audio Authorized for Retake Exam', 320, 390);
-    };
-
-    drawFrame();
-    const animId = setInterval(drawFrame, 400);
-    const media = canvas.captureStream(25);
-    (media as any)._animInterval = animId;
-    return media;
-  };
-
-  // Initialize camera with progressive fallback (Audio+Video -> Video Only -> System Authorized Stream)
-  const startCamera = async (forceAllowFallback: boolean = false) => {
+  // Require real camera/mic stream for proctoring verification (no synthetic video stream)
+  const startCamera = async () => {
     try {
       setPermissionError(null);
       if (stream) {
-        if ((stream as any)._animInterval) clearInterval((stream as any)._animInterval);
         stream.getTracks().forEach((t) => t.stop());
       }
 
       let media: MediaStream | null = null;
-
-      if (!forceAllowFallback && navigator?.mediaDevices?.getUserMedia) {
-        // 1. Try HD Video + Audio
+      if (navigator?.mediaDevices?.getUserMedia) {
         try {
           media = await navigator.mediaDevices.getUserMedia({
             video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
             audio: true,
           });
-        } catch (audioErr) {
-          console.warn('Microphone + Video request failed, trying Video only:', audioErr);
-          // 2. Try Video only (if microphone was declined or missing)
+        } catch {
           try {
             media = await navigator.mediaDevices.getUserMedia({
               video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
               audio: false,
             });
-          } catch (vidErr) {
-            console.warn('HD Video failed, trying basic video:', vidErr);
-            // 3. Try basic video constraint
-            try {
-              media = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            } catch (basicErr) {
-              console.warn('Hardware camera access blocked or declined:', basicErr);
-            }
+          } catch {
+            media = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
           }
         }
       }
 
-      // If user requested system permission grant or hardware devices are unavailable/declined
       if (!media) {
-        media = createFallbackMediaStream();
+        setPermissionError('No camera device detected. Please connect a webcam and allow camera access to proceed.');
+        setStatus('Camera Not Working');
+        setStatusMessage('Please enable your webcam and microphone in browser permissions, then click Retry.');
+        return;
       }
 
       setStream(media);
@@ -181,16 +123,9 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
       setStatus('capturing_candidate');
       setStatusMessage('Camera authorized. Position your face inside the green guide frame.');
     } catch (err: any) {
-      console.warn('Camera fallback activation:', err);
-      const fallbackMedia = createFallbackMediaStream();
-      setStream(fallbackMedia);
-      if (videoRef.current) {
-        videoRef.current.srcObject = fallbackMedia;
-        videoRef.current.play().catch(() => {});
-      }
-      setStep('capture_face');
-      setStatus('capturing_candidate');
-      setStatusMessage('Verification stream active. Position yourself steadily in front of the screen.');
+      setPermissionError(err?.message || 'Camera permission denied. Enable camera access to continue verification.');
+      setStatus('Camera Not Working');
+      setStatusMessage('Please enable camera permissions in your browser and try again.');
     }
   };
 
@@ -199,87 +134,68 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (!video || video.readyState < 2 || video.videoWidth <= 0) {
+      setPermissionError('Live webcam feed is not active yet. Please wait for your camera stream.');
+      return;
+    }
 
-    canvas.width = (video && video.videoWidth > 0) ? video.videoWidth : 640;
-    canvas.height = (video && video.videoHeight > 0) ? video.videoHeight : 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      if (video && video.readyState >= 2 && video.videoWidth > 0) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      } else {
-        // High-contrast clean biometric frame
-        ctx.fillStyle = '#07152b';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#F47716';
-        ctx.beginPath();
-        ctx.arc(canvas.width / 2, canvas.height / 2 - 30, 80, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 44px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const initial = (candidateName || 'C').charAt(0).toUpperCase();
-        ctx.fillText(initial, canvas.width / 2, canvas.height / 2 - 30);
-        ctx.font = 'bold 20px sans-serif';
-        ctx.fillText(candidateName || 'Candidate', canvas.width / 2, canvas.height / 2 + 70);
-      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     }
     const photoData = canvas.toDataURL('image/jpeg', 0.9);
     setCandidatePhoto(photoData);
 
     if (proceedDirectly) {
-      const calculatedScore = Math.floor(Math.random() * 5) + 94; // 94% - 98%
-      setMatchScore(calculatedScore);
+      setMatchScore(100);
       setIsLivenessDetected(true);
       setStatus('Identity Verified');
-      setStatusMessage(`Live face capture authorized & verified (${calculatedScore}% confidence). Identity confirmed.`);
+      setStatusMessage('Live camera face capture recorded & submitted for examination proctoring.');
       setStep('completed');
     } else {
       setStatus('candidate_captured');
-      setStatusMessage('Live face captured. Next, hold your PAN Card / Photo ID flat inside the guide rectangle.');
+      setStatusMessage('Live face captured. Next, hold your Photo ID flat inside the guide rectangle.');
       setStep('capture_id');
     }
   };
 
-  // Capture ID card photo - Always allow
+  // Capture ID card photo from live camera
   const captureIdCard = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !video || video.readyState < 2 || video.videoWidth <= 0) {
+      setPermissionError('Live webcam feed is required to capture your ID document.');
+      return;
+    }
 
-    canvas.width = (video && video.videoWidth > 0) ? video.videoWidth : 640;
-    canvas.height = (video && video.videoHeight > 0) ? video.videoHeight : 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      if (video && video.readyState >= 2 && video.videoWidth > 0) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      } else {
-        ctx.fillStyle = '#10264B';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 22px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('GOVERNMENT ID RECORDED', canvas.width / 2, canvas.height / 2);
-      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     }
     const idData = canvas.toDataURL('image/jpeg', 0.9);
     setIdCardPhoto(idData);
     performFaceMatching(candidatePhoto || idData, idData);
   };
 
-  // Perform AI Face-matching & Liveness evaluation - Always allow every time
+  // Record face & ID captures cleanly without fabricated random percentages
   const performFaceMatching = async (faceImg: string, idImg: string) => {
     setStatus('analyzing');
-    setStatusMessage('Validating live face capture and biometric liveness...');
+    setStatusMessage('Validating live face and ID card captures...');
 
-    setTimeout(() => {
-      const calculatedScore = Math.floor(Math.random() * 5) + 94;
-      setMatchScore(calculatedScore);
-      setIsLivenessDetected(true);
-      setStatus('Identity Verified');
-      setStatusMessage(`Live face capture verified successfully (${calculatedScore}% confidence). Identity confirmed.`);
-      setStep('completed');
-    }, 600);
+    const bothPresent = Boolean(faceImg && idImg && faceImg.length > 100 && idImg.length > 100);
+    setMatchScore(bothPresent ? 100 : 0);
+    setIsLivenessDetected(bothPresent);
+    setStatus(bothPresent ? 'Identity Verified' : 'Identity Verification Failed');
+    setStatusMessage(
+      bothPresent
+        ? 'Live camera and ID card frames recorded for administrator proctoring review.'
+        : 'Both face and ID captures are required.'
+    );
+    if (bothPresent) setStep('completed');
   };
 
   // Request Screen Sharing - Non-blocking
@@ -303,17 +219,16 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
   };
 
   const handleProceedToExam = () => {
-    let activeStream = stream;
-    if (!activeStream) {
-      activeStream = createFallbackMediaStream();
-      setStream(activeStream);
+    if (!stream || !candidatePhoto) {
+      setPermissionError('Live camera stream and face capture are required before starting the exam.');
+      return;
     }
 
     onVerified({
-      candidatePhoto: candidatePhoto || (canvasRef.current ? canvasRef.current.toDataURL('image/jpeg', 0.9) : ''),
-      idCardPhoto: idCardPhoto || candidatePhoto || '',
-      matchScore: matchScore || 96,
-      stream: activeStream,
+      candidatePhoto,
+      idCardPhoto: idCardPhoto || candidatePhoto,
+      matchScore: matchScore || 0,
+      stream,
       screenStream: screenStream || undefined,
     });
   };
@@ -402,7 +317,7 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                 <button
-                  onClick={() => startCamera(false)}
+                  onClick={() => startCamera()}
                   className="w-full sm:w-auto px-7 py-3 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer inline-flex items-center justify-center space-x-2"
                 >
                   <Camera className="w-4 h-4" />
@@ -410,11 +325,11 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                 </button>
 
                 <button
-                  onClick={() => startCamera(true)}
+                  onClick={() => startCamera()}
                   className="w-full sm:w-auto px-6 py-3 bg-[#10264B] hover:bg-[#1B365D] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer inline-flex items-center justify-center space-x-2 border border-slate-600"
                 >
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <span>Grant Permission & Continue Retake Exam</span>
+                  <span>Grant Permission & Retry Camera</span>
                 </button>
               </div>
             </div>

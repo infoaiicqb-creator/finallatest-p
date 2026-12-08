@@ -8,6 +8,7 @@ import { CertificateModal } from '../../components/CertificateModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import { formatInr, getInrPrice, getUsdPrice } from '../../utils/currency';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 import {
   ExamLevelKey,
   canonicalLevelName,
@@ -153,7 +154,29 @@ export const CandidateCertifications: React.FC = () => {
         const freshEnrolledRaw = Array.isArray((statusRes as any).enrolledExamIds)
           ? (statusRes as any).enrolledExamIds
           : (Array.isArray(statusRes.enrolledCertIds) ? statusRes.enrolledCertIds : []);
-        const freshEnrolled = freshEnrolledRaw.filter((id: string) => !freshCompleted.includes(id));
+        let combinedExamEnrollments = Array.isArray((statusRes as any).examEnrollments) ? [...(statusRes as any).examEnrollments] : [];
+        const extraEnrolledIds = [...freshEnrolledRaw];
+
+        if (combinedExamEnrollments.length === 0 && (user?.uid || user?.email)) {
+          const fsEnrollments = await fetchCandidateEnrollmentsFromClientFirestore(
+            user?.uid,
+            user?.email,
+            candidate?.candidateId || (user as any)?.candidateId
+          );
+          if (fsEnrollments.length > 0) {
+            combinedExamEnrollments = fsEnrollments;
+            fsEnrollments.forEach((ee: any) => {
+              const pSt = String(ee?.paymentStatus || '').toUpperCase();
+              const eSt = String(ee?.examStatus || '').toUpperCase();
+              if ((pSt === 'PAID' || pSt === 'SUCCESS') && eSt !== 'COMPLETED') {
+                if (ee.examId) extraEnrolledIds.push(ee.examId);
+                if (ee.examCode) extraEnrolledIds.push(ee.examCode);
+              }
+            });
+          }
+        }
+
+        const freshEnrolled = Array.from(new Set(extraEnrolledIds)).filter((id: string) => !freshCompleted.includes(id));
         setEnrolledCertIds(freshEnrolled);
         setCompletedCertIds(freshCompleted);
         if (Array.isArray(statusRes.enrollments)) {
@@ -162,8 +185,8 @@ export const CandidateCertifications: React.FC = () => {
             localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
           } catch (_) { }
         }
-        if (Array.isArray((statusRes as any).examEnrollments)) {
-          setExamEnrollments((statusRes as any).examEnrollments);
+        if (combinedExamEnrollments.length > 0 || Array.isArray((statusRes as any).examEnrollments)) {
+          setExamEnrollments(combinedExamEnrollments);
         }
         if (Array.isArray((statusRes as any).pendingExamIds)) {
           setPendingCertIds((statusRes as any).pendingExamIds);
@@ -777,37 +800,31 @@ export const CandidateCertifications: React.FC = () => {
                   {/* Dynamic Action Button depending on Candidate Status for THIS Level */}
                   <div className="w-full sm:w-auto">
                     {completed ? (
-                      <button
-                        onClick={() => {
-                          const loggedName = user?.fullName || candidate?.fullName || 'Candidate';
-                          const loggedId = user?.candidateId || candidate?.candidateId || 'AICQB-CAND';
-                          const targetCert = matchedCertificate || {
-                            id: `cert_view_${examId}`,
-                            certificateNo: `AICQB-${displayExamCode.replace(/[^A-Z0-9]/g, '')}-2026-001248`,
-                            candidateName: loggedName,
-                            candidateId: loggedId,
-                            certificationId: cert.id,
-                            certificationName: cert.name,
-                            certificationCode: displayExamCode,
-                            credentialLevel: displayLevelName,
-                            grade: 'Grade A+ (Distinction)',
-                            score: 90,
-                            status: 'Issued',
-                            issueDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-                            validUntilFormatted: new Date(Date.now() + 86400000 * 365 * 3).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-                            verificationUrl: `${window.location.origin}/verify?id=${encodeURIComponent(`AICQB-${displayExamCode.replace(/[^A-Z0-9]/g, '')}-2026-001248`)}`,
-                          };
-                          setSelectedCertificateModal({
-                            ...targetCert,
-                            candidateName: loggedName || targetCert.candidateName,
-                            candidateId: loggedId || targetCert.candidateId,
-                          } as any);
-                        }}
-                        className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center space-x-1 cursor-pointer"
-                      >
-                        <FileCheck2 className="w-3.5 h-3.5" />
-                        <span>View Certificate &gt;</span>
-                      </button>
+                      matchedCertificate ? (
+                        <button
+                          onClick={() => {
+                            const loggedName = user?.fullName || candidate?.fullName || '';
+                            const loggedId = user?.candidateId || candidate?.candidateId || '';
+                            setSelectedCertificateModal({
+                              ...matchedCertificate,
+                              candidateName: loggedName || matchedCertificate.candidateName,
+                              candidateId: loggedId || matchedCertificate.candidateId,
+                            } as any);
+                          }}
+                          className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center space-x-1 cursor-pointer"
+                        >
+                          <FileCheck2 className="w-3.5 h-3.5" />
+                          <span>View Certificate &gt;</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => navigate('/portal/certificates')}
+                          className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center space-x-1 cursor-pointer"
+                        >
+                          <FileCheck2 className="w-3.5 h-3.5" />
+                          <span>View Result &gt;</span>
+                        </button>
+                      )
                     ) : enrolled ? (
                       <button
                         onClick={() => {

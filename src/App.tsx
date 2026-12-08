@@ -191,13 +191,12 @@ const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children
             Super Administrator privilege is required to access the 13 platform management modules.
           </p>
           <button
-            onClick={async () => {
-              await login({ email: 'admin@aicqb.org', password: 'Admin@123456' });
-              window.location.href = '/admin/dashboard';
+            onClick={() => {
+              window.location.href = '/login?role=admin&redirect=%2Fadmin%2Fdashboard';
             }}
             className="w-full py-3.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-extrabold text-xs rounded-xl shadow-lg hover:shadow-orange-500/25 transition-all cursor-pointer"
           >
-            Switch to Super Admin Account
+            Sign In With Administrator Account
           </button>
           <div className="pt-2">
             <a href="/portal/dashboard" className="text-xs font-semibold text-slate-500 hover:text-[#10264B] underline">

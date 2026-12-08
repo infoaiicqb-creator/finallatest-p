@@ -254,7 +254,9 @@ export const CandidateProfile: React.FC = () => {
 
               <div className="space-y-1">
                 <span className="text-gray-400 block font-medium">Gender</span>
-                <span className="font-bold text-[#10264B] text-sm sm:text-base">{gender || 'Male'}</span>
+                <span className="font-bold text-[#10264B] text-sm sm:text-base">
+                  {gender || <span className="text-gray-400 italic font-normal">Not provided</span>}
+                </span>
               </div>
 
               <div className="space-y-1">
@@ -266,7 +268,9 @@ export const CandidateProfile: React.FC = () => {
 
               <div className="space-y-1">
                 <span className="text-gray-400 block font-medium">Country</span>
-                <span className="font-bold text-[#10264B] text-sm sm:text-base">{country || 'India'}</span>
+                <span className="font-bold text-[#10264B] text-sm sm:text-base">
+                  {country || <span className="text-gray-400 italic font-normal">Not provided</span>}
+                </span>
               </div>
 
               <div className="space-y-1">

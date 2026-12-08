@@ -503,28 +503,36 @@ export const CandidateDashboard: React.FC = () => {
               <div className="flex flex-col sm:flex-row items-center gap-6">
                 {/* Circular Progress Badge */}
                 <div className="relative w-28 h-28 flex items-center justify-center flex-shrink-0">
-                  <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                    <path
-                      className="text-gray-100"
-                      strokeWidth="3.5"
-                      stroke="currentColor"
-                      fill="none"
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    />
-                    <path
-                      className="text-[#F47716]"
-                      strokeDasharray="50, 100"
-                      strokeWidth="3.5"
-                      strokeLinecap="round"
-                      stroke="currentColor"
-                      fill="none"
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                    />
-                  </svg>
-                  <div className="absolute text-center">
-                    <span className="text-xl font-black text-[#10264B] block leading-none">50%</span>
-                    <span className="text-[9px] text-gray-400 font-semibold uppercase">Exam Ready</span>
-                  </div>
+                  {(() => {
+                    const totalTracked = Math.max(1, upcomingExams.length + activeCertificates.length);
+                    const readinessPct = Math.min(100, Math.round((activeCertificates.length / totalTracked) * 100));
+                    return (
+                      <>
+                        <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+                          <path
+                            className="text-gray-100"
+                            strokeWidth="3.5"
+                            stroke="currentColor"
+                            fill="none"
+                            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                          />
+                          <path
+                            className="text-[#F47716]"
+                            strokeDasharray={`${readinessPct}, 100`}
+                            strokeWidth="3.5"
+                            strokeLinecap="round"
+                            stroke="currentColor"
+                            fill="none"
+                            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                          />
+                        </svg>
+                        <div className="absolute text-center">
+                          <span className="text-xl font-black text-[#10264B] block leading-none">{readinessPct}%</span>
+                          <span className="text-[9px] text-gray-400 font-semibold uppercase">Completed</span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Details & Stage Steps */}
@@ -660,10 +668,10 @@ export const CandidateDashboard: React.FC = () => {
                     {/* Date Box */}
                     <div className="w-16 h-16 rounded-xl bg-orange-50 border border-orange-200 text-center flex flex-col items-center justify-center flex-shrink-0">
                       <span className="text-xl font-black text-[#F47716] leading-none">
-                        {upcomingExams[0]?.scheduledDateDay || (upcomingExams[0]?.scheduledDate ? new Date(upcomingExams[0].scheduledDate).getDate() : '16')}
+                        {upcomingExams[0]?.scheduledDateDay || (upcomingExams[0]?.scheduledDate ? new Date(upcomingExams[0].scheduledDate).getDate() : '24/7')}
                       </span>
                       <span className="text-[10px] font-bold text-gray-600 uppercase mt-0.5">
-                        {upcomingExams[0]?.scheduledDateMonth || (upcomingExams[0]?.scheduledDate ? new Date(upcomingExams[0].scheduledDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'Nov 2026')}
+                        {upcomingExams[0]?.scheduledDateMonth || (upcomingExams[0]?.scheduledDate ? new Date(upcomingExams[0].scheduledDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'LIVE')}
                       </span>
                     </div>
 
@@ -678,7 +686,7 @@ export const CandidateDashboard: React.FC = () => {
                       </div>
                       <div className="flex items-center space-x-1 text-xs text-gray-500">
                         <Clock className="w-3.5 h-3.5 text-gray-400" />
-                        <span>{upcomingExams[0]?.scheduledTime && !upcomingExams[0].scheduledTime.includes('Retake Window Open') ? upcomingExams[0].scheduledTime : '10:00 AM – 11:30 AM (IST)'}</span>
+                        <span>{upcomingExams[0]?.scheduledTime && !upcomingExams[0].scheduledTime.includes('Retake Window Open') ? upcomingExams[0].scheduledTime : 'Available Now • Online Proctored'}</span>
                       </div>
                       <span className="inline-block text-[11px] text-[#F47716] font-mono font-semibold">
                         {upcomingExams[0]?.certificationCode}
@@ -756,7 +764,7 @@ export const CandidateDashboard: React.FC = () => {
                             ...cert,
                             candidateName: cert.candidateName || displayName,
                             candidateId: cert.candidateId || candidateId,
-                            grade: cert.grade || 'Grade A+ (Distinction)',
+                            grade: cert.grade || '',
                           })
                         }
                         className="px-3.5 py-1.5 bg-[#10264B] text-white rounded text-xs font-semibold hover:bg-[#1E3A6E] cursor-pointer"

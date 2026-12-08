@@ -4,6 +4,7 @@ import { api, clearApiCache } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_USD_TO_INR_RATE, convertUsdToInr, formatUsd } from '../utils/currency';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
+import { syncVerifiedPaymentToClientFirestore } from '../utils/firestoreEnrollmentSync';
 import {
   CheckCircle2,
   X,
@@ -124,14 +125,14 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   const effectiveCurrency = isIndia ? 'INR' : 'USD';
   const isTestMode = DEFAULT_RAZORPAY_TEMP_KEY.startsWith('rzp_test_');
 
-  const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
-  const candidateEmail = user?.email || candidate?.email || 'candidate@aiicqb.org';
+  const candidateName = user?.fullName || candidate?.fullName || '';
+  const candidateEmail = user?.email || candidate?.email || '';
   const rawPhone =
     (candidate as any)?.phoneNumber ||
     (user as any)?.phoneNumber ||
     (user as any)?.mobileNumber ||
     '';
-  const cleanPhone = String(rawPhone).replace(/\D/g, '').slice(-10) || '9876543210';
+  const cleanPhone = String(rawPhone).replace(/\D/g, '').slice(-10);
 
   const [status, setStatus] = useState<'launching' | 'open' | 'verifying' | 'success' | 'error' | 'already_enrolled'>('launching');
   const [error, setError] = useState('');
@@ -163,6 +164,8 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   const handleVerificationSuccess = (resData: any) => {
     paymentCompletedRef.current = true;
     clearApiCache();
+    // Mirror server-verified payment & enrollment documents directly to Firestore Web SDK cleanly in background
+    syncVerifiedPaymentToClientFirestore({ success: true, ...resData }).catch(() => { });
 
     // Ensure a concrete level-scoped schedule object is always available immediately (no refresh needed)
     const targetLevel = canonicalLevelName(certificationLevel);
@@ -443,7 +446,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         prefill: {
           name: candidateName,
           email: candidateEmail,
-          contact: isIndia ? `91${cleanPhone}` : cleanPhone,
+          ...(cleanPhone ? { contact: isIndia ? `91${cleanPhone}` : cleanPhone } : {}),
         },
         notes: {
           paymentId: order.paymentId,

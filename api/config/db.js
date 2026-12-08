@@ -1,7 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { syncDocToFirestore, deleteDocFromFirestore, syncCollectionToFirestore } from './firebase.js';
+import {
+  getFirebaseStatus,
+  syncDocToFirestore,
+  deleteDocFromFirestore,
+  syncCollectionToFirestore,
+  fetchCollectionFromFirestore,
+  incrementCounterInFirestore,
+} from './firebase.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,9 +28,56 @@ try {
   } catch (_) {}
 }
 
-// In-memory cache + file sync with mtime validation
+// In-memory cache + file sync with mtime validation + Firestore hydration timestamps
 const cache = {};
 const cacheMtime = {};
+const firestoreHydratedAt = {};
+const inFlightHydrations = new Map();
+
+export const ALL_DB_COLLECTIONS = [
+  'users',
+  'candidates',
+  'certifications',
+  'certification_domains',
+  'certification_levels',
+  'certification_audit_logs',
+  'examLevels',
+  'exams',
+  'questions',
+  'certificates',
+  'certificateVerification',
+  'examAttempts',
+  'examSchedules',
+  'examRegistrations',
+  'examProctoringLogs',
+  'identityVerifications',
+  'results',
+  'payments',
+  'invoices',
+  'refunds',
+  'enrollments',
+  'examEnrollments',
+  'trainingPartners',
+  'partnerInquiries',
+  'memberships',
+  'learningMaterials',
+  'announcements',
+  'supportTickets',
+  'syllabi',
+  'auditLogs',
+  'systemSettings',
+  'counters',
+  'paymentWebhookEvents',
+  'pricingPlans',
+  'careers',
+  'careerApplications',
+  'events',
+  'eventRegistrations',
+  'blogPosts',
+  'resources',
+  'faqs',
+  'otpChallenges',
+];
 
 function getFilePath(collectionName) {
   const localPath = path.join(effectiveDataDir, `${collectionName}.json`);
@@ -173,7 +227,20 @@ export const db = {
     counter.currentVal = Number(counter.currentVal || 0) + 1;
     counter.updatedAt = new Date().toISOString();
     saveCollection('counters', counters);
+    try {
+      const counter = loadCollection('counters').find(c => c && (c.id === sequenceName || c.name === sequenceName));
+      if (counter) syncDocToFirestore('counters', counter.id, counter).catch(() => {});
+    } catch (_) {}
     return counter.currentVal;
+  },
+
+  async getNextSequenceAsync(sequenceName, initialVal = 1) {
+    const fsVal = await incrementCounterInFirestore(sequenceName, initialVal);
+    if (fsVal !== null && fsVal !== undefined) {
+      this.setSequence(sequenceName, fsVal);
+      return fsVal;
+    }
+    return this.getNextSequence(sequenceName, initialVal);
   },
 
   getCurrentSequence(sequenceName) {
@@ -193,7 +260,20 @@ export const db = {
       counter.updatedAt = new Date().toISOString();
     }
     saveCollection('counters', counters);
+    try {
+      const counter = loadCollection('counters').find(c => c && (c.id === sequenceName || c.name === sequenceName));
+      if (counter) syncDocToFirestore('counters', counter.id, counter).catch(() => {});
+    } catch (_) {}
     return counter.currentVal;
+  },
+
+  async getNextSequenceAsync(sequenceName, initialVal = 1) {
+    const fsVal = await incrementCounterInFirestore(sequenceName, initialVal);
+    if (fsVal !== null && fsVal !== undefined) {
+      this.setSequence(sequenceName, fsVal);
+      return fsVal;
+    }
+    return this.getNextSequence(sequenceName, initialVal);
   },
 
   updateDoc(name, id, updates) {
@@ -224,27 +304,68 @@ export const db = {
     return true;
   },
 
-  async syncAllToFirestore() {
-    const collections = [
-      'candidates',
-      'certifications',
-      'certificates',
-      'exams',
-      'examAttempts',
-      'examSchedules',
-      'results',
-      'payments',
-      'enrollments',
-      'examEnrollments',
-      'trainingPartners',
-      'memberships',
-      'auditLogs',
-      'systemSettings',
-    ];
+  /**
+   * Hydrate a collection directly from Firebase Firestore (single source of truth).
+   * In-flight deduplication and short TTL prevent redundant round-trips while keeping
+   * Vercel containers and local runs strictly synchronized with Firestore.
+   */
+  async hydrateCollection(name, { force = false, maxAgeMs = 15000, strict = false } = {}) {
+    const fbStatus = getFirebaseStatus();
+    if (!fbStatus.isConnected) return loadCollection(name);
 
+    const now = Date.now();
+    const lastSync = firestoreHydratedAt[name] || 0;
+    if (!force && lastSync && now - lastSync < maxAgeMs && Array.isArray(cache[name])) {
+      return cache[name];
+    }
+
+    if (inFlightHydrations.has(name) && !force) {
+      return inFlightHydrations.get(name);
+    }
+
+    const promise = (async () => {
+      try {
+        const docs = await fetchCollectionFromFirestore(name, null, { strict, timeoutMs: 9000 });
+        if (Array.isArray(docs)) {
+          // Strip internal Firestore mirror marker before caching cleanly
+          const cleaned = docs.map(({ syncedToFirestoreAt, ...rest }) => rest);
+          saveCollection(name, cleaned);
+          firestoreHydratedAt[name] = Date.now();
+          return cleaned;
+        }
+        return loadCollection(name);
+      } catch (err) {
+        if (strict) throw err;
+        return loadCollection(name);
+      } finally {
+        inFlightHydrations.delete(name);
+      }
+    })();
+
+    inFlightHydrations.set(name, promise);
+    return promise;
+  },
+
+  async hydrateCollections(names = [], opts = {}) {
+    const unique = Array.from(new Set((Array.isArray(names) ? names : [names]).filter(Boolean)));
+    await Promise.all(unique.map(col => this.hydrateCollection(col, opts)));
+    return true;
+  },
+
+  invalidateCache(name) {
+    if (name) {
+      delete firestoreHydratedAt[name];
+    }
+  },
+
+  async syncAllToFirestore() {
     const results = {};
-    for (const col of collections) {
+    for (const col of ALL_DB_COLLECTIONS) {
       const items = loadCollection(col);
+      if (items.length === 0) {
+        results[col] = { success: true, count: 0, collection: col, skippedEmpty: true };
+        continue;
+      }
       const res = await syncCollectionToFirestore(col, items);
       results[col] = res;
     }

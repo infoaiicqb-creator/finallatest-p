@@ -249,6 +249,7 @@ export const api = {
   changePassword: (body: { currentPassword: string; newPassword: string; confirmPassword?: string }) =>
     request('/auth/change-password', { method: 'PUT', body: JSON.stringify(body) }),
   verifyEmail: () => request('/auth/verify-email', { method: 'POST' }),
+  revokeOtherSessions: () => request('/auth/revoke-sessions', { method: 'POST' }),
   sendOtp: (body: { email: string; fullName?: string }) => request('/auth/send-otp', { method: 'POST', body: JSON.stringify(body) }),
   verifyOtp: (body: { email: string; otp: string }) => request('/auth/verify-otp', { method: 'POST', body: JSON.stringify(body) }),
   forgotPassword: (email: string) => request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
@@ -544,5 +545,35 @@ export const api = {
   syncFirebaseCollection: (name: string) => request(`/admin/firebase/sync/${name}`, { method: 'POST' }),
   getFirebaseCollectionData: (name: string) => request(`/admin/firebase/collection-data/${name}`),
   updateFirebaseConfig: (config: any) => request('/admin/firebase/config', { method: 'POST', body: JSON.stringify(config) }),
+
+  // Database-Backed Public CMS & Site Configuration
+  getSiteConfig: () => request('/content/site-config'),
+  getPricingPlans: () => request('/content/plans'),
+  getCareers: () => request('/content/careers'),
+  applyCareer: (body: {
+    jobId?: string;
+    jobTitle: string;
+    fullName: string;
+    email: string;
+    phone?: string;
+    portfolioUrl?: string;
+    coverNote?: string;
+  }) => request('/content/careers/apply', { method: 'POST', body: JSON.stringify(body) }),
+  getEvents: () => request('/content/events'),
+  registerEvent: (body: { eventId?: string; eventTitle: string; fullName: string; email: string; organization?: string }) =>
+    request('/content/events/register', { method: 'POST', body: JSON.stringify(body) }),
+  getBlogs: () => request('/content/blogs'),
+  getResources: () => request('/content/resources'),
+  getFaqs: () => request('/content/faqs'),
+  getPublicPartners: () => request('/content/partners'),
+  applyPartner: (body: {
+    organizationName: string;
+    contactName: string;
+    email: string;
+    country?: string;
+    phone?: string;
+    message?: string;
+  }) => request('/content/partners/apply', { method: 'POST', body: JSON.stringify(body) }),
+  getPublicLearning: () => request('/content/learning'),
 };
 

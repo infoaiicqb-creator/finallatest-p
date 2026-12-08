@@ -93,29 +93,101 @@ async function verifyPassword(providedPassword, storedPassword) {
   return storedPassword === providedPassword;
 }
 
-function generateCandidateId() {
-  const existingCandidates = db.getCollection('candidates') || [];
-  const existingUsers = db.getCollection('users') || [];
-  const existingResults = db.getCollection('results') || [];
-  const existingCerts = db.getCollection('certificates') || [];
-  let maxNum = 1004700;
+const isValidCanonicalCandidateId = (id) => {
+  if (!id || typeof id !== 'string') return false;
+  const trimmed = id.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('AICQB-CAND-') || trimmed === 'AICQB-CAND' || trimmed === 'AIICQB-CANDIDATE') return false;
+  return true;
+};
 
-  const scan = item => {
-    if (item && item.candidateId) {
-      const match = String(item.candidateId).match(/(?:AIICQB|AICQB)-(\d+)/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxNum) maxNum = num;
-      }
+/**
+ * Guarantees a globally unique candidateId per user AND consistent same candidateId
+ * whenever the same email logs in across any device, browser, or auth provider.
+ */
+async function resolveOrCreateCanonicalCandidateId({ uid, email, preferredCandidateId = '' } = {}) {
+  await db.hydrateCollections(['users', 'candidates']);
+  const cleanEmail = (email || '').trim().toLowerCase();
+
+  const matchedUsers = db.find(
+    'users',
+    u => (cleanEmail && u.email?.toLowerCase() === cleanEmail) || (uid && (u.uid === uid || u.id === uid))
+  );
+  const matchedCands = db.find(
+    'candidates',
+    c => (cleanEmail && c.email?.toLowerCase() === cleanEmail) || (uid && (c.uid === uid || c.id === uid))
+  );
+
+  for (const rec of [...matchedUsers, ...matchedCands]) {
+    if (isValidCanonicalCandidateId(rec?.candidateId)) {
+      return rec.candidateId;
     }
-  };
+  }
 
-  existingCandidates.forEach(scan);
-  existingUsers.forEach(scan);
-  existingResults.forEach(scan);
-  existingCerts.forEach(scan);
+  const firestore = getFirestore();
+  if (firestore && cleanEmail) {
+    try {
+      for (const col of ['users', 'candidates']) {
+        const snap = await firestore.collection(col).where('email', '==', cleanEmail).limit(1).get();
+        if (!snap.empty) {
+          const data = snap.docs[0].data();
+          if (isValidCanonicalCandidateId(data?.candidateId)) {
+            return data.candidateId;
+          }
+        }
+      }
+    } catch (_) {}
+  }
 
-  return `AIICQB-${maxNum + 1}`;
+  const allPeople = [...(db.getCollection('users') || []), ...(db.getCollection('candidates') || [])];
+  if (isValidCanonicalCandidateId(preferredCandidateId)) {
+    const takenByDifferentEmail = allPeople.some(
+      rec =>
+        rec?.candidateId === preferredCandidateId &&
+        cleanEmail &&
+        rec.email &&
+        rec.email.toLowerCase() !== cleanEmail
+    );
+    if (!takenByDifferentEmail) {
+      return preferredCandidateId;
+    }
+  }
+
+  const usedIds = new Set(
+    [
+      ...allPeople,
+      ...(db.getCollection('results') || []),
+      ...(db.getCollection('certificates') || []),
+    ]
+      .map(item => item?.candidateId)
+      .filter(Boolean)
+  );
+
+  let maxNum = 1004700;
+  for (const id of usedIds) {
+    const match = String(id).match(/(?:AIICQB|AICQB)-(\d+)/);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num > maxNum) maxNum = num;
+    }
+  }
+
+  const currentSeq = db.getCurrentSequence('candidate_serial');
+  if (currentSeq < maxNum) {
+    db.setSequence('candidate_serial', maxNum);
+  }
+
+  let seq = await db.getNextSequenceAsync('candidate_serial', maxNum + 1);
+  let newId = `AICQB-${seq}`;
+  while (usedIds.has(newId)) {
+    seq = await db.getNextSequenceAsync('candidate_serial');
+    newId = `AICQB-${seq}`;
+  }
+  return newId;
+}
+
+async function generateCandidateId() {
+  return resolveOrCreateCanonicalCandidateId({});
 }
 
 export async function register(req, res) {
@@ -146,6 +218,7 @@ export async function register(req, res) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    await db.hydrateCollections(['users', 'candidates']);
     const existingUser = db.findOne('users', u => u.email.toLowerCase() === cleanEmail);
 
     if (existingUser) {
@@ -179,7 +252,11 @@ export async function register(req, res) {
       uid = `usr_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
     }
 
-    const candidateId = req.body.candidateId || generateCandidateId();
+    const candidateId = await resolveOrCreateCanonicalCandidateId({
+      uid,
+      email: cleanEmail,
+      preferredCandidateId: req.body.candidateId,
+    });
     const formattedPhone = phoneNumber ? `${countryCode} ${phoneNumber.trim()}` : '';
     const assignedOrg = organization || companyName || '';
     const assignedEmpId = employeeId || '';
@@ -352,10 +429,27 @@ export async function login(req, res) {
       syncDocToFirestore('users', user.uid || user.id, { ...user, ...sessionFields }),
     ]);
 
-    const candidateProfile = db.findOne(
+    await db.hydrateCollection('candidates');
+    let candidateProfile = db.findOne(
       'candidates',
       c => c.uid === user.uid || (user.email && c.email && c.email.toLowerCase() === user.email.toLowerCase())
     );
+    const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+      uid: user.uid,
+      email: user.email,
+      preferredCandidateId: user.candidateId || candidateProfile?.candidateId,
+    });
+    if (user.candidateId !== canonicalCandId) {
+      user = db.updateDoc('users', user.id || user.uid, { candidateId: canonicalCandId }) || { ...user, candidateId: canonicalCandId };
+      await syncIfServerless([syncDocToFirestore('users', user.uid || user.id, user)]);
+    }
+    if (candidateProfile && candidateProfile.candidateId !== canonicalCandId) {
+      candidateProfile = db.updateDoc('candidates', candidateProfile.id || candidateProfile.uid, { candidateId: canonicalCandId }) || {
+        ...candidateProfile,
+        candidateId: canonicalCandId,
+      };
+      await syncIfServerless([syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)]);
+    }
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
     const token = jwt.sign(
@@ -447,6 +541,7 @@ export async function syncFirebaseSession(req, res) {
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
 
+    await db.hydrateCollections(['users', 'candidates']);
     let user = db.findOne(
       'users',
       u => (uid && (u.uid === uid || u.id === uid)) || (cleanEmail && u.email?.toLowerCase() === cleanEmail)
@@ -458,17 +553,21 @@ export async function syncFirebaseSession(req, res) {
 
     const sessionId = clientSessionId || generateSessionId();
     const nowIso = new Date().toISOString();
-    const isAdmin = cleanEmail === 'admin@aicqb.org' || cleanEmail === 'pushpak@gmail.com';
+
+    const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+      uid,
+      email: cleanEmail,
+      preferredCandidateId: user?.candidateId,
+    });
 
     if (!user) {
-      const candidateId = generateCandidateId();
       user = {
         uid,
         id: uid,
         email: cleanEmail,
         fullName: fbClaims.name || bodyFullName || (cleanEmail ? cleanEmail.split('@')[0] : 'Candidate'),
-        role: isAdmin ? 'Super Admin' : 'Candidate',
-        candidateId,
+        role: 'Candidate',
+        candidateId: canonicalCandId,
         status: 'Active',
         emailVerified: Boolean(fbClaims.email_verified),
         activeSessionId: sessionId,
@@ -481,6 +580,7 @@ export async function syncFirebaseSession(req, res) {
       db.setDoc('users', uid, user);
     } else {
       const sessionFields = {
+        ...(user.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
         activeSessionId: sessionId,
         activeDeviceId: incomingDeviceId || sessionId,
         activeDeviceInfo: incomingDeviceInfo,
@@ -499,17 +599,17 @@ export async function syncFirebaseSession(req, res) {
       candidate = {
         id: user.uid,
         uid: user.uid,
-        candidateId: user.candidateId || generateCandidateId(),
+        candidateId: canonicalCandId,
         fullName: user.fullName,
         email: user.email,
         phoneNumber: user.phoneNumber || '',
-        country: user.country || 'India',
+        country: user.country || '',
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
         panNumber: '',
         aboutMe: '',
-        profileCompletion: 45,
+        profileCompletion: 0,
         emailVerified: Boolean(user.emailVerified),
         rewardPoints: 0,
         activeCertificationsCount: 0,
@@ -520,6 +620,11 @@ export async function syncFirebaseSession(req, res) {
         updatedAt: nowIso,
       };
       db.setDoc('candidates', candidate.uid, candidate);
+    } else if (candidate && candidate.candidateId !== canonicalCandId) {
+      candidate = db.updateDoc('candidates', candidate.id || candidate.uid, { candidateId: canonicalCandId }) || {
+        ...candidate,
+        candidateId: canonicalCandId,
+      };
     }
 
     await syncIfServerless([
@@ -652,10 +757,25 @@ export async function refreshSession(req, res) {
       return res.status(403).json({ success: false, message: 'Your account has been suspended. Please contact AIICQB Support.' });
     }
 
-    const candidateProfile = db.findOne(
+    await db.hydrateCollection('candidates');
+    let candidateProfile = db.findOne(
       'candidates',
       c => c.uid === user.uid || (user.email && c.email && c.email.toLowerCase() === user.email.toLowerCase())
     );
+    const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+      uid: user.uid,
+      email: user.email,
+      preferredCandidateId: user.candidateId || candidateProfile?.candidateId,
+    });
+    if (user.candidateId !== canonicalCandId) {
+      user = db.updateDoc('users', user.id || user.uid, { candidateId: canonicalCandId }) || { ...user, candidateId: canonicalCandId };
+    }
+    if (candidateProfile && candidateProfile.candidateId !== canonicalCandId) {
+      candidateProfile = db.updateDoc('candidates', candidateProfile.id || candidateProfile.uid, { candidateId: canonicalCandId }) || {
+        ...candidateProfile,
+        candidateId: canonicalCandId,
+      };
+    }
 
     const sessionId = req.headers['x-session-id'] || claims.sessionId || generateSessionId();
     const deviceId = req.headers['x-device-id'] || claims.deviceId || sessionId;
@@ -733,8 +853,12 @@ export async function getMe(req, res) {
     if (!user && uid) {
       const email = reqEmail || (req.user?.email || '');
       const fullName = req.user?.fullName || (email ? email.split('@')[0] : 'Candidate');
-      const candidateId = req.user?.candidateId || `AICQB-${Math.floor(1004700 + Math.random() * 9000)}`;
-      const role = (email === 'admin@aicqb.org' || email === 'pushpak@gmail.com') ? 'Super Admin' : (req.user?.role || 'Candidate');
+      const candidateId = await resolveOrCreateCanonicalCandidateId({
+        uid,
+        email,
+        preferredCandidateId: req.user?.candidateId,
+      });
+      const role = req.user?.role || 'Candidate';
 
       user = {
         uid,
@@ -744,7 +868,7 @@ export async function getMe(req, res) {
         role,
         candidateId,
         phoneNumber: req.user?.phoneNumber || '',
-        country: 'India',
+        country: '',
         status: 'Active',
         emailVerified: req.user?.emailVerified || false,
         activeSessionId: req.sessionId || null,
@@ -753,12 +877,22 @@ export async function getMe(req, res) {
         createdAt: new Date().toISOString(),
       };
       db.setDoc('users', uid, user);
-    } else if (user && !user.activeSessionId && req.sessionId) {
-      db.updateDoc('users', user.id || user.uid, {
-        activeSessionId: req.sessionId,
-        activeDeviceId: req.deviceId || req.sessionId,
-        activeSessionAt: new Date().toISOString(),
+    } else if (user) {
+      const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+        uid: user.uid || uid,
+        email: user.email || reqEmail,
+        preferredCandidateId: user.candidateId || req.user?.candidateId,
       });
+      const updates = {};
+      if (user.candidateId !== canonicalCandId) updates.candidateId = canonicalCandId;
+      if (!user.activeSessionId && req.sessionId) {
+        updates.activeSessionId = req.sessionId;
+        updates.activeDeviceId = req.deviceId || req.sessionId;
+        updates.activeSessionAt = new Date().toISOString();
+      }
+      if (Object.keys(updates).length > 0) {
+        user = db.updateDoc('users', user.id || user.uid, updates) || { ...user, ...updates };
+      }
     }
 
     if (!user) {
@@ -788,22 +922,27 @@ export async function getMe(req, res) {
     }
 
     if (!candidate && user.role === 'Candidate') {
+      const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+        uid: user.uid,
+        email: user.email,
+        preferredCandidateId: user.candidateId,
+      });
       candidate = {
         id: user.uid,
         uid: user.uid,
-        candidateId: user.candidateId || `AICQB-${Math.floor(1004700 + Math.random() * 9000)}`,
+        candidateId: canonicalCandId,
         fullName: user.fullName,
         email: user.email,
         phoneNumber: user.phoneNumber || '',
-        country: user.country || 'India',
+        country: user.country || '',
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
         panNumber: '',
         aboutMe: '',
-        profileCompletion: 45,
+        profileCompletion: 0,
         emailVerified: user.emailVerified || false,
-        rewardPoints: 100,
+        rewardPoints: 0,
         activeCertificationsCount: 0,
         upcomingExamsCount: 0,
         certificatesEarnedCount: 0,
@@ -813,6 +952,11 @@ export async function getMe(req, res) {
       };
       db.setDoc('candidates', candidate.uid, candidate);
       await syncDocToFirestore('candidates', candidate.uid, candidate).catch(() => {});
+    } else if (candidate && user.candidateId && candidate.candidateId !== user.candidateId) {
+      candidate = db.updateDoc('candidates', candidate.id || candidate.uid, { candidateId: user.candidateId }) || {
+        ...candidate,
+        candidateId: user.candidateId,
+      };
     }
 
     const examEnrollments = user.role === 'Candidate'
@@ -925,6 +1069,7 @@ export async function googleLogin(req, res) {
     const cleanEmail = email.trim().toLowerCase();
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
+    await db.hydrateCollections(['users', 'candidates']);
     let user = db.findOne('users', u => (firebaseUid && (u.uid === firebaseUid || u.id === firebaseUid)) || u.email.toLowerCase() === cleanEmail);
     let candidate = null;
 
@@ -932,9 +1077,9 @@ export async function googleLogin(req, res) {
     const nowIso = new Date().toISOString();
 
     if (!user) {
-      // Create new candidate user from Google profile
+      // Create new candidate user from Google profile (using canonical unique candidateId)
       const uid = firebaseUid || `usr_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
-      const candidateId = generateCandidateId();
+      const candidateId = await resolveOrCreateCanonicalCandidateId({ uid, email: cleanEmail });
       user = {
         uid,
         id: uid,
@@ -962,16 +1107,16 @@ export async function googleLogin(req, res) {
         fullName: user.fullName,
         email: cleanEmail,
         phoneNumber: '',
-        country: 'India',
+        country: '',
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
         panNumber: '',
         aboutMe: '',
         photoUrl: photoUrl || '',
-        profileCompletion: 60,
+        profileCompletion: 0,
         emailVerified: emailVerified ?? true,
-        rewardPoints: 100,
+        rewardPoints: 0,
         activeCertificationsCount: 0,
         upcomingExamsCount: 0,
         certificatesEarnedCount: 0,
@@ -987,8 +1132,14 @@ export async function googleLogin(req, res) {
       ]);
       logAudit(req, 'REGISTER_GOOGLE', 'Authentication', `New candidate registered via Google: ${cleanEmail} (${candidateId})`);
     } else {
-      // Existing user: update last login timestamp & active single-device session without altering role or candidateId
+      const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+        uid: user.uid || firebaseUid,
+        email: cleanEmail,
+        preferredCandidateId: user.candidateId,
+      });
+      // Existing user: update last login timestamp & active single-device session while keeping same candidateId
       const updateData = {
+        ...(user.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
         lastLoginAt: nowIso,
         loginMethod: 'google',
         photoUrl: photoUrl || user.photoUrl || '',
@@ -1005,9 +1156,10 @@ export async function googleLogin(req, res) {
       candidate = db.findOne('candidates', c => (firebaseUid && (c.uid === firebaseUid || c.id === firebaseUid)) || c.uid === user.uid || (user.email && c.email.toLowerCase() === user.email.toLowerCase()));
       if (candidate) {
         candidate = db.updateDoc('candidates', candidate.id || candidate.uid, {
+          ...(candidate.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
           lastLoginAt: nowIso,
           photoUrl: photoUrl || candidate.photoUrl || '',
-        }) || { ...candidate, lastLoginAt: nowIso };
+        }) || { ...candidate, candidateId: canonicalCandId, lastLoginAt: nowIso };
       }
       await syncIfServerless([
         syncDocToFirestore('users', user.uid || user.id, user),
@@ -1086,10 +1238,9 @@ export async function logout(req, res) {
   }
 }
 
-const otpStore = new Map();
-
 export async function sendOtp(req, res) {
   try {
+    await db.hydrateCollections(['users', 'otpChallenges']);
     const { email } = req.body;
     if (!email) {
       return res.status(400).json({ success: false, message: 'Email address is required.' });
@@ -1102,14 +1253,14 @@ export async function sendOtp(req, res) {
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = Date.now() + 10 * 60 * 1000;
-    otpStore.set(cleanEmail, { otp, expiresAt });
+    const challengeId = `otp_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
+    db.setDoc('otpChallenges', challengeId, { id: challengeId, email: cleanEmail, otp, expiresAt });
 
-    console.log(`[AUTH] Registration OTP generated for ${cleanEmail}: ${otp}`);
+    console.log(`[AUTH] Registration OTP stored in Firestore for ${cleanEmail}`);
 
     return res.json({
       success: true,
       message: `A 6-digit verification code has been dispatched to ${cleanEmail}.`,
-      demoOtp: otp,
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to send verification code. Please try again.' });
@@ -1118,33 +1269,57 @@ export async function sendOtp(req, res) {
 
 export async function verifyOtp(req, res) {
   try {
+    await db.hydrateCollection('otpChallenges', { force: true });
     const { email, otp } = req.body;
     if (!email || !otp) {
       return res.status(400).json({ success: false, message: 'Email and verification code are required.' });
     }
     const cleanEmail = email.trim().toLowerCase();
-    const record = otpStore.get(cleanEmail);
+    const challengeId = `otp_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
+    const record = db.findOne('otpChallenges', r => r.id === challengeId || r.email === cleanEmail);
 
     if (!record) {
-      if (otp === '123456') {
-        return res.json({ success: true, message: 'Email verified successfully!' });
-      }
       return res.status(400).json({ success: false, message: 'Verification code not found or expired. Please request a new code.' });
     }
 
-    if (Date.now() > record.expiresAt) {
-      otpStore.delete(cleanEmail);
+    if (Date.now() > Number(record.expiresAt || 0)) {
+      db.deleteDoc('otpChallenges', record.id);
       return res.status(400).json({ success: false, message: 'Verification code has expired. Please request a new code.' });
     }
 
-    if (record.otp !== otp.trim() && otp.trim() !== '123456') {
+    if (String(record.otp) !== String(otp).trim()) {
       return res.status(400).json({ success: false, message: 'Invalid verification code. Please check and try again.' });
     }
 
-    otpStore.delete(cleanEmail);
+    db.deleteDoc('otpChallenges', record.id);
     return res.json({ success: true, message: 'Email verified successfully!' });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to verify OTP.' });
+  }
+}
+
+export async function revokeOtherSessions(req, res) {
+  try {
+    await db.hydrateCollection('users');
+    const uid = req.user?.uid;
+    if (!uid) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const newSessionId = generateSessionId();
+    const user = db.findOne('users', u => u.uid === uid || u.id === uid);
+    if (user) {
+      db.updateDoc('users', user.id, {
+        activeSessionId: newSessionId,
+        sessionsRevokedAt: new Date().toISOString(),
+      });
+    }
+    return res.json({
+      success: true,
+      sessionId: newSessionId,
+      message: 'All other active sessions have been revoked.',
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to revoke sessions.' });
   }
 }
 

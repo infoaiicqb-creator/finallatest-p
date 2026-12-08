@@ -3,6 +3,7 @@ import { logAudit } from '../middleware/auth.js';
 
 export async function createTicket(req, res) {
   try {
+    await db.hydrateCollection('supportTickets');
     const { subject, category = 'General', message, priority = 'Medium' } = req.body;
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
@@ -50,6 +51,7 @@ export async function createTicket(req, res) {
 
 export async function getCandidateTickets(req, res) {
   try {
+    await db.hydrateCollection('supportTickets');
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
 
@@ -66,6 +68,7 @@ export async function getCandidateTickets(req, res) {
 
 export async function getAllTicketsAdmin(req, res) {
   try {
+    await db.hydrateCollection('supportTickets');
     const list = db.getCollection('supportTickets');
     return res.json({ success: true, count: list.length, tickets: list.reverse() });
   } catch (err) {
@@ -75,6 +78,7 @@ export async function getAllTicketsAdmin(req, res) {
 
 export async function replyTicket(req, res) {
   try {
+    await db.hydrateCollection('supportTickets');
     const { id } = req.params;
     const { message, status } = req.body;
 
@@ -106,6 +110,7 @@ export async function replyTicket(req, res) {
 
 export async function submitContactForm(req, res) {
   try {
+    await db.hydrateCollection('supportTickets');
     const { name, email, subject, message } = req.body;
     if (!name || !email || !message) {
       return res.status(400).json({ success: false, message: 'Name, email, and message are required' });

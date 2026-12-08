@@ -12,6 +12,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+import { api } from '../../services/api';
+
 export const AboutUs: React.FC = () => {
   const [statCounts, setStatCounts] = useState({
     professionals: 0,
@@ -22,44 +24,56 @@ export const AboutUs: React.FC = () => {
   });
 
   useEffect(() => {
-    const targets = {
-      professionals: 150000,
-      countries: 40,
-      certifications: 75,
-      exams: 100000,
-      satisfaction: 99,
-    };
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion) {
-      setStatCounts(targets);
-      return;
-    }
-
-    const duration = 1500;
-    const startTime = performance.now();
     let rafId = 0;
+    let active = true;
 
-    const tick = (now: number) => {
-      const progress = Math.min((now - startTime) / duration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setStatCounts({
-        professionals: Math.round(targets.professionals * eased),
-        countries: Math.round(targets.countries * eased),
-        certifications: Math.round(targets.certifications * eased),
-        exams: Math.round(targets.exams * eased),
-        satisfaction: Math.round(targets.satisfaction * eased),
-      });
-      if (progress < 1) {
+    api
+      .getSiteConfig()
+      .then((res) => {
+        if (!active || !res?.success || !res.stats) return;
+        const targets = {
+          professionals: Number(res.stats.certifiedProfessionals ?? 0),
+          countries: Number(res.stats.countriesCount ?? 0),
+          certifications: Number(res.stats.activeCertifications ?? 0),
+          exams: Number(res.stats.examsDelivered ?? 0),
+          satisfaction: Number(res.stats.satisfactionRate ?? 0),
+        };
+
+        const prefersReducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        if (prefersReducedMotion) {
+          setStatCounts(targets);
+          return;
+        }
+
+        const duration = 1200;
+        const startTime = performance.now();
+
+        const tick = (now: number) => {
+          const progress = Math.min((now - startTime) / duration, 1);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          setStatCounts({
+            professionals: Math.round(targets.professionals * eased),
+            countries: Math.round(targets.countries * eased),
+            certifications: Math.round(targets.certifications * eased),
+            exams: Math.round(targets.exams * eased),
+            satisfaction: Math.round(targets.satisfaction * eased),
+          });
+          if (progress < 1) {
+            rafId = requestAnimationFrame(tick);
+          }
+        };
+
         rafId = requestAnimationFrame(tick);
-      }
-    };
+      })
+      .catch(() => {});
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      active = false;
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const coreValues = [
@@ -363,8 +377,8 @@ export const AboutUs: React.FC = () => {
                 <div className="w-10 h-1 rounded-full bg-[#F47716] mt-2.5 mb-3.5" />
                 <p className="text-xs lg:text-[14px] text-slate-100/95 leading-relaxed font-normal">
                   Serving learners and professionals in{' '}
-                  <strong className="text-base lg:text-lg font-extrabold text-white">40+</strong>{' '}
-                  countries across India, USA, UK, UAE, Canada, Australia and more.
+                  <strong className="text-base lg:text-lg font-extrabold text-white">{statCounts.countries}+</strong>{' '}
+                  countries worldwide.
                 </p>
               </div>
             </div>
@@ -383,8 +397,8 @@ export const AboutUs: React.FC = () => {
                 <div className="w-10 h-1 rounded-full bg-[#F47716] mt-2 mb-3" />
                 <p className="text-sm text-slate-100/95 leading-relaxed">
                   Serving learners and professionals in{' '}
-                  <strong className="text-base font-extrabold text-white">40+</strong> countries
-                  across India, USA, UK, UAE, Canada, Australia and more.
+                  <strong className="text-base font-extrabold text-white">{statCounts.countries}+</strong> countries
+                  worldwide.
                 </p>
               </div>
             </div>

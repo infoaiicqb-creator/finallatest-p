@@ -5,7 +5,8 @@ export function downloadInvoicePdf(
   payment: Payment,
   candidateName?: string,
   candidateEmail?: string,
-  candidateId?: string
+  candidateId?: string,
+  companyInfo?: { gstin?: string; verificationEmail?: string; boardName?: string }
 ) {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -45,8 +46,9 @@ export function downloadInvoicePdf(
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  doc.text('AI International Certification & Qualification Board', 14, 24);
-  doc.text('GSTIN: 27AABCA1234F1Z8 | verification@aiicqb.org | www.aiicqb.org', 14, 30);
+  doc.text(companyInfo?.boardName || 'AI International Certification & Qualification Board', 14, 24);
+  const gstinLine = companyInfo?.gstin ? `GSTIN: ${companyInfo.gstin} | ` : '';
+  doc.text(`${gstinLine}${companyInfo?.verificationEmail || 'verification@aiicqb.org'} | www.aiicqb.org`, 14, 30);
 
   // Right Side Header (TAX INVOICE)
   doc.setFont('helvetica', 'bold');

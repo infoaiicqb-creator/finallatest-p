@@ -66,12 +66,9 @@ export const Login: React.FC = () => {
     }
   }, [user, navigate]);
 
-  // Pre-load admin credentials if requested (must run before any conditional return)
+  // Do not prefill hardcoded admin credentials in client bundle
   useEffect(() => {
-    if (searchParams.get('role') === 'admin' || redirect?.startsWith('/admin')) {
-      setEmail('admin@aicqb.org');
-      setPassword('Admin@123456');
-    }
+    // Redirect target is handled after real database authentication
   }, [searchParams, redirect]);
 
   // Prevent flash of login screen if session is already active

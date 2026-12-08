@@ -265,10 +265,6 @@ export async function upsertExamEnrollmentAtomic(payload = {}, { strict = false 
 export async function hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict = false } = {}) {
   const fbStatus = getFirebaseStatus();
   if (!fbStatus.isConnected) return false;
-  // On persistent local Node server (non-Vercel), local JSON DB is already warm in memory and mirrored to Firestore on write.
-  if (!process.env.VERCEL && !process.env.FORCE_FIRESTORE_HYDRATE) {
-    return true;
-  }
 
   const collections = ['payments', 'enrollments', 'examSchedules', 'results', 'certificates', 'examAttempts'];
   const emailLower = email ? String(email).trim().toLowerCase() : '';

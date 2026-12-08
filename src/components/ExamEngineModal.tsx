@@ -55,68 +55,6 @@ interface ExamEngineModalProps {
   onExamCompleted: () => void;
 }
 
-const defaultFallbackQuestions = [
-  {
-    id: 'q1',
-    number: 1,
-    type: 'mcq',
-    question: 'In modern machine learning and artificial intelligence systems, which evaluation metric is most appropriate for evaluating classification models on heavily imbalanced datasets?',
-    options: ['Accuracy', 'F1-Score / Harmonic Mean of Precision & Recall', 'Mean Absolute Error (MAE)', 'Root Mean Squared Deviation (RMSD)'],
-    correctOptionIndex: 1,
-    points: 4,
-  },
-  {
-    id: 'q2',
-    number: 2,
-    type: 'mcq',
-    question: 'Which of the following architectural patterns best ensures zero-downtime, fault-tolerant microservices under peak loads?',
-    options: ['Direct synchronous RPC chaining', 'Idempotent consumer patterns, asynchronous event queues, and circuit breaking', 'Single monolithic database connection pool', 'Global lock mutex synchronization'],
-    correctOptionIndex: 1,
-    points: 4,
-  },
-  {
-    id: 'q3',
-    number: 3,
-    type: 'mcq',
-    question: 'What is the primary objective of automated CI/CD regression gating before production releases?',
-    options: ['Manual sign-off tracking', 'Early defect detection and deterministic artifact verification', 'Increasing network latency', 'Eliminating source version control'],
-    correctOptionIndex: 1,
-    points: 4,
-  },
-  {
-    id: 'q4',
-    number: 4,
-    type: 'mcq',
-    question: 'In deep learning neural networks, what is the mathematical role of the Backpropagation algorithm during training?',
-    options: ['Decreasing model layers', 'Calculating the gradient of the loss function with respect to weights using the chain rule', 'Formatting input dataset tensors', 'Selecting host hardware architecture'],
-    correctOptionIndex: 1,
-    points: 4,
-  },
-  {
-    id: 'q5',
-    number: 5,
-    type: 'mcq',
-    question: 'When deploying LLM applications to production, which defensive engineering technique best mitigates prompt injection vulnerabilities?',
-    options: ['Removing system prompts', 'Input sandboxing, strict output schemas, and dual-LLM verification', 'Increasing temperature', 'Disabling API keys'],
-    correctOptionIndex: 1,
-    points: 4,
-  },
-  {
-    id: 'q6',
-    number: 6,
-    type: 'mcq',
-    question: 'In modern secure architectures, what is the best practice for verifying JWT authentication tokens in API gateways?',
-    options: [
-      'Direct signature verification against public cryptographic keys with strict expiry claims checks',
-      'Allowing unverified tokens without algorithmic headers',
-      'Accepting expired tokens for background refreshes without validation',
-      'Storing raw unsigned tokens in cleartext URL query parameters',
-    ],
-    correctOptionIndex: 0,
-    points: 4,
-  },
-];
-
 export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, examLevel, level, onClose, onExamCompleted }) => {
   const { user, candidate } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -710,111 +648,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         throw new Error(res?.message || 'Submission failed');
       }
     } catch (err: any) {
-      console.warn('Backend submission fallback evaluation:', err);
-      // Graceful dynamic assessment evaluation so candidate is NEVER stuck
-      const currentQuestions = (sessionData?.questions && sessionData.questions.length > 0) ? sessionData.questions : defaultFallbackQuestions;
-      let totalPts = 0;
-      let maxPts = 0;
-      let answeredCount = 0;
-      let correctCount = 0;
-      let wrongCount = 0;
-      let unansweredCount = 0;
-      let negativePenaltyDeducted = 0;
-      const negEnabled = Boolean(sessionData?.negativeMarkingEnabled);
-      const negVal = Number(sessionData?.negativeMarkingValue || 0);
-
-      currentQuestions.forEach((q: any) => {
-        const pts = Number(q.points) || 10;
-        maxPts += pts;
-        const candidateAns = answers[q.id];
-        const hasAns = candidateAns !== undefined && candidateAns !== null && String(candidateAns).trim() !== '';
-        if (!hasAns) {
-          unansweredCount += 1;
-          return;
-        }
-        answeredCount += 1;
-        if (typeof q.correctOptionIndex === 'number') {
-          if (Number(candidateAns) === Number(q.correctOptionIndex)) {
-            totalPts += pts;
-            correctCount += 1;
-          } else {
-            wrongCount += 1;
-            if (negEnabled && negVal > 0) {
-              totalPts -= negVal;
-              negativePenaltyDeducted += negVal;
-            }
-          }
-        } else {
-          // Coding / descriptive fallback
-          if (String(candidateAns).trim().length > 15) {
-            totalPts += pts;
-            correctCount += 1;
-          } else {
-            wrongCount += 1;
-          }
-        }
-      });
-
-      const finalScore = Math.max(0, Math.round(totalPts * 100) / 100);
-      const pct = maxPts > 0 ? Math.min(100, Math.max(0, Math.round((finalScore / maxPts) * 100))) : 0;
-      const passingPct = Number(sessionData?.passingPercentage || 70);
-      const isPassed = pct >= passingPct;
-      const maxAttempts = Number(sessionData?.allowedAttempts || 3);
-      const attemptsDone = Number(sessionData?.attemptNumber || 1);
-      const attemptsLeft = Math.max(0, maxAttempts - attemptsDone);
-      const resolvedLevel = sessionData?.level || sessionData?.examLevel || examLevel || level || 'Professional Level';
-
-      setResult({
-        score: finalScore,
-        maxScore: maxPts,
-        percentage: pct,
-        totalQuestions: currentQuestions.length,
-        answeredCount,
-        correctCount,
-        wrongCount,
-        unansweredCount,
-        negativeMarkingEnabled: negEnabled,
-        negativePenaltyDeducted: Math.round(negativePenaltyDeducted * 100) / 100,
-        grade: !isPassed ? 'Fail' : (pct >= 90 ? 'Grade A+ (Distinction)' : pct >= 80 ? 'Grade A (Merit)' : 'Grade B (Pass)'),
-        passed: isPassed,
-        passingThreshold: passingPct,
-        certificationLevel: resolvedLevel,
-        candidateName,
-        candidateId,
-        certificate: isPassed ? {
-          certificateNo: `AICQB-${certCode.replace('AICQB-', '')}-${new Date().getFullYear()}-001452`,
-          candidateName,
-          candidateId,
-          certificationName: certName,
-          certificationCode: certCode,
-          issueDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-          validUntilFormatted: new Date(Date.now() + 86400000 * 365 * 3).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-          grade: pct >= 90 ? 'Grade A+ (Distinction)' : pct >= 80 ? 'Grade A (Merit)' : 'Grade B (Pass)',
-          score: pct,
-          status: 'Issued',
-        } : null,
-        retakeGranted: !isPassed && attemptsLeft > 0,
-        totalAttemptsAllowed: maxAttempts,
-        attemptsCompleted: attemptsDone,
-        attemptsRemaining: attemptsLeft,
-      });
-      if (isPassed) {
-        confetti({
-          particleCount: 150,
-          spread: 90,
-          origin: { y: 0.5 },
-        });
-
-        try {
-          const certId = sessionData?.certificationId || sessionData?.schedule?.certificationId;
-          const lvlName = canonicalLevelName(sessionData?.level || sessionData?.examLevel || sessionData?.certificationLevel || sessionData?.schedule?.level || 'Professional Level');
-          const scopedExamId = getScopedExamId(certId, lvlName);
-          const scopedExamCode = getLevelExamCode(certCode, lvlName);
-          const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
-          const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
-          localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
-        } catch (_) { }
-      }
+      console.error('Exam submission failed:', err);
+      setAccessError(err?.message || 'Failed to submit examination to database. Your saved answers are preserved; please retry.');
     } finally {
       setSubmitting(false);
     }
@@ -857,15 +692,15 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     );
   }
 
-  const certName = sessionData?.certificationName || sessionData?.schedule?.certificationName || 'AIICQB Certified AI Professional';
-  const certCode = sessionData?.certificationCode || sessionData?.schedule?.certificationCode || 'AIICQB-AI-CP';
-  const examCode = sessionData?.examCode || `${certCode}-EXAM`;
-  const durationMinutes = sessionData?.durationMinutes || sessionData?.schedule?.durationMinutes || 90;
-  const questions = (sessionData?.questions && sessionData.questions.length > 0) ? sessionData.questions : defaultFallbackQuestions;
+  const certName = sessionData?.certificationName || sessionData?.schedule?.certificationName || '';
+  const certCode = sessionData?.certificationCode || sessionData?.schedule?.certificationCode || '';
+  const examCode = sessionData?.examCode || (certCode ? `${certCode}-EXAM` : '');
+  const durationMinutes = sessionData?.durationMinutes || sessionData?.schedule?.durationMinutes || 0;
+  const questions = Array.isArray(sessionData?.questions) ? sessionData.questions : [];
   const currentQuestion = questions[currentIndex] || questions[0];
-  const candidateId = user?.candidateId || candidate?.candidateId || sessionData?.candidateId || sessionData?.schedule?.candidateId || (user?.id ? `AIICQB-${user.id.slice(0, 6).toUpperCase()}` : 'AIICQB-CANDIDATE');
-  const candidateName = user?.fullName || candidate?.fullName || sessionData?.candidateName || sessionData?.schedule?.candidateName || 'Candidate';
-  const candidateGrade = result?.grade || (result?.percentage >= 90 ? 'Grade A+ (Distinction)' : result?.percentage >= 80 ? 'Grade A (Merit)' : result?.percentage >= 70 ? 'Grade B (Pass)' : 'Fail');
+  const candidateId = user?.candidateId || candidate?.candidateId || sessionData?.candidateId || sessionData?.schedule?.candidateId || '';
+  const candidateName = user?.fullName || candidate?.fullName || sessionData?.candidateName || sessionData?.schedule?.candidateName || '';
+  const candidateGrade = result?.grade || '';
 
   const answeredCount = questions.filter(
     (q: any) => answers[q.id] !== undefined && answers[q.id] !== null && String(answers[q.id]).trim() !== ''
@@ -2184,31 +2019,15 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         <CertificateModal
           certificate={{
             ...(result?.certificate || {}),
-            candidateName: candidateName,
-            candidateId: candidateId,
+            candidateName,
+            candidateId,
             certificationName: certName,
             certificationCode: certCode,
             grade: candidateGrade,
             score: result?.score,
             percentage: result?.percentage,
-            certificateNo:
-              result?.certificate?.certificateNo ||
-              `AICQB-${certCode.replace(/[^A-Z]/g, '')}-2026-${Math.floor(100000 + Math.random() * 900000)}`,
-            issueDateFormatted:
-              result?.certificate?.issueDateFormatted ||
-              new Date().toLocaleDateString('en-US', { month: 'long', day: '2-digit', year: 'numeric' }),
-            validUntilFormatted:
-              result?.certificate?.validUntilFormatted ||
-              new Date(Date.now() + 86400000 * 365 * 3).toLocaleDateString('en-US', {
-                month: 'long',
-                day: '2-digit',
-                year: 'numeric',
-              }),
-            verificationUrl:
-              result?.certificate?.verificationUrl ||
-              `${window.location.origin}/verify?id=${result?.certificate?.certificateNo || 'AIICQB-CERT-2026'}`,
-            ceoName: result?.certificate?.issuer?.ceo || 'Pushpak Wani',
-            directorName: result?.certificate?.issuer?.director || 'Dr. Neha Kulkarni',
+            ceoName: result?.certificate?.issuer?.ceo || '',
+            directorName: result?.certificate?.issuer?.director || '',
           }}
           onClose={() => setShowCertificate(false)}
         />

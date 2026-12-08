@@ -1,46 +1,58 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api';
-import { Building2, CheckCircle2, ShieldCheck, Mail, ArrowRight } from 'lucide-react';
-import {
-  WiproLogo,
-  CapgeminiLogo,
-  InfosysLogo,
-  TelusLogo,
-  DnbLogo,
-  AwsLogo,
-  IrisSoftwareLogo,
-  TcsLogo,
-  CognizantLogo,
-  AccentureLogo,
-  HclTechLogo,
-  MicrosoftLogo,
-} from '../../components/PartnerLogos';
+import { Building2, CheckCircle2, ArrowRight, Loader2, Globe2 } from 'lucide-react';
 
 export const Partners: React.FC = () => {
+  const [partners, setPartners] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [partnerName, setPartnerName] = useState('');
+  const [contactName, setContactName] = useState('');
   const [email, setEmail] = useState('');
   const [location, setLocation] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitted(true);
-  };
+  useEffect(() => {
+    let active = true;
+    api
+      .getPublicPartners()
+      .then((res) => {
+        if (active && res?.success && Array.isArray(res.partners)) {
+          setPartners(res.partners);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const partnerLogos = [
-    { name: 'Wipro', component: WiproLogo },
-    { name: 'Capgemini', component: CapgeminiLogo },
-    { name: 'Infosys', component: InfosysLogo },
-    { name: 'TELUS', component: TelusLogo },
-    { name: 'DNB', component: DnbLogo },
-    { name: 'AWS', component: AwsLogo },
-    { name: 'Iris Software', component: IrisSoftwareLogo },
-    { name: 'TCS', component: TcsLogo },
-    { name: 'Cognizant', component: CognizantLogo },
-    { name: 'Accenture', component: AccentureLogo },
-    { name: 'HCLTech', component: HclTechLogo },
-    { name: 'Microsoft', component: MicrosoftLogo },
-  ];
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setSubmitting(true);
+      setErrorMsg('');
+      const res = await api.applyPartner({
+        organizationName: partnerName,
+        contactName: contactName || partnerName,
+        email,
+        country: location,
+      });
+      if (res?.success) {
+        setSubmitted(true);
+      } else {
+        setErrorMsg(res?.message || 'Unable to submit partner application.');
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to submit partner application.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-16">
@@ -50,28 +62,41 @@ export const Partners: React.FC = () => {
         </span>
         <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-[#10264B] tracking-tight">Our Partners</h1>
         <p className="text-sm sm:text-base text-gray-500 font-medium">
-          Collaborating with industry leaders, training institutes and organizations worldwide
+          Authorized training institutes and industry partners loaded live from the AIICQB registry
         </p>
       </div>
 
-      {/* Partner Logos Grid matching Image 3 #10 in FULL COLOR */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-8 sm:p-12 shadow-sm">
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6 items-center text-center">
-          {partnerLogos.map((p) => {
-            const LogoComponent = p.component;
-            return (
+      <div className="bg-white rounded-2xl border border-gray-200 p-8 sm:p-10 shadow-sm">
+        {loading ? (
+          <div className="py-10 text-center">
+            <Loader2 className="w-7 h-7 animate-spin text-[#F47716] mx-auto" />
+          </div>
+        ) : partners.length === 0 ? (
+          <p className="text-center text-xs text-gray-500 py-6">No authorized training partners found in database.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 gap-5">
+            {partners.map((p) => (
               <div
-                key={p.name}
-                className="p-5 rounded-xl border border-gray-100 hover:border-orange-300 transition-all hover:shadow-md bg-white flex items-center justify-center h-24 group"
+                key={p.id || p.name}
+                className="p-5 rounded-xl border border-gray-200 hover:border-orange-300 transition-all hover:shadow-md bg-slate-50/50 flex items-center gap-4"
               >
-                <LogoComponent className="h-10 w-auto max-w-[140px] object-contain transition-transform group-hover:scale-105" />
+                <div className="w-11 h-11 rounded-xl bg-blue-50 text-[#10264B] flex items-center justify-center flex-shrink-0 border border-blue-100">
+                  <Building2 className="w-5 h-5 text-[#F47716]" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-[#10264B] truncate">{p.name || p.companyName}</h3>
+                  <p className="text-xs text-gray-500 truncate">{p.tier || p.category}</p>
+                  <p className="text-[11px] text-gray-400 flex items-center gap-1 mt-0.5">
+                    <Globe2 className="w-3 h-3" />
+                    <span>{p.country || 'Global'}</span>
+                  </p>
+                </div>
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Become a Partner Application Form */}
       <div className="bg-[#10264B] text-white rounded-2xl p-8 sm:p-12 shadow-xl border border-slate-700 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         <div className="lg:col-span-6 space-y-4">
           <span className="text-xs font-bold text-[#F47716] uppercase tracking-wider">Partnership Opportunities</span>
@@ -104,12 +129,13 @@ export const Partners: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-[#10264B]">Application Submitted</h3>
               <p className="text-xs text-gray-500">
-                Thank you! Our Partner Onboarding Team will review your organization details and contact you within 2 business days.
+                Your partner inquiry has been saved to our database. Our Partner Onboarding Team will respond shortly.
               </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <h3 className="text-base font-bold text-[#10264B]">Apply for Training Partner Status</h3>
+              {errorMsg && <p className="text-xs text-rose-600 bg-rose-50 p-2 rounded">{errorMsg}</p>}
               <div>
                 <label className="block font-semibold text-gray-700 mb-1">Institution / Organization Name</label>
                 <input
@@ -118,6 +144,17 @@ export const Partners: React.FC = () => {
                   value={partnerName}
                   onChange={(e) => setPartnerName(e.target.value)}
                   placeholder="e.g. Apex Learning Institute"
+                  className="w-full p-2.5 border border-gray-300 rounded focus:ring-1 focus:ring-[#F47716] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Contact Person Name</label>
+                <input
+                  type="text"
+                  required
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="Full Name"
                   className="w-full p-2.5 border border-gray-300 rounded focus:ring-1 focus:ring-[#F47716] focus:outline-none"
                 />
               </div>
@@ -133,7 +170,7 @@ export const Partners: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block font-semibold text-gray-700 mb-1">City & Country</label>
+                <label className="block font-semibold text-gray-700 mb-1">City &amp; Country</label>
                 <input
                   type="text"
                   required
@@ -145,9 +182,10 @@ export const Partners: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full py-3 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold rounded shadow transition-colors flex items-center justify-center space-x-2"
+                disabled={submitting}
+                className="w-full py-3 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold rounded shadow transition-colors flex items-center justify-center space-x-2 cursor-pointer"
               >
-                <span>Submit Partner Application</span>
+                <span>{submitting ? 'Submitting...' : 'Submit Partner Application'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -157,4 +195,3 @@ export const Partners: React.FC = () => {
     </div>
   );
 };
-

@@ -1,9 +1,25 @@
 import db from '../config/db.js';
 import { logAudit } from '../middleware/auth.js';
-import { getFirebaseStatus, testFirebaseConnection, initFirebase } from '../config/firebase.js';
+import { getFirebaseStatus, testFirebaseConnection, initFirebase, fetchCollectionFromFirestore } from '../config/firebase.js';
 
 export async function getDashboardStats(req, res) {
   try {
+    await db.hydrateCollections([
+      'candidates',
+      'users',
+      'certifications',
+      'exams',
+      'examAttempts',
+      'examSchedules',
+      'results',
+      'certificates',
+      'payments',
+      'trainingPartners',
+      'memberships',
+      'auditLogs',
+      'enrollments',
+      'certificateVerification',
+    ]);
     const { dateFilter = 'all', startDate, endDate } = req.query;
 
     const candidates = db.getCollection('candidates') || [];
@@ -338,6 +354,7 @@ export async function getDashboardStats(req, res) {
 
 export async function getCandidates(req, res) {
   try {
+    await db.hydrateCollections(['candidates', 'users']);
     const { search, status, domain } = req.query;
     let list = db.getCollection('candidates') || [];
 
@@ -502,6 +519,7 @@ export async function deleteCandidate(req, res) {
 
 export async function getCandidateDetails(req, res) {
   try {
+    await db.hydrateCollections(['candidates', 'enrollments', 'payments', 'examAttempts', 'certificates']);
     const { candidateId } = req.params;
     const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.uid === candidateId);
     if (!candidate) {
@@ -528,6 +546,7 @@ export async function getCandidateDetails(req, res) {
 
 export async function getPartners(req, res) {
   try {
+    await db.hydrateCollection('trainingPartners');
     const partners = db.getCollection('trainingPartners');
     return res.json({ success: true, count: partners.length, partners });
   } catch (err) {
@@ -619,6 +638,7 @@ export async function deletePartner(req, res) {
 
 export async function getMemberships(req, res) {
   try {
+    await db.hydrateCollection('memberships');
     const memberships = db.getCollection('memberships');
     return res.json({ success: true, count: memberships.length, memberships });
   } catch (err) {
@@ -709,6 +729,7 @@ export async function deleteMembership(req, res) {
 
 export async function getLMSCourses(req, res) {
   try {
+    await db.hydrateCollection('learningMaterials');
     const courses = db.getCollection('learningMaterials');
     return res.json({ success: true, count: courses.length, courses });
   } catch (err) {
@@ -777,6 +798,7 @@ export async function deleteLMSCourse(req, res) {
 
 export async function getAnnouncements(req, res) {
   try {
+    await db.hydrateCollection('announcements');
     const announcements = db.getCollection('announcements');
     return res.json({ success: true, count: announcements.length, announcements });
   } catch (err) {
@@ -843,6 +865,7 @@ export async function deleteAnnouncement(req, res) {
 
 export async function getAuditLogs(req, res) {
   try {
+    await db.hydrateCollection('auditLogs');
     const logs = db.getCollection('auditLogs');
     return res.json({ success: true, count: logs.length, logs: logs.slice(-100).reverse() });
   } catch (err) {
@@ -852,24 +875,11 @@ export async function getAuditLogs(req, res) {
 
 export async function getSystemSettings(req, res) {
   try {
-    let settings = db.findOne('systemSettings', s => s.id === 'general');
-    if (!settings) {
-      settings = {
-        id: 'general',
-        boardName: 'AI International Certification & Qualification Board (AIICQB)',
-        supportEmail: 'support@aiicqb.org',
-        officeAddress: 'AIICQB Headquarters, Berlin, Mitte, Federal State of Berlin, Germany',
-        portalVersion: '2026.1.0-PROD',
-        razorpayLiveMode: false,
-        firebaseStatus: 'Configured & Online',
-        certificatePrefix: 'AIICQB',
-        ceoName: 'Pushpak Wani',
-        ceoTitle: 'Chief Executive Officer (CEO)',
-        directorName: 'Dr. Neha Kulkarni',
-        directorTitle: 'Director – Certification',
-      };
-      db.addDoc('systemSettings', settings);
-    }
+    await db.hydrateCollection('systemSettings');
+    const settings =
+      db.findOne('systemSettings', s => s.id === 'general' || s.key === 'general') ||
+      db.findOne('systemSettings', s => Boolean(s.boardName || s.supportEmail)) ||
+      {};
     return res.json({ success: true, settings });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch settings' });
@@ -982,12 +992,14 @@ export async function getFirebaseCollectionsEndpoint(req, res) {
       { name: 'certifications', label: 'Certifications', icon: 'Award' },
       { name: 'certificates', label: 'Certificates', icon: 'FileCheck' },
       { name: 'exams', label: 'Examinations', icon: 'BookOpen' },
+      { name: 'examEnrollments', label: 'Exam Enrollments', icon: 'ClipboardCheck' },
       { name: 'payments', label: 'Finance & Payments', icon: 'CreditCard' },
       { name: 'users', label: 'User Accounts', icon: 'ShieldCheck' },
       { name: 'trainingPartners', label: 'Training Partners', icon: 'Building' },
       { name: 'auditLogs', label: 'Audit Logs', icon: 'FileText' },
     ];
 
+    await db.hydrateCollections(collections.map(c => c.name), { maxAgeMs: 5000 });
     const status = getFirebaseStatus();
     const stats = collections.map(c => {
       const docs = db.getCollection(c.name) || [];
@@ -1027,8 +1039,14 @@ export async function syncFirebaseSingleCollectionEndpoint(req, res) {
 export async function getFirebaseCollectionDataEndpoint(req, res) {
   try {
     const { name } = req.params;
+    const status = getFirebaseStatus();
+    if (status.isConnected) {
+      const liveDocs = await fetchCollectionFromFirestore(name, null, { strict: false, timeoutMs: 9000 });
+      const cleaned = liveDocs.map(({ syncedToFirestoreAt, ...rest }) => rest);
+      return res.json({ success: true, collection: name, source: 'firestore', count: cleaned.length, data: cleaned.slice(-50).reverse() });
+    }
     const docs = db.getCollection(name) || [];
-    return res.json({ success: true, collection: name, count: docs.length, data: docs.slice(-50).reverse() });
+    return res.json({ success: true, collection: name, source: 'local', count: docs.length, data: docs.slice(-50).reverse() });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1036,6 +1054,17 @@ export async function getFirebaseCollectionDataEndpoint(req, res) {
 
 export async function getReportsAnalyticsEndpoint(req, res) {
   try {
+    await db.hydrateCollections([
+      'candidates',
+      'users',
+      'exams',
+      'examAttempts',
+      'results',
+      'certificates',
+      'trainingPartners',
+      'enrollments',
+      'payments',
+    ]);
     const candidates = db.getCollection('candidates') || [];
     const users = db.getCollection('users') || [];
     const exams = db.getCollection('exams') || [];
