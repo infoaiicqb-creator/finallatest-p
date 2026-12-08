@@ -183,7 +183,55 @@ export async function reconcileCandidatePaymentsEndpoint(req, res) {
   }
 }
 
-export function getLocalNetworkIp() {
+export async function recoverEnrollment(req, res) {
+  try {
+    const { paymentId, razorpayOrderId, razorpayPaymentId } = req.body || {};
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId;
+    const email = req.user?.email;
+
+    let payment = await findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId });
+    if (payment) {
+      const isAlreadyVerified =
+        payment.paymentStatus === 'success' ||
+        payment.payment_status === 'successful' ||
+        payment.paymentStatus === 'PAID';
+      if (isAlreadyVerified) {
+        const fulfilled = await fulfillVerifiedPayment({
+          payment,
+          effectiveUid: payment.candidateUid || uid || '',
+          effectiveCandidateId: payment.candidateId || candidateId || '',
+          effectiveEmail: (payment.candidateEmail || email || '').toLowerCase(),
+          effectiveName: payment.candidateName || req.user?.fullName || 'Candidate',
+          effectivePhone: payment.candidatePhone || '',
+          razorpayOrderId: payment.razorpayOrderId || razorpayOrderId,
+          razorpayPaymentId: payment.razorpayPaymentId || razorpayPaymentId,
+          paidAt: payment.paidAt || payment.paymentTimestamp || new Date().toISOString(),
+          signatureVerificationStatus: payment.signatureVerificationStatus || 'recovered_verified',
+          req,
+        });
+        return res.json({ success: true, recovered: true, ...fulfilled });
+      }
+      const reconciled = await reconcilePaymentWithRazorpay(payment, req);
+      if (reconciled?.fulfilled) {
+        return res.json({ success: true, recovered: true, ...reconciled });
+      }
+    }
+
+    const reconciledCount = await reconcilePendingPaymentsForCandidate(uid, candidateId, email);
+    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
+    return res.json({ success: true, recoveredCount: reconciledCount, examEnrollments });
+  } catch (err) {
+    console.error('[Razorpay] Recovery error:', err.message);
+    return res.status(503).json({
+      success: false,
+      enrollmentPendingRecovery: true,
+      message: 'Payment is confirmed. Retrying enrollment synchronization shortly.',
+    });
+  }
+}
+
+export async function getLocalNetworkIp() {
   try {
     const ifaces = os.networkInterfaces();
     const candidates = [];
@@ -332,7 +380,7 @@ export async function createOrder(req, res) {
           message: `You have already passed and completed the ${requestedLevel} exam for ${cert.name}.`,
         });
       }
-      if (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(eeExamSt) || (eePaySt === 'PAID' && eeEnrSt === 'ENROLLED')) {
+      if (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(eeExamSt) || (eePaySt === 'PAID' && ['ACTIVE', 'ENROLLED'].includes(eeEnrSt))) {
         const maxAtts = Number(existingEnrollment?.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
         const attRemaining = Math.max(0, maxAtts - completedAttempts.length);
         if (attRemaining > 0) {
@@ -795,7 +843,7 @@ async function fulfillVerifiedPayment({
       enrollmentDate: paidAt,
       enrolled_at: paidAt,
       paymentStatus: 'PAID',
-      enrollmentStatus: 'ENROLLED',
+      enrollmentStatus: 'ACTIVE',
       examStatus: 'ENROLLED',
       status: 'PAID',
       progressPercentage: 0,
@@ -823,7 +871,7 @@ async function fulfillVerifiedPayment({
       examLevel: targetCertLevel,
       levelCode: targetExamLevelCode,
       paymentStatus: 'PAID',
-      enrollmentStatus: 'ENROLLED',
+      enrollmentStatus: 'ACTIVE',
       examStatus: 'ENROLLED',
       status: 'PAID',
       payment_id: payment.paymentId || payment.id,
@@ -945,7 +993,7 @@ async function fulfillVerifiedPayment({
       passingPercentage: passingPct,
       status: 'scheduled',
       paymentStatus: 'PAID',
-      enrollmentStatus: 'ENROLLED',
+      enrollmentStatus: 'ACTIVE',
       examStatus: 'ENROLLED',
       payment_id: payment.paymentId || payment.id,
       paymentId: payment.paymentId || payment.id,
@@ -988,7 +1036,7 @@ async function fulfillVerifiedPayment({
       passingPercentage: passingPct,
       status: 'scheduled',
       paymentStatus: 'PAID',
-      enrollmentStatus: 'ENROLLED',
+      enrollmentStatus: 'ACTIVE',
       examStatus: 'ENROLLED',
       payment_id: payment.paymentId || payment.id,
       paymentId: payment.paymentId || payment.id,
@@ -1007,34 +1055,38 @@ async function fulfillVerifiedPayment({
     db.addDoc('examSchedules', scheduleRecord);
   }
 
-  // Write canonical Firestore examEnrollments document atomically keyed by candidateId + examId
-  const examEnrollment = await upsertExamEnrollmentAtomic({
-    enrollmentId,
-    candidateId: effectiveCandidateId,
-    candidateUid: effectiveUid,
-    candidateEmail: effectiveEmail,
-    candidateName: effectiveName,
-    examId: scopedExamId,
-    certificationId: cert.id,
-    examCode: scopedExamCode,
-    certificationCode: cert.code,
-    examName: cert.name,
-    examLevel: targetCertLevel,
-    examDuration: levelDuration,
-    passingPercentage: passingPct,
-    scheduleId: activeScheduleId,
-    razorpayOrderId: razorpayOrderId || payment.razorpayOrderId || payment.razorpay_order_id,
-    razorpayPaymentId: razorpayPaymentId || payment.razorpayPaymentId || payment.razorpay_payment_id,
-    paymentId: payment.paymentId || payment.id,
-    paymentStatus: 'PAID',
-    enrollmentStatus: 'ENROLLED',
-    examStatus: 'ENROLLED',
-    amount: payment.amount,
-    currency: payment.currency || 'INR',
-    purchasedAt: paidAt,
-    paymentTimestamp: paidAt,
-    allowResetForRetake: true,
-  });
+  // Write canonical Firestore examEnrollments document atomically with PAID / ACTIVE status
+  const resolvedPaidAt = paidAt || new Date().toISOString();
+  const examEnrollment = await upsertExamEnrollmentAtomic(
+    {
+      enrollmentId,
+      candidateId: effectiveCandidateId,
+      candidateUid: effectiveUid,
+      candidateEmail: effectiveEmail,
+      candidateName: effectiveName,
+      examId: scopedExamId,
+      certificationId: cert.id,
+      examCode: scopedExamCode,
+      certificationCode: cert.code,
+      examName: cert.name,
+      examLevel: targetCertLevel,
+      examDuration: levelDuration,
+      passingPercentage: passingPct,
+      scheduleId: activeScheduleId,
+      razorpayOrderId: razorpayOrderId || payment.razorpayOrderId || payment.razorpay_order_id,
+      razorpayPaymentId: razorpayPaymentId || payment.razorpayPaymentId || payment.razorpay_payment_id,
+      paymentId: payment.paymentId || payment.id,
+      paymentStatus: 'PAID',
+      enrollmentStatus: 'ACTIVE',
+      examStatus: 'ENROLLED',
+      amount: payment.amount,
+      currency: payment.currency || 'INR',
+      purchasedAt: resolvedPaidAt,
+      paymentTimestamp: resolvedPaidAt,
+      allowResetForRetake: true,
+    },
+    { strict: Boolean(req?.enforceStrictFirestore) }
+  );
 
   const updatedPayment = db.updateDoc('payments', payment.id, {
     candidateUid: effectiveUid,
@@ -1054,10 +1106,10 @@ async function fulfillVerifiedPayment({
     payment_status: 'successful',
     paymentStatus: 'success',
     signatureVerificationStatus,
-    paidAt,
-    paymentTimestamp: paidAt,
-    verified_at: paidAt,
-    verifiedAt: paidAt,
+    paidAt: resolvedPaidAt,
+    paymentTimestamp: resolvedPaidAt,
+    verified_at: resolvedPaidAt,
+    verifiedAt: resolvedPaidAt,
     enrollment_id: enrollmentId,
     enrollmentId,
     schedule_id: activeScheduleId,
@@ -1336,27 +1388,60 @@ export async function verifyPayment(req, res) {
       console.warn('[Razorpay] Remote payment confirmation notice:', apiCheckErr.message);
     }
 
-    // Fulfill verified payment & create consistent examEnrollments + examSchedules records
+    // Fulfill verified payment & preserve verified payment before Firestore transaction so recovery can always resume
     const paidAt = new Date().toISOString();
-    const fulfilled = await fulfillVerifiedPayment({
-      payment,
-      effectiveUid,
-      effectiveCandidateId,
-      effectiveEmail,
-      effectiveName,
-      effectivePhone,
+    const verifiedPaymentSnapshot = db.updateDoc('payments', payment.id, {
+      candidateUid: effectiveUid,
+      candidateId: effectiveCandidateId,
+      candidateEmail: effectiveEmail,
+      candidateName: effectiveName,
       razorpayOrderId,
+      razorpay_order_id: razorpayOrderId,
       razorpayPaymentId,
-      paidAt,
+      razorpay_payment_id: razorpayPaymentId,
+      payment_status: 'successful',
+      paymentStatus: 'success',
       signatureVerificationStatus: 'verified',
-      req,
+      paidAt,
+      paymentTimestamp: paidAt,
     });
+    if (verifiedPaymentSnapshot?.id) {
+      await syncDocToFirestore('payments', verifiedPaymentSnapshot.id, verifiedPaymentSnapshot).catch(() => {});
+    }
 
-    return res.json({
-      success: true,
-      message: 'Congratulations! Your enrollment payment has been completed successfully. You can now start your certification examination.',
-      ...fulfilled,
-    });
+    try {
+      req.enforceStrictFirestore = Boolean(process.env.VERCEL);
+      const fulfilled = await fulfillVerifiedPayment({
+        payment: verifiedPaymentSnapshot || payment,
+        effectiveUid,
+        effectiveCandidateId,
+        effectiveEmail,
+        effectiveName,
+        effectivePhone,
+        razorpayOrderId,
+        razorpayPaymentId,
+        paidAt,
+        signatureVerificationStatus: 'verified',
+        req,
+      });
+
+      return res.json({
+        success: true,
+        message: 'Congratulations! Your enrollment payment has been completed successfully. You can now start your certification examination.',
+        ...fulfilled,
+      });
+    } catch (fulfillErr) {
+      console.error('[Razorpay Verify] Enrollment save deferred to recovery:', fulfillErr.message);
+      return res.status(503).json({
+        success: false,
+        paymentConfirmed: true,
+        enrollmentPendingRecovery: true,
+        paymentId: payment.paymentId || payment.id,
+        razorpayOrderId,
+        razorpayPaymentId,
+        message: 'Payment confirmed! Finalizing your exam enrollment — recovering automatically.',
+      });
+    }
   } catch (err) {
     console.error('Payment verification error:', err);
     return res.status(500).json({ success: false, message: 'Server error during payment verification.' });

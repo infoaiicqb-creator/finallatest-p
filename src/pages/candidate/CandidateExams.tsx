@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { ExamEngineModal } from '../../components/ExamEngineModal';
 import { CertificateModal } from '../../components/CertificateModal';
 import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
@@ -34,7 +34,9 @@ export const CandidateExams: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navLevel = searchParams.get('level') || (location.state as any)?.level;
 
-  const { user, candidate } = useAuth();
+  const { user, candidate, loading: authLoading } = useAuth();
+  const fetchSeqRef = useRef(0);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
   const candidateId = user?.candidateId || candidate?.candidateId || (user?.id ? `AICQB-${user.id.slice(0, 6).toUpperCase()}` : '');
 
@@ -128,8 +130,9 @@ export const CandidateExams: React.FC = () => {
         return exists ? prev : [navSchedule, ...prev];
       });
     }
+    if (authLoading || !(user || getAuthToken())) return;
     loadSchedules(navSchedule);
-  }, [location.key, searchParams.get('enrolled')]);
+  }, [location.key, searchParams.get('enrolled'), authLoading, user?.uid, user?.id]);
 
   // Auto-open Instructions & Guidelines modal when navigated from Certifications "Start Test"
   useEffect(() => {
@@ -184,14 +187,20 @@ export const CandidateExams: React.FC = () => {
   }, []);
 
   useExamEnrollmentSync(() => {
-    loadSchedules();
-  }, user?.uid || user?.id);
+    if (!authLoading && (user || getAuthToken())) {
+      loadSchedules();
+    }
+  }, authLoading ? undefined : (user?.uid || user?.id));
 
   const loadSchedules = async (justEnrolledSchedule?: any) => {
+    if (authLoading || !(user || getAuthToken())) return;
+    const seq = ++fetchSeqRef.current;
     try {
       setLoading(true);
       const res = await api.getMySchedules();
+      if (seq !== fetchSeqRef.current) return;
       if (res && res.success) {
+        setSyncNotice(null);
         // Enforce real candidate data: exclude only test fixtures flagged as mock
         const cleanUpcoming = Array.isArray(res.upcoming)
           ? res.upcoming.filter((item: any) => !item.isMock && !item.isSeed && item.id !== 'mock_schedule')
@@ -232,17 +241,18 @@ export const CandidateExams: React.FC = () => {
           localStorage.setItem('aicqb_my_completed', JSON.stringify(cleanCompleted));
         } catch (_) { }
       } else {
-        // Retain local schedules if server had transient error or propagation delay
+        // Retain previous in-memory state on transient error; never wipe loaded schedules
         const localUpcoming = (() => {
           try {
             const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
             return raw ? JSON.parse(raw) : [];
           } catch (_) { return []; }
         })();
-        setUpcoming(localUpcoming);
-        setCompleted([]);
+        setUpcoming((prev) => (prev.length > 0 ? prev : localUpcoming));
+        setSyncNotice('Synchronizing your enrollments with Firestore. Showing preserved exam state.');
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (seq !== fetchSeqRef.current) return;
       console.error('Failed to load schedules:', err);
       const localUpcoming = (() => {
         try {
@@ -250,10 +260,17 @@ export const CandidateExams: React.FC = () => {
           return raw ? JSON.parse(raw) : [];
         } catch (_) { return []; }
       })();
-      setUpcoming(localUpcoming);
-      setCompleted([]);
+      setUpcoming((prev) => (prev.length > 0 ? prev : localUpcoming));
+      setSyncNotice('Temporary sync issue loading latest exams. Your existing state is preserved.');
+      if (err?.data?.temporarySyncError || err?.status === 503) {
+        setTimeout(() => {
+          loadSchedules(justEnrolledSchedule);
+        }, 2000);
+      }
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -287,6 +304,18 @@ export const CandidateExams: React.FC = () => {
           View, schedule and launch your online proctored certification examinations.
         </p>
       </div>
+
+      {syncNotice && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2">
+          <span>{syncNotice}</span>
+          <button
+            onClick={() => loadSchedules()}
+            className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold rounded-lg transition-colors cursor-pointer flex-shrink-0"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
 
       {/* Responsive Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
@@ -352,7 +381,7 @@ export const CandidateExams: React.FC = () => {
                         Payment status: Paid
                       </span>
                       <span className="px-2.5 py-0.5 bg-blue-50 text-[#10264B] font-bold text-[10px] rounded-full border border-blue-200">
-                        Enrollment status: Enrolled
+                        Enrollment status: {exam.enrollmentStatus || 'ACTIVE'}
                       </span>
                       {exam.isRetake ? (
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-extrabold text-[10px] rounded-full border border-amber-300 shadow-xs">

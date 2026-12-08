@@ -191,9 +191,14 @@ export function getAuth() {
   return firebaseAuth;
 }
 
+export function getFirestoreDatabaseId() {
+  return process.env.FIRESTORE_DATABASE_ID || 'defalut';
+}
+
 export function getFirebaseStatus() {
   return {
     ...connectionStatus,
+    databaseId: getFirestoreDatabaseId(),
     timestamp: new Date().toISOString(),
   };
 }
@@ -273,9 +278,9 @@ export async function syncCollectionToFirestore(collectionName, items) {
 }
 
 /**
- * Query documents from Firebase Firestore safely (returns [] when disconnected)
+ * Query documents from Firebase Firestore safely (with option to propagate errors when strict read is required)
  */
-export async function fetchCollectionFromFirestore(collectionName, queryBuilder = null) {
+export async function fetchCollectionFromFirestore(collectionName, queryBuilder = null, { strict = false, timeoutMs = 8000 } = {}) {
   const dbInstance = getFirestore();
   if (!dbInstance || !connectionStatus.isConnected) return [];
   try {
@@ -285,12 +290,13 @@ export async function fetchCollectionFromFirestore(collectionName, queryBuilder 
     }
     const snap = await Promise.race([
       ref.get(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore read timeout')), 4500)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`Firestore read timeout (${collectionName})`)), timeoutMs)),
     ]);
     if (!snap || snap.empty) return [];
     return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   } catch (err) {
     console.warn(`[Firebase] Read ${collectionName} fallback:`, err.message);
+    if (strict) throw err;
     return [];
   }
 }

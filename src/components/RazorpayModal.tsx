@@ -392,6 +392,18 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             if (verifyRes && verifyRes.success) {
               handleVerificationSuccess(verifyRes);
             } else {
+              // Recovery retry if payment verified but Firestore enrollment write encountered transient sync delay
+              if (verifyRes?.enrollmentPendingRecovery && (order.paymentId || order.id)) {
+                const recovered = await api.recoverEnrollment({
+                  paymentId: order.paymentId,
+                  razorpayOrderId: response.razorpay_order_id || order.id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                }).catch(() => null);
+                if (recovered?.success) {
+                  handleVerificationSuccess(recovered);
+                  return;
+                }
+              }
               // Fallback check via Razorpay API order reconciliation in case webhook/mobile capture succeeded
               const statusCheck = order.paymentId
                 ? await api.checkPaymentStatus(order.paymentId).catch(() => null)
@@ -405,6 +417,17 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
               }
             }
           } catch (vErr: any) {
+            if (vErr?.data?.enrollmentPendingRecovery || vErr?.status === 503) {
+              const recovered = await api.recoverEnrollment({
+                paymentId: order.paymentId,
+                razorpayOrderId: response.razorpay_order_id || order.id,
+                razorpayPaymentId: response.razorpay_payment_id,
+              }).catch(() => null);
+              if (recovered?.success) {
+                handleVerificationSuccess(recovered);
+                return;
+              }
+            }
             const statusCheck = order.paymentId
               ? await api.checkPaymentStatus(order.paymentId).catch(() => null)
               : null;

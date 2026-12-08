@@ -8,6 +8,7 @@ import {
   handleWebhook,
   handleRazorpayCallback,
   reconcileCandidatePaymentsEndpoint,
+  recoverEnrollment,
   getCandidatePayments,
   getPaymentById,
   processRefund,
@@ -25,6 +26,7 @@ router.post('/create-order', optionalAuthenticate, createOrder);
 router.post('/verify', optionalAuthenticate, verifyPayment);
 router.post('/mark-failed', optionalAuthenticate, markPaymentFailed);
 router.post('/reconcile', authenticate, reconcileCandidatePaymentsEndpoint);
+router.post('/recover', optionalAuthenticate, recoverEnrollment);
 router.all('/callback', handleRazorpayCallback);
 router.all('/test-qr-scan', handleTestQrScan);
 router.get('/status/:paymentId', getPaymentStatus);

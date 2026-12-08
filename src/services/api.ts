@@ -310,6 +310,8 @@ export const api = {
     request(`/payment/status/${encodeURIComponent(paymentId)}?_t=${Date.now()}`, { cache: 'no-store' }),
   reconcilePayments: () =>
     request('/payment/reconcile', { method: 'POST', body: JSON.stringify({}) }),
+  recoverEnrollment: (body: { paymentId?: string; razorpayOrderId?: string; razorpayPaymentId?: string }) =>
+    request('/payment/recover', { method: 'POST', body: JSON.stringify(body || {}) }),
   markPaymentFailed: (body: { paymentId?: string; razorpayOrderId?: string; reason?: string }) =>
     request('/payment/mark-failed', { method: 'POST', body: JSON.stringify(body) }),
   triggerTestQrScan: (payload: {

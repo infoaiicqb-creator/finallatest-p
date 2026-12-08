@@ -3,7 +3,7 @@ import db from '../config/db.js';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getAuth } from '../config/firebase.js';
+import { getAuth, getFirestore } from '../config/firebase.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,6 +87,42 @@ async function verifyAnyToken(token) {
   return jwt.verify(token, getJwtSecret());
 }
 
+async function resolveUserFromDbOrFirestore(decoded) {
+  if (!decoded) return null;
+  const emailLower = (decoded.email || '').toLowerCase().trim();
+  const uidVal = decoded.uid || decoded.id;
+
+  let userDoc = db.findOne(
+    'users',
+    u => (uidVal && (u.uid === uidVal || u.id === uidVal)) || (emailLower && u.email?.toLowerCase() === emailLower)
+  );
+  if (userDoc) return userDoc;
+
+  const fsDb = getFirestore();
+  if (!fsDb) return null;
+
+  try {
+    if (uidVal) {
+      const snap = await fsDb.collection('users').doc(String(uidVal)).get();
+      if (snap.exists) {
+        userDoc = { id: snap.id, ...snap.data() };
+      }
+    }
+    if (!userDoc && emailLower) {
+      const q = await fsDb.collection('users').where('email', '==', emailLower).limit(1).get();
+      if (!q.empty) {
+        userDoc = { id: q.docs[0].id, ...q.docs[0].data() };
+      }
+    }
+    if (userDoc) {
+      db.hydrateDoc('users', userDoc.id || userDoc.uid || uidVal, userDoc);
+    }
+  } catch (err) {
+    console.warn('[Auth Middleware] Firestore user lookup notice:', err.message);
+  }
+  return userDoc;
+}
+
 export async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -107,13 +143,15 @@ export async function authenticate(req, res, next) {
     req.sessionId = incomingSessionId;
     req.deviceId = incomingDeviceId;
 
-    // Refresh user role, status & single-device active session from db
-    const userDoc = db.findOne('users', u => u.uid === decoded.uid || u.id === decoded.uid || (decoded.email && u.email?.toLowerCase() === decoded.email?.toLowerCase()));
+    // Refresh user role, status & candidateId from local db or Firestore (critical on Vercel serverless)
+    const userDoc = await resolveUserFromDbOrFirestore(decoded);
     if (userDoc) {
       if (userDoc.status === 'Suspended') {
         return res.status(403).json({ success: false, message: 'Your account has been suspended. Please contact AIICQB Support.' });
       }
 
+      req.user.uid = userDoc.uid || req.user.uid;
+      req.user.id = userDoc.uid || userDoc.id || req.user.id;
       req.user.fullName = userDoc.fullName || req.user.fullName;
       req.user.role = userDoc.role || req.user.role;
       req.user.status = userDoc.status || 'Active';
@@ -165,8 +203,10 @@ export async function optionalAuthenticate(req, res, next) {
     const decoded = await verifyAnyToken(token);
     req.user = decoded;
 
-    const userDoc = db.findOne('users', u => u.uid === decoded.uid || u.id === decoded.uid || (decoded.email && u.email?.toLowerCase() === decoded.email?.toLowerCase()));
+    const userDoc = await resolveUserFromDbOrFirestore(decoded);
     if (userDoc) {
+      req.user.uid = userDoc.uid || req.user.uid;
+      req.user.id = userDoc.uid || userDoc.id || req.user.id;
       req.user.fullName = userDoc.fullName || req.user.fullName;
       req.user.role = userDoc.role || req.user.role;
       req.user.status = userDoc.status || 'Active';

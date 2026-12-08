@@ -7,6 +7,8 @@ import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
 import authRoutes from './routes/authRoutes.js';
+import { getFirebaseStatus } from './config/firebase.js';
+import { getRazorpayKeyId, getRazorpayKeySecret, getWebhookSecret } from './config/razorpay.js';
 import certificationRoutes from './routes/certificationRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import examRoutes from './routes/examRoutes.js';
@@ -147,12 +149,26 @@ app.use((req, res, next) => {
   next();
 });
 
-// Health Check
+// Health Check (includes safe non-secret Firebase & Razorpay configuration readiness)
 app.get(['/api/health', '/health'], (req, res) => {
+  const fbStatus = getFirebaseStatus();
+  const rzpKeyId = getRazorpayKeyId();
   res.json({
     status: 'online',
     platform: 'AIICQB - AI International Certification & Qualification Board',
     version: '2026.1.0-PROD',
+    environment: process.env.VERCEL ? 'vercel' : (process.env.NODE_ENV || 'development'),
+    firebase: {
+      connected: Boolean(fbStatus.isConnected),
+      mode: fbStatus.mode,
+      projectId: fbStatus.projectId,
+      databaseId: fbStatus.databaseId,
+    },
+    razorpay: {
+      configured: Boolean(rzpKeyId && getRazorpayKeySecret()),
+      mode: rzpKeyId ? (rzpKeyId.startsWith('rzp_live_') ? 'live' : 'test') : 'unconfigured',
+      webhookConfigured: Boolean(getWebhookSecret()),
+    },
     timestamp: new Date().toISOString(),
   });
 });

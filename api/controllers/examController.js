@@ -472,7 +472,9 @@ export async function getCandidateSchedules(req, res) {
     });
 
     // Deduplicate upcoming by (certification, level) & backfill from Firestore examEnrollments single source of truth
-    const candidateExamEnrollments = await getCandidateExamEnrollments(req.user.uid, req.user.candidateId, req.user.email);
+    const candidateExamEnrollments = await getCandidateExamEnrollments(req.user.uid, req.user.candidateId, req.user.email, {
+      strictFirestore: Boolean(process.env.VERCEL),
+    });
     const uniqueUpcoming = [];
     const seenCertLevels = new Set();
     for (const u of pendingUpcoming) {
@@ -508,9 +510,10 @@ export async function getCandidateSchedules(req, res) {
         uniqueUpcoming.push({
           ...u,
           paymentStatus: matchedEe?.paymentStatus || 'PAID',
-          enrollmentStatus: matchedEe?.enrollmentStatus || 'ENROLLED',
+          enrollmentStatus: matchedEe?.enrollmentStatus || 'ACTIVE',
           examStatus: derivedExamStatus,
           purchasedAt: matchedEe?.purchasedAt || u.purchasedAt || u.createdAt,
+          paymentTimestamp: matchedEe?.paymentTimestamp || matchedEe?.purchasedAt || u.purchasedAt || u.createdAt,
           startedAt: matchedEe?.startedAt || inProgAttempt?.startTime || null,
           savedAnswersCount: inProgAttempt?.answers ? Object.keys(inProgAttempt.answers).length : 0,
           remainingSeconds: inProgAttempt?.remainingSeconds ?? null,
@@ -564,9 +567,10 @@ export async function getCandidateSchedules(req, res) {
         passingPercentage: Number(ee.passingPercentage || 70),
         status: 'scheduled',
         paymentStatus: 'PAID',
-        enrollmentStatus: 'ENROLLED',
+        enrollmentStatus: 'ACTIVE',
         examStatus: exSt === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'ENROLLED',
         purchasedAt: ee.purchasedAt || ee.updatedAt,
+        paymentTimestamp: ee.paymentTimestamp || ee.purchasedAt || ee.updatedAt,
         startedAt: ee.startedAt || null,
         totalAttemptsAllowed: 3,
         attemptsCompleted: 0,
@@ -586,6 +590,14 @@ export async function getCandidateSchedules(req, res) {
       attempts,
     });
   } catch (err) {
+    console.error('[Exams] getCandidateSchedules error:', err.message);
+    if (String(err.message || '').includes('Firestore')) {
+      return res.status(503).json({
+        success: false,
+        temporarySyncError: true,
+        message: 'Temporarily syncing enrollment data from Firestore. Retrying automatically.',
+      });
+    }
     return res.status(500).json({ success: false, message: 'Failed to fetch exam schedules' });
   }
 }

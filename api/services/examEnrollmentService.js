@@ -91,8 +91,8 @@ export function matchesRecordLevel(record, targetLevelName) {
 
 function buildExamEnrollmentPayload(payload = {}, existing = null) {
   const canonicalCandidateKey =
+    (payload.candidateUid && !String(payload.candidateUid).startsWith('guest_') ? payload.candidateUid : null) ||
     (payload.candidateId && !String(payload.candidateId).startsWith('AICQB-CAND-') ? payload.candidateId : null) ||
-    payload.candidateUid ||
     payload.candidateEmail ||
     'guest';
   const rawBaseCertId = extractBaseCertId(payload.certificationId || payload.examId || payload.certificationCode);
@@ -139,7 +139,7 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
   const finalEnrollmentStatus =
     payload.enrollmentStatus ||
     (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
-      ? 'ENROLLED'
+      ? 'ACTIVE'
       : finalExamStatus === 'PAYMENT_PENDING'
         ? 'PENDING'
         : finalExamStatus === 'PAYMENT_FAILED'
@@ -153,10 +153,10 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
     ...(existing || {}),
     id: docKey,
     enrollmentId: payload.enrollmentId || existing?.enrollmentId || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
-    candidateId: payload.candidateId || existing?.candidateId || canonicalCandidateKey,
-    candidateUid: payload.candidateUid || existing?.candidateUid || '',
-    candidateEmail: (payload.candidateEmail || existing?.candidateEmail || '').toLowerCase(),
-    candidateName: payload.candidateName || existing?.candidateName || 'Candidate',
+    candidateId: (payload.candidateId && !String(payload.candidateId).startsWith('AICQB-CAND-')) ? payload.candidateId : (existing?.candidateId || canonicalCandidateKey),
+    candidateUid: (payload.candidateUid && !String(payload.candidateUid).startsWith('guest_')) ? payload.candidateUid : (existing?.candidateUid || ''),
+    candidateEmail: (payload.candidateEmail && payload.candidateEmail !== 'candidate@aicqb.org') ? payload.candidateEmail.toLowerCase() : (existing?.candidateEmail || '').toLowerCase(),
+    candidateName: (payload.candidateName && payload.candidateName !== 'Candidate') ? payload.candidateName : (existing?.candidateName || 'Candidate'),
     certificationId: rawBaseCertId,
     examId,
     examCode,
@@ -183,6 +183,7 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
     startedAt: payload.startedAt || existing?.startedAt || null,
     completedAt: payload.completedAt || existing?.completedAt || null,
     result: payload.result !== undefined ? payload.result : (existing?.result ?? null),
+    createdAt: existing?.createdAt || payload.createdAt || nowIso,
     updatedAt: nowIso,
   };
 }
@@ -220,7 +221,7 @@ export function upsertExamEnrollment(payload = {}) {
  * Atomic Firestore transaction upsert keyed by candidateId + examId.
  * Guarantees idempotent creation and protects captured/enrolled records across concurrent webhook/callback writes.
  */
-export async function upsertExamEnrollmentAtomic(payload = {}) {
+export async function upsertExamEnrollmentAtomic(payload = {}, { strict = false } = {}) {
   const existingLocal = findLocalMatchingExamEnrollment(payload);
   const initialRecord = buildExamEnrollmentPayload(payload, existingLocal);
   if (!initialRecord) return null;
@@ -249,7 +250,10 @@ export async function upsertExamEnrollmentAtomic(payload = {}) {
     db.hydrateDoc('examEnrollments', committedRecord.id, committedRecord);
     return committedRecord;
   } catch (err) {
-    console.warn(`[examEnrollments] Transaction fallback (${initialRecord.id}):`, err.message);
+    console.warn(`[examEnrollments] Transaction failure (${initialRecord.id}):`, err.message);
+    if (strict) {
+      throw new Error(`Firestore enrollment persistence failed: ${err.message}`);
+    }
     return db.setDoc('examEnrollments', initialRecord.id, initialRecord);
   }
 }
@@ -258,7 +262,7 @@ export async function upsertExamEnrollmentAtomic(payload = {}) {
  * Pull candidate's cloud Firestore state across core exam/payment collections into local container cache
  * so Vercel serverless containers and multi-device logins always see Firestore as single source of truth.
  */
-export async function hydrateCandidateStateFromFirestore(uid, candidateId, email) {
+export async function hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict = false } = {}) {
   const fbStatus = getFirebaseStatus();
   if (!fbStatus.isConnected) return false;
   // On persistent local Node server (non-Vercel), local JSON DB is already warm in memory and mirrored to Firestore on write.
@@ -273,9 +277,9 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
     await Promise.all(
       collections.map(async (col) => {
         const queryPromises = [];
-        if (candidateId) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateId', '==', candidateId)));
-        else if (uid) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateUid', '==', uid)));
-        if (emailLower) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateEmail', '==', emailLower)));
+        if (uid) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateUid', '==', uid), { strict }));
+        if (candidateId) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateId', '==', candidateId), { strict }));
+        if (emailLower) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateEmail', '==', emailLower), { strict }));
         const batches = await Promise.all(queryPromises);
         for (const docs of batches) {
           for (const doc of docs) {
@@ -296,6 +300,7 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
     return true;
   } catch (err) {
     console.warn('[Firestore] Candidate state hydration warning:', err.message);
+    if (strict) throw err;
     return false;
   }
 }
@@ -303,16 +308,16 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
 /**
  * Fetch candidate's level-scoped examEnrollments using Firestore as single source of truth when connected.
  */
-export async function getCandidateExamEnrollments(uid, candidateId, email) {
+export async function getCandidateExamEnrollments(uid, candidateId, email, { strictFirestore = false } = {}) {
   const fbStatus = getFirebaseStatus();
   if (fbStatus.isConnected) {
     try {
       const [, eeBatches] = await Promise.all([
-        hydrateCandidateStateFromFirestore(uid, candidateId, email),
+        hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict: strictFirestore }),
         Promise.all([
-          candidateId ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateId', '==', candidateId)) : Promise.resolve([]),
-          uid ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateUid', '==', uid)) : Promise.resolve([]),
-          email ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateEmail', '==', email.toLowerCase())) : Promise.resolve([]),
+          uid ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateUid', '==', uid), { strict: strictFirestore }) : Promise.resolve([]),
+          candidateId ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateId', '==', candidateId), { strict: strictFirestore }) : Promise.resolve([]),
+          email ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateEmail', '==', email.toLowerCase()), { strict: strictFirestore }) : Promise.resolve([]),
         ]),
       ]);
 
@@ -345,6 +350,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email) {
       }
     } catch (err) {
       console.warn('[examEnrollments] Firestore sync read warning:', err.message);
+      if (strictFirestore) throw err;
     }
   }
 
@@ -408,15 +414,58 @@ export async function getCandidateExamEnrollments(uid, candidateId, email) {
       razorpayPaymentId: matchedPay?.razorpayPaymentId || matchedPay?.razorpay_payment_id,
       paymentId: matchedPay?.paymentId || enr.paymentId,
       paymentStatus: 'PAID',
-      enrollmentStatus: 'ENROLLED',
+      enrollmentStatus: 'ACTIVE',
       examStatus: isDone ? 'COMPLETED' : isInProg ? 'IN_PROGRESS' : 'ENROLLED',
       amount: enr.amount || matchedPay?.amount || 0,
       currency: enr.currency || matchedPay?.currency || 'INR',
       purchasedAt: enr.purchasedAt || enr.enrollmentDate || enr.createdAt || matchedPay?.paidAt,
+      paymentTimestamp: enr.purchasedAt || matchedPay?.paidAt || enr.createdAt,
       startedAt: enr.startedAt || null,
       completedAt: enr.completedAt || matchedCert?.issueDate || null,
       result: matchedResult ? { score: matchedResult.score, maxScore: matchedResult.maxScore, percentage: matchedResult.percentage, passed: matchedResult.passed } : null,
     });
+  }
+
+  // Recovery sweep: ensure every verified PAID payment has an ACTIVE examEnrollment even if initial write failed transiently
+  const verifiedPayments = payments.filter(p => p.payment_status === 'successful' || p.paymentStatus === 'success');
+  for (const pay of verifiedPayments) {
+    const cId = pay.certificationId || pay.certification_id;
+    const cCode = pay.certificationCode;
+    if (!cId && !cCode) continue;
+    const pLevel = canonicalLevelName(pay.certificationLevel || pay.certification_level || pay.levelName || 'Professional Level');
+    const scopedId = getScopedExamId(cId || cCode, pLevel);
+    const alreadyEe = db.findOne(
+      'examEnrollments',
+      e => matchesCandidateEnrollment(e, uid, candidateId, email) && e.examId === scopedId && e.paymentStatus === 'PAID'
+    );
+    if (!alreadyEe) {
+      await upsertExamEnrollmentAtomic({
+        enrollmentId: pay.enrollmentId || pay.enrollment_id,
+        candidateId: candidateId || pay.candidateId,
+        candidateUid: uid || pay.candidateUid,
+        candidateEmail: email || pay.candidateEmail,
+        candidateName: pay.candidateName,
+        certificationId: cId,
+        examId: scopedId,
+        examCode: getLevelExamCode(cCode, pLevel),
+        certificationCode: cCode,
+        examName: pay.certificationName || 'Certification Exam',
+        examLevel: pLevel,
+        examDuration: pay.examDuration || 90,
+        passingPercentage: pay.passingPercentage || 70,
+        scheduleId: pay.scheduleId || pay.schedule_id,
+        razorpayOrderId: pay.razorpayOrderId || pay.razorpay_order_id,
+        razorpayPaymentId: pay.razorpayPaymentId || pay.razorpay_payment_id,
+        paymentId: pay.paymentId || pay.id,
+        paymentStatus: 'PAID',
+        enrollmentStatus: 'ACTIVE',
+        examStatus: 'ENROLLED',
+        amount: pay.amount || 0,
+        currency: pay.currency || 'INR',
+        purchasedAt: pay.paidAt || pay.createdAt,
+        paymentTimestamp: pay.paymentTimestamp || pay.paidAt || pay.createdAt,
+      }).catch(() => null);
+    }
   }
 
   return db.find('examEnrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));

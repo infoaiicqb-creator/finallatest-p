@@ -395,7 +395,9 @@ export async function getCandidateCertificationStatus(req, res) {
       }
     }
 
-    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email);
+    const examEnrollments = await getCandidateExamEnrollments(uid, candidateId, email, {
+      strictFirestore: Boolean(process.env.VERCEL),
+    });
 
     const completedExamIds = Array.from(new Set([
       ...certificates.map(c => getScopedExamId(c.certificationId, recLevelKey(c))),
@@ -481,7 +483,7 @@ export async function getCandidateCertificationStatus(req, res) {
           const paySt = String(e.paymentStatus || '').toUpperCase();
           const enrSt = String(e.enrollmentStatus || '').toUpperCase();
           const exSt = String(e.examStatus || '').toUpperCase();
-          return exSt !== 'COMPLETED' && (paySt === 'PAID' || enrSt === 'ENROLLED' || exSt === 'IN_PROGRESS');
+          return exSt !== 'COMPLETED' && (paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || exSt === 'IN_PROGRESS');
         })
         .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
     ])).filter(id => Boolean(id) && !completedExamIds.includes(id));
@@ -517,6 +519,10 @@ export async function getCandidateCertificationStatus(req, res) {
       certificates,
     });
   } catch (err) {
+    console.error('[Certifications] Status fetch error:', err.message);
+    if (String(err.message || '').includes('Firestore')) {
+      return res.status(503).json({ success: false, temporarySyncError: true, message: 'Temporarily syncing enrollment records from database.' });
+    }
     return res.status(500).json({ success: false, message: 'Failed to fetch candidate certification status' });
   }
 }

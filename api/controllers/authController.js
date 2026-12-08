@@ -289,8 +289,8 @@ export async function login(req, res) {
     const cleanInput = email.trim().toLowerCase();
     const cleanDigits = cleanInput.replace(/\D/g, '');
 
-    // Allow login by email or phone number
-    const user = db.findOne('users', u => {
+    // Allow login by email or phone number (check Firestore if missing on cold Vercel container)
+    let user = db.findOne('users', u => {
       if (u.email && u.email.toLowerCase() === cleanInput) return true;
       if (cleanDigits.length >= 10 && u.phoneNumber) {
         const userPhoneDigits = u.phoneNumber.replace(/\D/g, '');
@@ -298,6 +298,21 @@ export async function login(req, res) {
       }
       return false;
     });
+
+    if (!user) {
+      const firestore = getFirestore();
+      if (firestore) {
+        try {
+          const emailSnap = await firestore.collection('users').where('email', '==', cleanInput).limit(1).get();
+          if (!emailSnap.empty) {
+            user = { id: emailSnap.docs[0].id, ...emailSnap.docs[0].data() };
+            db.hydrateDoc('users', user.id || user.uid, user);
+          }
+        } catch (fsErr) {
+          console.warn('[Login] Firestore user lookup notice:', fsErr.message);
+        }
+      }
+    }
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Invalid credentials. Please check your Email ID/Mobile Number or password.' });
@@ -606,10 +621,29 @@ export async function refreshSession(req, res) {
     }
 
     const cleanEmail = (claims.email || '').toLowerCase().trim();
-    const user = db.findOne(
+    let user = db.findOne(
       'users',
       u => (claims.uid && (u.uid === claims.uid || u.id === claims.uid)) || (cleanEmail && u.email?.toLowerCase() === cleanEmail)
     );
+
+    if (!user) {
+      const firestore = getFirestore();
+      if (firestore) {
+        try {
+          if (claims.uid) {
+            const docSnap = await firestore.collection('users').doc(String(claims.uid)).get();
+            if (docSnap.exists) user = { id: docSnap.id, ...docSnap.data() };
+          }
+          if (!user && cleanEmail) {
+            const q = await firestore.collection('users').where('email', '==', cleanEmail).limit(1).get();
+            if (!q.empty) user = { id: q.docs[0].id, ...q.docs[0].data() };
+          }
+          if (user) db.hydrateDoc('users', user.id || user.uid, user);
+        } catch (fsErr) {
+          console.warn('[refreshSession] Firestore lookup notice:', fsErr.message);
+        }
+      }
+    }
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Account not found.' });
@@ -669,15 +703,25 @@ export async function getMe(req, res) {
 
     let user = db.findOne('users', u => (uid && (u.uid === uid || u.id === uid)) || (reqEmail && u.email?.toLowerCase() === reqEmail));
 
-    // Try fetching directly from Firestore if missing from local cache
-    if (!user && uid) {
+    // Fetch directly from Firestore if missing from local cache (both by uid and email)
+    if (!user && (uid || reqEmail)) {
       try {
         const firestore = getFirestore();
         if (firestore) {
-          const docSnap = await firestore.collection('users').doc(String(uid)).get();
-          if (docSnap.exists) {
-            user = { id: docSnap.id, ...docSnap.data() };
-            db.setDoc('users', user.id || user.uid, user);
+          if (uid) {
+            const docSnap = await firestore.collection('users').doc(String(uid)).get();
+            if (docSnap.exists) {
+              user = { id: docSnap.id, ...docSnap.data() };
+            }
+          }
+          if (!user && reqEmail) {
+            const q = await firestore.collection('users').where('email', '==', reqEmail).limit(1).get();
+            if (!q.empty) {
+              user = { id: q.docs[0].id, ...q.docs[0].data() };
+            }
+          }
+          if (user) {
+            db.hydrateDoc('users', user.id || user.uid || uid, user);
           }
         }
       } catch (fsErr) {
@@ -727,6 +771,23 @@ export async function getMe(req, res) {
     );
 
     if (!candidate && user.role === 'Candidate') {
+      try {
+        const firestore = getFirestore();
+        if (firestore) {
+          if (uid) {
+            const cSnap = await firestore.collection('candidates').doc(String(uid)).get();
+            if (cSnap.exists) candidate = { id: cSnap.id, ...cSnap.data() };
+          }
+          if (!candidate && user.email) {
+            const q = await firestore.collection('candidates').where('email', '==', user.email.toLowerCase()).limit(1).get();
+            if (!q.empty) candidate = { id: q.docs[0].id, ...q.docs[0].data() };
+          }
+          if (candidate) db.hydrateDoc('candidates', candidate.id || candidate.uid || uid, candidate);
+        }
+      } catch (_) {}
+    }
+
+    if (!candidate && user.role === 'Candidate') {
       candidate = {
         id: user.uid,
         uid: user.uid,
@@ -751,7 +812,7 @@ export async function getMe(req, res) {
         updatedAt: new Date().toISOString(),
       };
       db.setDoc('candidates', candidate.uid, candidate);
-      syncDocToFirestore('candidates', candidate.uid, candidate).catch(() => {});
+      await syncDocToFirestore('candidates', candidate.uid, candidate).catch(() => {});
     }
 
     const examEnrollments = user.role === 'Candidate'

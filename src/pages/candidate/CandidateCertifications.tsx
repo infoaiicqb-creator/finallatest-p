@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { Certification, Certificate } from '../../types';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { CertificateModal } from '../../components/CertificateModal';
@@ -44,7 +44,8 @@ const safeReadArray = <T = any>(key: string): T[] => {
 
 export const CandidateCertifications: React.FC = () => {
   const navigate = useNavigate();
-  const { user, candidate } = useAuth();
+  const { user, candidate, loading: authLoading } = useAuth();
+  const fetchSeqRef = useRef(0);
 
   const [certifications, setCertifications] = useState<Certification[]>(() => safeReadArray<Certification>('aicqb_all_certifications'));
   const [loading, setLoading] = useState(false);
@@ -72,7 +73,7 @@ export const CandidateCertifications: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [searchTerm, selectedDomain]);
+  }, [searchTerm, selectedDomain, authLoading, user?.uid, (user as any)?.id]);
 
   useEffect(() => {
     const syncPortal = (evt: any) => {
@@ -112,10 +113,14 @@ export const CandidateCertifications: React.FC = () => {
 
   // Live Firestore & mobile-return focus synchronization
   useExamEnrollmentSync(() => {
-    loadData();
-  }, user?.uid || (user as any)?.id);
+    if (!authLoading && (user || getAuthToken())) {
+      loadData();
+    }
+  }, authLoading ? undefined : (user?.uid || (user as any)?.id));
 
   const loadData = async () => {
+    const seq = ++fetchSeqRef.current;
+    const isAuthed = !authLoading && Boolean(user || getAuthToken());
     try {
       if (certifications.length === 0) setLoading(true);
       const [certRes, statusRes, levelsRes] = await Promise.all([
@@ -124,9 +129,13 @@ export const CandidateCertifications: React.FC = () => {
           domain: selectedDomain === 'All Categories' ? 'All' : selectedDomain,
           publicOnly: 'true',
         }).catch(() => ({ success: false, certifications: [] })),
-        api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [] })),
+        isAuthed
+          ? api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [] }))
+          : Promise.resolve({ success: false, skippedAuth: true, enrolledCertIds: [], completedCertIds: [] }),
         api.getExamLevels().catch(() => ({ success: false, levels: [] })),
       ]);
+
+      if (seq !== fetchSeqRef.current) return;
 
       if (levelsRes && levelsRes.success && Array.isArray(levelsRes.levels)) {
         setExamLevelsCatalog(levelsRes.levels);
@@ -180,7 +189,9 @@ export const CandidateCertifications: React.FC = () => {
     } catch (err) {
       console.error('Failed to load certifications data:', err);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -305,6 +316,7 @@ export const CandidateCertifications: React.FC = () => {
       const enrolled =
         !completed &&
         (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
+          ['ACTIVE', 'ENROLLED'].includes(String(matchedEe?.enrollmentStatus || '').toUpperCase()) ||
           ['PAID', 'ENROLLED'].includes(String(matchedEe?.paymentStatus || '').toUpperCase()) ||
           (['paid', 'enrolled', 'active', 'in-progress', 'success'].includes(String(matchedEnrollment?.status || '').toLowerCase()) &&
             !matchedEnrollment?.isExhausted) ||

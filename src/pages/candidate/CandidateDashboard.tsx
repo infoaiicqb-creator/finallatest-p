@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { CertificateModal } from '../../components/CertificateModal';
 import { Certificate, ExamSchedule } from '../../types';
 import { getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
@@ -43,7 +43,8 @@ const safeReadArray = <T = any>(key: string): T[] => {
 };
 
 export const CandidateDashboard: React.FC = () => {
-  const { user, candidate, refreshUser } = useAuth();
+  const { user, candidate, loading: authLoading, refreshUser } = useAuth();
+  const fetchSeqRef = useRef(0);
   const navigate = useNavigate();
 
   const [activeCertificates, setActiveCertificates] = useState<Certificate[]>(() => safeReadArray<Certificate>('aicqb_my_certs'));
@@ -59,8 +60,9 @@ export const CandidateDashboard: React.FC = () => {
   const [copiedReferral, setCopiedReferral] = useState(false);
 
   useEffect(() => {
+    if (authLoading || !(user || getAuthToken())) return;
     loadDashboardData();
-  }, [user?.id, user?.candidateId]);
+  }, [authLoading, user?.uid, user?.id, user?.candidateId]);
 
   useEffect(() => {
     const onEnrolled = (evt: any) => {
@@ -131,16 +133,22 @@ export const CandidateDashboard: React.FC = () => {
   }, []);
 
   useExamEnrollmentSync(() => {
-    loadDashboardData();
-  }, user?.uid || user?.id);
+    if (!authLoading && (user || getAuthToken())) {
+      loadDashboardData();
+    }
+  }, authLoading ? undefined : (user?.uid || user?.id));
 
   const loadDashboardData = async (optimisticSchedule?: any) => {
+    if (authLoading || !(user || getAuthToken())) return;
+    const seq = ++fetchSeqRef.current;
     try {
       const [certRes, examRes, statusRes] = await Promise.all([
         api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
         api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [] })),
         api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [], enrollments: [] })),
       ]);
+
+      if (seq !== fetchSeqRef.current) return;
 
       if (certRes?.success && Array.isArray(certRes.certificates)) {
         setActiveCertificates(certRes.certificates);
@@ -204,7 +212,9 @@ export const CandidateDashboard: React.FC = () => {
     } catch (err) {
       console.error('Failed to load candidate dashboard:', err);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
