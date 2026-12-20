@@ -55,24 +55,30 @@ const detectUserCountry = (userCountry?: string) => {
   return 'India';
 };
 
+let cachedRazorpayLogoPromise: Promise<string> | null = null;
+
 const loadRazorpayLogoUrl = async (): Promise<string> => {
+  if (cachedRazorpayLogoPromise) return cachedRazorpayLogoPromise;
   const absoluteFallback =
     typeof window !== 'undefined' ? `${window.location.origin}/aicqb-favicon.png` : '/aicqb-favicon.png';
-  try {
-    // Convert square AIICQB emblem to inline Data URI so Razorpay's HTTPS checkout iframe
-    // displays it cleanly on both localhost and production domains without mixed-content blocks.
-    const resp = await fetch('/aicqb-favicon.png');
-    if (!resp.ok) return absoluteFallback;
-    const blob = await resp.blob();
-    return await new Promise<string>((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : absoluteFallback);
-      reader.onerror = () => resolve(absoluteFallback);
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return absoluteFallback;
-  }
+  cachedRazorpayLogoPromise = (async () => {
+    try {
+      // Convert square AIICQB emblem to inline Data URI so Razorpay's HTTPS checkout iframe
+      // displays it cleanly on both localhost and production domains without mixed-content blocks.
+      const resp = await fetch('/aicqb-favicon.png');
+      if (!resp.ok) return absoluteFallback;
+      const blob = await resp.blob();
+      return await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : absoluteFallback);
+        reader.onerror = () => resolve(absoluteFallback);
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return absoluteFallback;
+    }
+  })();
+  return cachedRazorpayLogoPromise;
 };
 
 const loadRazorpayScript = (): Promise<boolean> => {
@@ -346,7 +352,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       if (!order) {
         setError(
           orderRes?.message ||
-            'Unable to create Razorpay payment order on server. Please check your connection or retry.'
+          'Unable to create Razorpay payment order on server. Please check your connection or retry.'
         );
         setStatus('error');
         return;
@@ -500,6 +506,17 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     launchRazorpayCheckout();
   }, []);
 
+  useEffect(() => {
+    if (status === 'open') {
+      document.body.classList.add('rzp-checkout-active');
+      return () => {
+        document.body.classList.remove('rzp-checkout-active');
+      };
+    }
+    document.body.classList.remove('rzp-checkout-active');
+    return undefined;
+  }, [status]);
+
   // Mobile UPI / GPay / PhonePe background return synchronization & webhook polling
   useEffect(() => {
     if (!orderData?.paymentId || status === 'success' || status === 'already_enrolled') return;
@@ -533,13 +550,14 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     };
   }, [orderData?.paymentId, status]);
 
-  // While Razorpay's own native modal is open, render nothing behind it
-  if (status === 'open') {
+  // While initializing order or while Razorpay's own official checkout page is open,
+  // render nothing in front of/behind it so clicking Enroll opens Razorpay directly without intermediate popups.
+  if (status === 'launching' || status === 'open') {
     return null;
   }
 
-  // Minimal loading spinner while Razorpay popup initializes or verifies payment
-  if (status === 'launching' || status === 'verifying') {
+  // Verification feedback screen after Razorpay payment returns while backend/Firestore confirms enrollment
+  if (status === 'verifying') {
     return (
       <div className="fixed inset-0 z-50 bg-[#050E1F]/60 backdrop-blur-xs flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl px-6 py-5 shadow-2xl border border-slate-200 flex flex-col items-center gap-3 max-w-xs w-full text-center">
@@ -548,18 +566,10 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             <Loader2 className="w-5 h-5 animate-spin text-[#F47716] flex-shrink-0" />
             <div className="text-left min-w-0">
               <p className="text-sm font-extrabold text-[#10264B]">
-                {status === 'verifying'
-                  ? 'Completing Enrollment...'
-                  : BYPASS_RAZORPAY
-                    ? 'Processing Enrollment...'
-                    : 'Opening Razorpay...'}
+                Completing Enrollment...
               </p>
               <p className="text-[11px] text-slate-500 truncate">
-                {status === 'verifying'
-                  ? 'Confirming enrollment & assigning exam'
-                  : isIndia
-                    ? `Preparing ₹${effectiveFee.toLocaleString('en-IN')} INR checkout`
-                    : `Preparing ${formatUsd(listedUsdFee)} USD checkout`}
+                Confirming enrollment & assigning exam
               </p>
             </div>
           </div>

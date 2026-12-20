@@ -65,10 +65,9 @@ export const Navbar: React.FC = () => {
             className="absolute left-1/2 -translate-x-1/2 md:static md:translate-x-0 flex items-center justify-center group py-1 sm:py-2"
           >
             <img
-              src="/aiicqb-mobile-logo.png"
+              src="/aiicqb-full-logo.png"
               alt="AIICQB Logo"
-              className="md:hidden h-14 w-auto max-w-[195px] object-contain"
-              style={{ imageRendering: '-webkit-optimize-contrast' }}
+              className="md:hidden h-[52px] sm:h-[56px] w-auto max-w-[66vw] object-contain select-none"
             />
             <img
               src="/aicqb-logo.png"
@@ -241,10 +240,9 @@ export const Navbar: React.FC = () => {
               className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center py-1"
             >
               <img
-                src="/aiicqb-mobile-logo.png"
+                src="/aiicqb-full-logo.png"
                 alt="AIICQB Logo"
-                className="h-14 w-auto max-w-[195px] object-contain"
-                style={{ imageRendering: '-webkit-optimize-contrast' }}
+                className="h-[52px] sm:h-[56px] w-auto max-w-[66vw] object-contain select-none"
               />
             </Link>
             <button

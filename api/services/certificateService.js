@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import db from '../config/db.js';
+import { syncDocToFirestore } from '../config/firebase.js';
 
 /**
  * Maps certification name, code or domain to standardized 2-letter abbreviation
@@ -334,6 +335,7 @@ export async function generateCertificate({
 
   // Add document to database (protected by unique constraint)
   db.addDoc('certificates', certificateRecord);
+  await syncDocToFirestore('certificates', certificateRecord.id, certificateRecord).catch(() => {});
 
   // Log into certificateVerification registry
   db.addDoc('certificateVerification', {
@@ -351,7 +353,7 @@ export async function generateCertificate({
  * Ensures candidate receives all certificates for passed exams, schedules, and completed enrollments.
  */
 export async function ensureCandidateCertificates({ uid, email, candidateId, fullName }) {
-  await db.hydrateCollections(['certificates', 'results', 'examSchedules', 'enrollments', 'certifications', 'systemSettings']);
+  await db.hydrateCollections(['certificates', 'results', 'examSchedules', 'enrollments', 'examEnrollments', 'certifications', 'systemSettings']);
   const cleanEmail = email ? email.toLowerCase().trim() : '';
 
   // 1. Current certificates
@@ -385,7 +387,21 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
     e.status === 'completed'
   );
 
-  const passedItems = [...passedResults, ...completedSchedules, ...completedEnrollments];
+  // 5. Passed canonical examEnrollments
+  const passedExamEnrollments = db.find('examEnrollments', ee =>
+    ((uid && ee.candidateUid === uid) ||
+      (candidateId && (ee.candidateId === candidateId || ee.candidate_id === candidateId)) ||
+      (cleanEmail && ee.candidateEmail && ee.candidateEmail.toLowerCase() === cleanEmail)) &&
+    String(ee.examStatus || '').toUpperCase() === 'COMPLETED' &&
+    Boolean(ee.result?.passed)
+  ).map(ee => ({
+    ...ee,
+    level: ee.examLevel || ee.certificationLevel,
+    score: ee.result?.score ?? ee.result?.percentage,
+    percentage: ee.result?.percentage,
+  }));
+
+  const passedItems = [...passedResults, ...completedSchedules, ...completedEnrollments, ...passedExamEnrollments];
 
   for (const item of passedItems) {
     const certId = item.certificationId || item.certification_id;

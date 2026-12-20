@@ -306,7 +306,7 @@ export async function revokeCertificate(req, res) {
       status: 'Revoked',
       revocationReason: reason || 'Administrative compliance action.',
       revokedAt: new Date().toISOString(),
-      revokedBy: req.user?.email || 'admin@aicqb.org',
+      revokedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
 
@@ -333,7 +333,7 @@ export async function reinstateCertificate(req, res) {
       revokedAt: null,
       revokedBy: null,
       reinstatedAt: new Date().toISOString(),
-      reinstatedBy: req.user?.email || 'admin@aicqb.org',
+      reinstatedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
 
@@ -356,7 +356,7 @@ export async function suspendCertificateAdmin(req, res) {
       status: 'Suspended',
       suspensionReason: reason,
       suspendedAt: new Date().toISOString(),
-      suspendedBy: req.user?.email || 'admin@aicqb.org',
+      suspendedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
 
@@ -377,7 +377,7 @@ export async function approveCertificateAdmin(req, res) {
       status: 'Issued',
       verificationStatus: 'Verified',
       approvedAt: new Date().toISOString(),
-      approvedBy: req.user?.email || 'admin@aicqb.org',
+      approvedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
 
@@ -400,7 +400,7 @@ export async function rejectCertificateAdmin(req, res) {
       verificationStatus: 'Rejected',
       rejectionReason: reason,
       rejectedAt: new Date().toISOString(),
-      rejectedBy: req.user?.email || 'admin@aicqb.org',
+      rejectedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
 

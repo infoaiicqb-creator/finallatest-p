@@ -230,7 +230,7 @@ async function runTests() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'admin@aicqb.org',
+        email: 'admin@aiicqb.org',
         password: 'Admin@123456',
       }),
     });

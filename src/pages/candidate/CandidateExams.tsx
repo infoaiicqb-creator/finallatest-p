@@ -9,14 +9,18 @@ import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 import {
   Calendar,
+  CalendarCheck,
   Clock,
   ShieldAlert,
   Play,
   CheckCircle2,
+  CheckSquare,
   AlertTriangle,
   Award,
   Loader2,
   FileText,
+  BookOpen,
+  Layers,
   X,
   Check,
   ChevronRight,
@@ -27,6 +31,7 @@ import {
   Download,
   RotateCcw,
   GraduationCap,
+  UserCheck,
 } from 'lucide-react';
 
 export const CandidateExams: React.FC = () => {
@@ -340,15 +345,539 @@ export const CandidateExams: React.FC = () => {
     return !isCompletedAndPassed;
   });
 
+  const getMobileExamDateParts = (exam: any) => {
+    if (exam?.scheduledDateDay && exam?.scheduledDateMonth) {
+      return {
+        day: String(exam.scheduledDateDay),
+        monthYear: String(exam.scheduledDateMonth).toUpperCase(),
+      };
+    }
+    const rawDate = exam?.scheduledDate || exam?.purchasedAt || exam?.createdAt;
+    const parsed = rawDate ? new Date(rawDate) : new Date();
+    const validDate = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    return {
+      day: String(validDate.getDate()),
+      monthYear: validDate
+        .toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+        .toUpperCase(),
+    };
+  };
+
+  const renderMobileExamIllustration = (exam: any, index: number) => {
+    const lvl = (exam?.level || exam?.examLevel || exam?.certificationLevel || '').toLowerCase();
+    const isWindowStyle = !lvl.includes('expert') && (lvl.includes('professional') || index % 2 === 1);
+
+    if (isWindowStyle) {
+      return (
+        <svg viewBox="0 0 88 68" className="w-[68px] h-[54px] flex-shrink-0 drop-shadow-xs" aria-hidden="true">
+          <defs>
+            <linearGradient id={`mobileExamWin${index}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#8B5CF6" />
+              <stop offset="100%" stopColor="#5B21B6" />
+            </linearGradient>
+          </defs>
+          <rect x="20" y="6" width="54" height="36" rx="5" fill="#FFF7ED" stroke="#F59E0B" strokeWidth="1.5" />
+          <path d="M20 14h54" stroke="#FDBA74" strokeWidth="1.5" />
+          <circle cx="27" cy="10" r="1.5" fill="#F97316" />
+          <circle cx="33" cy="10" r="1.5" fill="#FBBF24" />
+          <circle cx="39" cy="10" r="1.5" fill="#34D399" />
+          <rect x="10" y="20" width="60" height="38" rx="6" fill={`url(#mobileExamWin${index})`} />
+          <rect x="10" y="20" width="60" height="8" rx="6" fill="#A78BFA" opacity="0.35" />
+          <text
+            x="40"
+            y="45"
+            textAnchor="middle"
+            fill="#FFFFFF"
+            fontSize="16"
+            fontWeight="800"
+            fontFamily="ui-monospace, SFMono-Regular, monospace"
+          >
+            {'</>'}
+          </text>
+        </svg>
+      );
+    }
+
+    return (
+      <svg viewBox="0 0 92 70" className="w-[70px] h-[56px] flex-shrink-0 drop-shadow-xs" aria-hidden="true">
+        <defs>
+          <linearGradient id={`mobileExamLap${index}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#7C3AED" />
+            <stop offset="100%" stopColor="#4C1D95" />
+          </linearGradient>
+        </defs>
+        <ellipse cx="44" cy="58" rx="34" ry="7" fill="#EDE9FE" />
+        <rect x="16" y="10" width="56" height="38" rx="5" fill="#FFFFFF" stroke="#7C3AED" strokeWidth="2.2" />
+        <rect x="20" y="14" width="48" height="30" rx="3" fill={`url(#mobileExamLap${index})`} />
+        <text
+          x="44"
+          y="34"
+          textAnchor="middle"
+          fill="#FFFFFF"
+          fontSize="15"
+          fontWeight="800"
+          fontFamily="ui-monospace, SFMono-Regular, monospace"
+        >
+          {'</>'}
+        </text>
+        <path d="M8 50h68l-4 6H12l-4-6z" fill="#A78BFA" stroke="#5B21B6" strokeWidth="1.5" strokeLinejoin="round" />
+        <circle cx="67" cy="48" r="10" fill="#FFF7ED" stroke="#FFFFFF" strokeWidth="1.5" />
+        <path
+          d="M67 39.5l1.6 2.1 2.6-.5.5 2.6 2.1 1.6-1.2 2.4 1.2 2.4-2.1 1.6-.5 2.6-2.6-.5-1.6 2.1-1.6-2.1-2.6.5-.5-2.6-2.1-1.6 1.2-2.4-1.2-2.4 2.1-1.6.5-2.6 2.6.5z"
+          fill="#F97316"
+        />
+        <circle cx="67" cy="48" r="3.4" fill="#FFFFFF" />
+      </svg>
+    );
+  };
+
   return (
     <div className="w-full space-y-4">
-      {/* Header */}
-      <div>
-        <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">My Exams</h1>
-        <p className="text-xs text-gray-500 mt-0.5">
-          View, schedule and launch your online proctored certification examinations.
-        </p>
+      {/* ===================================================================== */}
+      {/* MOBILE-ONLY MY EXAMS VIEW (< 768px)                                   */}
+      {/* ===================================================================== */}
+      <div className="md:hidden space-y-3.5 pb-2">
+        {/* Royal-Blue Edge-to-Edge Hero Banner */}
+        <div className="-mx-2.5 sm:-mx-5 -mt-2.5 sm:-mt-3.5 px-4 pt-4 pb-5 rounded-b-[28px] bg-gradient-to-br from-[#062252] via-[#0B3C82] to-[#082A5E] text-white relative overflow-hidden shadow-[0_10px_24px_rgba(6,34,82,0.22)]">
+          {/* Translucent Dotted World Accent */}
+          <div
+            className="absolute right-0 top-0 w-44 h-36 opacity-20 pointer-events-none"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(255,255,255,0.8) 1px, transparent 1px)',
+              backgroundSize: '7px 7px',
+            }}
+          />
+          {/* Subtle Graduation Cap Watermark */}
+          <GraduationCap className="absolute right-5 top-3 w-16 h-16 text-blue-300/20 pointer-events-none rotate-[-8deg]" />
+          {/* Signature Bottom-Right Orange Swoosh */}
+          <div className="absolute -right-8 -bottom-7 w-40 h-14 bg-gradient-to-r from-[#FF9A1F] to-[#EA580C] rounded-full rotate-[-16deg] opacity-95 pointer-events-none shadow-lg" />
+
+          <div className="relative z-10 flex items-center gap-3 pr-8">
+            <div className="w-11 h-11 rounded-2xl bg-white/10 border border-amber-400/35 flex items-center justify-center flex-shrink-0 shadow-inner">
+              <CalendarCheck className="w-6 h-6 text-[#FFA52B]" strokeWidth={2.2} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[22px] font-black tracking-tight text-white leading-tight">
+                My Exams
+              </h1>
+              <p className="text-[11.5px] font-medium text-blue-100/90 leading-snug mt-0.5">
+                View, schedule and launch your online proctored certification examinations.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {syncNotice && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl text-[11px] font-semibold flex items-center justify-between gap-2">
+            <span className="min-w-0 flex-1">{syncNotice}</span>
+            <button
+              onClick={() => loadSchedules()}
+              className="px-2.5 py-1 bg-amber-100 text-amber-900 font-bold rounded-lg cursor-pointer flex-shrink-0"
+            >
+              Retry Sync
+            </button>
+          </div>
+        )}
+
+        {/* 3 Clickable KPI Filter Cards */}
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('upcoming')}
+            className={`rounded-2xl px-2 py-2.5 text-center transition-all cursor-pointer shadow-[0_3px_10px_rgba(15,23,42,0.06)] flex flex-col items-center justify-center bg-gradient-to-b from-white via-[#FFF9F2] to-[#FFEDD5] border ${
+              activeTab === 'upcoming'
+                ? 'border-[#F47716] ring-2 ring-[#F47716]/25'
+                : 'border-[#FED7AA]'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-1.5">
+              <Calendar className="w-[18px] h-[18px] text-[#F47716] flex-shrink-0" strokeWidth={2.2} />
+              <span className="text-[21px] font-black text-[#0F172A] leading-none">
+                {displayUpcoming.length}
+              </span>
+            </div>
+            <span className="text-[10.5px] font-extrabold text-[#10264B] leading-[1.2] mt-1.5">
+              Upcoming Exams
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('completed')}
+            className={`rounded-2xl px-2 py-2.5 text-center transition-all cursor-pointer shadow-[0_3px_10px_rgba(15,23,42,0.06)] flex flex-col items-center justify-center bg-gradient-to-b from-white via-[#F5F9FF] to-[#DBEAFE] border ${
+              activeTab === 'completed'
+                ? 'border-[#2563EB] ring-2 ring-[#2563EB]/25'
+                : 'border-[#BFDBFE]'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-1.5">
+              <CheckSquare className="w-[18px] h-[18px] text-[#2563EB] flex-shrink-0" strokeWidth={2.2} />
+              <span className="text-[21px] font-black text-[#0F172A] leading-none">
+                {displayCompleted.length}
+              </span>
+            </div>
+            <span className="text-[10.5px] font-extrabold text-[#10264B] leading-[1.2] mt-1.5">
+              Completed Exams
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('all')}
+            className={`rounded-2xl px-2 py-2.5 text-center transition-all cursor-pointer shadow-[0_3px_10px_rgba(15,23,42,0.06)] flex flex-col items-center justify-center bg-gradient-to-b from-white via-[#F9F5FF] to-[#EDE9FE] border ${
+              activeTab === 'all'
+                ? 'border-[#7C3AED] ring-2 ring-[#7C3AED]/25'
+                : 'border-[#DDD6FE]'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-1.5">
+              <Layers className="w-[18px] h-[18px] text-[#7C3AED] flex-shrink-0" strokeWidth={2.2} />
+              <span className="text-[21px] font-black text-[#0F172A] leading-none">
+                {displayUpcoming.length + displayCompleted.length}
+              </span>
+            </div>
+            <span className="text-[10.5px] font-extrabold text-[#10264B] leading-[1.2] mt-1.5">
+              All Exams
+            </span>
+          </button>
+        </div>
+
+        {/* Mobile Upcoming Scheduled Sessions */}
+        {(activeTab === 'upcoming' || activeTab === 'all') && (
+          <div className="space-y-3">
+            {(displayUpcoming.length > 0 || activeTab === 'all') && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <span className="w-1 h-5 rounded-full bg-[#F47716]" />
+                <Calendar className="w-4 h-4 text-[#F47716] flex-shrink-0" strokeWidth={2.3} />
+                <h2 className="text-[14px] font-black text-[#10264B] tracking-tight">
+                  Upcoming Scheduled Sessions ({displayUpcoming.length})
+                </h2>
+              </div>
+            )}
+
+            {loading && displayUpcoming.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center">
+                <Loader2 className="w-6 h-6 text-[#F47716] animate-spin mx-auto" />
+                <p className="text-xs font-semibold text-slate-500 mt-2">Loading your scheduled exams...</p>
+              </div>
+            ) : displayUpcoming.length > 0 ? (
+              displayUpcoming.map((exam, index) => {
+                const { day, monthYear } = getMobileExamDateParts(exam);
+                const levelText = exam.level || exam.examLevel || exam.certificationLevel || 'Professional Level';
+                const examCodeText = exam.examCode || getLevelExamCode(exam.certificationCode, levelText);
+                const durationMins = exam.durationMinutes || exam.duration || 90;
+
+                return (
+                  <div
+                    key={`mobile-upcoming-${exam.id}`}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-[0_6px_18px_rgba(15,23,42,0.06)] space-y-2.5"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      {/* Left Peach Date Box */}
+                      <div className="w-[58px] py-2.5 px-1 rounded-xl bg-gradient-to-b from-[#FFF7ED] to-[#FFEDD5] border border-[#FED7AA] flex flex-col items-center justify-center text-center flex-shrink-0 mt-0.5">
+                        <span className="text-[20px] font-black text-[#F47716] leading-none">{day}</span>
+                        <span className="text-[9px] font-extrabold text-[#10264B] uppercase mt-1 leading-none tracking-tight">
+                          {monthYear}
+                        </span>
+                      </div>
+
+                      {/* Main Info + Right Laptop Artwork */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <h3 className="text-[13.5px] font-black text-[#10264B] leading-snug">
+                            {exam.examName || exam.certificationName}
+                          </h3>
+                          {renderLevelBadge(levelText)}
+                        </div>
+
+                        <div className="flex items-end justify-between gap-1 mt-1.5">
+                          <div className="space-y-1.5 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-50 text-emerald-700 font-extrabold text-[9.5px] rounded-full border border-emerald-200 whitespace-nowrap">
+                                <CheckCircle2 className="w-2.5 h-2.5 flex-shrink-0" />
+                                <span>Payment: Paid</span>
+                              </span>
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-blue-50 text-[#10264B] font-extrabold text-[9.5px] rounded-full border border-blue-200 whitespace-nowrap">
+                                <UserCheck className="w-2.5 h-2.5 text-[#2563EB] flex-shrink-0" />
+                                <span>Enrollment: {exam.enrollmentStatus || 'Active'}</span>
+                              </span>
+                            </div>
+
+                            <div>
+                              {exam.isRetake ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 font-extrabold text-[10px] rounded-full border border-amber-300">
+                                  <RotateCcw className="w-2.5 h-2.5 flex-shrink-0" />
+                                  <span>
+                                    Free Retake • Attempt {exam.retakeAttemptNumber || ((exam.attemptsCompleted || 1) + 1)} of {exam.totalAttemptsAllowed || 3}
+                                  </span>
+                                </span>
+                              ) : exam.examStatus === 'IN_PROGRESS' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-300">
+                                  <Clock className="w-2.5 h-2.5 flex-shrink-0" />
+                                  <span>
+                                    In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved)` : ''}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50/90 text-emerald-700 font-bold text-[10px] rounded-full border border-emerald-200/80">
+                                  <Monitor className="w-2.5 h-2.5 flex-shrink-0" />
+                                  <span>Available Now • Online Proctored</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div>
+                              <span className="inline-block px-2.5 py-0.5 bg-[#FFF4E8] text-[#9A3412] border border-[#FED7AA]/80 rounded-full text-[10px] font-extrabold">
+                                Exam Code: {examCodeText}
+                              </span>
+                            </div>
+                          </div>
+
+                          {renderMobileExamIllustration(exam, index)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Meta Row */}
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-600 pt-2 border-t border-slate-100">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
+                        <span>Duration: {durationMins} Mins</span>
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Monitor className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
+                        <span>Availability: Available Now</span>
+                      </span>
+                    </div>
+
+                    {/* Glossy Action Button + Guidelines */}
+                    <div className="space-y-1.5">
+                      {exam.attemptsRemaining === 0 ? (
+                        <button
+                          onClick={() => navigate('/portal/certifications')}
+                          className="w-full py-2.5 px-4 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <span>Attempts Exhausted • Re-Enroll</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setSelectedExamForGuidelines(exam);
+                            setShowGuidelinesModal(true);
+                          }}
+                          className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] text-white text-[13.5px] font-black shadow-[0_6px_14px_rgba(244,119,22,0.28)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {exam.isRetake ? (
+                            <RotateCcw className="w-3.5 h-3.5 flex-shrink-0" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
+                          )}
+                          <span>
+                            {exam.examStatus === 'IN_PROGRESS'
+                              ? 'Resume Test'
+                              : exam.isRetake
+                                ? `Retake Exam (${exam.attemptsRemaining ?? 1} Left)`
+                                : 'Start Test'}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedExamForGuidelines(exam);
+                          setShowGuidelinesModal(true);
+                        }}
+                        className="w-full py-1 text-[12px] font-extrabold text-[#10264B] hover:text-[#F47716] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-[#1D4ED8] flex-shrink-0" />
+                        <span>Exam Guidelines</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="bg-white rounded-2xl border border-slate-200 p-7 text-center space-y-2.5 shadow-xs">
+                <Calendar className="w-9 h-9 text-slate-300 mx-auto" />
+                <h3 className="text-sm font-black text-[#10264B]">No Upcoming Exams Scheduled</h3>
+                <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                  You do not have any proctored examinations scheduled right now. Browse certifications to enroll.
+                </p>
+                <button
+                  onClick={() => navigate('/portal/certifications')}
+                  className="px-4 py-2 bg-gradient-to-r from-[#FF9A1F] to-[#DE5400] text-white text-xs font-extrabold rounded-full shadow-sm cursor-pointer"
+                >
+                  Browse Certifications &gt;
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mobile Completed Examinations */}
+        {(activeTab === 'completed' || activeTab === 'all') && (
+          <div className="space-y-3 pt-1">
+            {(displayCompleted.length > 0 || activeTab === 'completed') && (
+              <div className="flex items-center gap-2">
+                <span className="w-1 h-5 rounded-full bg-[#2563EB]" />
+                <CheckCircle2 className="w-4 h-4 text-[#2563EB] flex-shrink-0" strokeWidth={2.3} />
+                <h2 className="text-[14px] font-black text-[#10264B] tracking-tight">
+                  Completed Examinations ({displayCompleted.length})
+                </h2>
+              </div>
+            )}
+
+            {displayCompleted.length > 0 ? (
+              displayCompleted.map((comp) => {
+                const isCompPassed =
+                  comp.passed !== false &&
+                  ((comp.percentage !== undefined && comp.percentage >= 70) ||
+                    (comp.score !== undefined && comp.score >= 70));
+
+                return (
+                  <div
+                    key={`mobile-comp-${comp.id}`}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-[0_6px_18px_rgba(15,23,42,0.06)] space-y-2.5"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div
+                        className={`w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                          isCompPassed
+                            ? 'bg-emerald-50 border border-emerald-200'
+                            : 'bg-red-50 border border-red-200'
+                        }`}
+                      >
+                        {isCompPassed ? (
+                          <Award className="w-6 h-6 text-emerald-600" />
+                        ) : (
+                          <AlertTriangle className="w-6 h-6 text-red-600" />
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="text-[13.5px] font-black text-[#10264B] leading-snug">
+                            {comp.examName || comp.certificationName}
+                          </h3>
+                          {renderLevelBadge(comp.level || comp.examLevel || comp.certificationLevel || comp.credentialLevel)}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          {isCompPassed && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 font-extrabold text-[10px] rounded-full bg-emerald-600 text-white">
+                              <CheckCircle2 className="w-2.5 h-2.5" />
+                              <span>Done • Completed</span>
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 font-bold text-[10px] rounded-full border ${
+                              isCompPassed
+                                ? 'bg-green-50 text-green-700 border-green-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }`}
+                          >
+                            {isCompPassed
+                              ? `Passed (${comp.percentage ?? comp.score}%)`
+                              : `Failed (${comp.percentage ?? comp.score}%)`}
+                          </span>
+                        </div>
+
+                        {isCompPassed && comp.certificateNo ? (
+                          <p className="font-mono text-[10.5px] text-slate-600 font-bold truncate">
+                            Cert #: {comp.certificateNo}
+                          </p>
+                        ) : null}
+                        <p className="text-[11px] text-slate-500 font-medium">
+                          Completed: {comp.scheduledDateFormatted || comp.scheduledDate || 'Recent'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        onClick={() => setShowScoreModal(comp)}
+                        className="py-2 px-3 border border-slate-300 text-[#10264B] text-[11.5px] font-extrabold rounded-full flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
+                        <span>View Result</span>
+                      </button>
+
+                      {isCompPassed && comp.certificateNo ? (
+                        <button
+                          onClick={() =>
+                            setShowCertificateModal({
+                              certificateNo: comp.certificateNo,
+                              candidateName: candidateName,
+                              candidateId: candidateId,
+                              certificationName: comp.examName || comp.certificationName,
+                              certificationCode: comp.certificationCode,
+                              grade:
+                                (comp.percentage ?? comp.score) >= 90
+                                  ? 'Grade A+ (Distinction)'
+                                  : (comp.percentage ?? comp.score) >= 80
+                                    ? 'Grade A (Merit)'
+                                    : 'Grade B (Pass)',
+                              issueDate: comp.scheduledDate || new Date().toISOString().split('T')[0],
+                              expiryDate: new Date(Date.now() + 86400000 * 365 * 3).toISOString().split('T')[0],
+                              ceoName: comp.ceoName || '',
+                              ceo: comp.ceo || '',
+                              directorName: comp.directorName || '',
+                              director: comp.director || '',
+                            })
+                          }
+                          className="py-2 px-3 bg-[#10264B] text-white text-[11.5px] font-extrabold rounded-full flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Award className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
+                          <span>Certificate</span>
+                        </button>
+                      ) : !isCompPassed ? (
+                        <button
+                          onClick={() => {
+                            const retake = upcoming.find(
+                              (u) => u.isRetake && u.certificationCode === comp.certificationCode
+                            );
+                            if (retake) {
+                              handleJoinExam(retake.id);
+                            } else {
+                              setActiveTab('upcoming');
+                            }
+                          }}
+                          className="py-2 px-3 bg-gradient-to-r from-[#FF9A1F] to-[#DE5400] text-white text-[11.5px] font-extrabold rounded-full flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 flex-shrink-0" />
+                          <span>Retake</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })
+            ) : activeTab === 'completed' ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-7 text-center space-y-2 shadow-xs">
+                <Award className="w-9 h-9 text-slate-300 mx-auto" />
+                <h3 className="text-sm font-black text-[#10264B]">No Completed Exams Yet</h3>
+                <p className="text-[11.5px] text-slate-500">
+                  Once you complete a proctored exam, your score report and verified certificate will appear here.
+                </p>
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
+
+      {/* ===================================================================== */}
+      {/* DESKTOP VIEW (>= 768px) — Preserved Intact                            */}
+      {/* ===================================================================== */}
+      <div className="hidden md:block space-y-4">
+        {/* Header */}
+        <div>
+          <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">My Exams</h1>
+          <p className="text-xs text-gray-500 mt-0.5">
+            View, schedule and launch your online proctored certification examinations.
+          </p>
+        </div>
 
       {syncNotice && (
         <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2">
@@ -667,6 +1196,7 @@ export const CandidateExams: React.FC = () => {
           )}
         </div>
       )}
+      </div>
 
       {/* ========================================================================= */}
       {/* 3. EXAM GUIDELINES MODAL (All Features Active) */}

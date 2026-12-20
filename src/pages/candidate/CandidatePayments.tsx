@@ -1,10 +1,23 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { Payment } from '../../types';
-import { CreditCard, Download, CheckCircle2, AlertCircle, Clock, FileText, ArrowRight, Loader2 } from 'lucide-react';
+import {
+  CreditCard,
+  Download,
+  CheckCircle2,
+  FileText,
+  ArrowRight,
+  Wallet,
+  History,
+  XCircle,
+  GraduationCap,
+  ChevronsUpDown,
+} from 'lucide-react';
 import { downloadInvoicePdf } from '../../utils/generateInvoicePdf';
 import { formatUsd } from '../../utils/currency';
+import { fetchCandidatePaymentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 
 export const CandidatePayments: React.FC = () => {
   const { user, candidate } = useAuth();
@@ -50,10 +63,21 @@ export const CandidatePayments: React.FC = () => {
 
   const loadPayments = async () => {
     try {
-      const res = await api.getCandidatePayments(candidateId);
-      if (res?.success && Array.isArray(res.payments)) {
-        setPayments(res.payments);
-        try { localStorage.setItem('aicqb_my_payments', JSON.stringify(res.payments)); } catch (_) { }
+      const [res, fsPays] = await Promise.all([
+        api.getCandidatePayments(candidateId).catch(() => ({ success: false, payments: [] })),
+        fetchCandidatePaymentsFromClientFirestore(user?.uid, user?.email, candidateId),
+      ]);
+      const serverList = res?.success && Array.isArray(res.payments) ? res.payments : [];
+      const mergedMap = new Map<string, any>();
+      for (const p of [...serverList, ...fsPays]) {
+        if (!p) continue;
+        const pKey = String(p.id || p.paymentId || `${p.certificationId}_${p.amount}`);
+        mergedMap.set(pKey, p);
+      }
+      const mergedList = Array.from(mergedMap.values());
+      if (res?.success || mergedList.length > 0) {
+        setPayments(mergedList);
+        try { localStorage.setItem('aicqb_my_payments', JSON.stringify(mergedList)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load payments:', err);
@@ -96,6 +120,17 @@ export const CandidatePayments: React.FC = () => {
     }
     return `₹ ${amt.toLocaleString('en-IN')}`;
   };
+
+  const failedCount = useMemo(() => {
+    const seen = new Set<string>();
+    for (const p of payments) {
+      const st = String(p.status || (p as any).payment_status || (p as any).paymentStatus || '').toLowerCase();
+      if (['failed', 'payment_failed', 'cancelled', 'canceled'].includes(st)) {
+        seen.add(String(p.id || p.paymentId || `${p.certificationId}_${p.amount}`));
+      }
+    }
+    return seen.size;
+  }, [payments]);
 
   const totalPaidInr = displayPayments
     .filter((p) => (p.currency || 'INR').toUpperCase() !== 'USD')
@@ -213,13 +248,264 @@ export const CandidatePayments: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header matching Image 2 #8 */}
-      <div>
-        <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">Payments</h1>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Manage your transactions, invoices and subscriptions.
-        </p>
+      {/* ============================================================ */}
+      {/* MOBILE SCREEN LAYOUT (< md) - PAYMENTS MOBILE EXPERIENCE     */}
+      {/* ============================================================ */}
+      <div className="md:hidden space-y-3.5 max-w-xl mx-auto">
+        {/* Top Hero Banner Row */}
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center space-x-2.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#FFA52B] to-[#E25A00] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(244,119,22,0.32)] flex-shrink-0">
+              <Wallet className="w-6 h-6" strokeWidth={2.2} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[21px] font-black text-[#081B3A] leading-tight">Payments</h1>
+              <p className="text-[11px] font-medium text-slate-600 leading-snug">
+                Manage your transactions, invoices and subscriptions.
+              </p>
+            </div>
+          </div>
+
+          {/* Right Card + Check Illustration */}
+          <svg viewBox="0 0 80 54" className="w-16 h-12 flex-shrink-0" aria-hidden="true">
+            <ellipse cx="44" cy="36" rx="34" ry="15" fill="#FFE6C8" opacity="0.7" />
+            <rect x="14" y="8" width="44" height="29" rx="5" fill="#1759B8" />
+            <rect x="14" y="14" width="44" height="5" fill="#0B3B82" />
+            <rect x="20" y="23" width="12" height="3" rx="1.5" fill="#93C5FD" />
+            <rect x="20" y="28" width="20" height="2.5" rx="1.2" fill="#60A5FA" />
+            <circle cx="56" cy="34" r="10.5" fill="#F47716" stroke="#FFFFFF" strokeWidth="2" />
+            <polyline points="51.5 34.2 54.6 37.2 60.8 31" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+
+        {/* 3 Pill Tabs */}
+        <div className="flex items-center justify-between gap-1 sm:gap-2 overflow-x-auto">
+          {[
+            { id: 'history' as const, label: 'Transaction History', icon: FileText },
+            { id: 'invoices' as const, label: 'Invoices', icon: FileText },
+            { id: 'methods' as const, label: 'Payment Methods', icon: CreditCard },
+          ].map((tab) => {
+            const TabIcon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex-shrink-0 py-2 px-2.5 sm:px-3.5 rounded-full text-[10px] min-[400px]:text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#FF9B26] to-[#E65800] text-white shadow-[0_4px_12px_rgba(244,119,22,0.3)]'
+                    : 'bg-white border border-slate-200/90 text-[#081B3A] shadow-2xs'
+                }`}
+              >
+                <TabIcon className={`w-3 h-3 sm:w-3.5 sm:h-3.5 flex-shrink-0 ${isActive ? 'text-white' : 'text-[#081B3A]'}`} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 3 KPI Summary Cards */}
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+          <div className="rounded-2xl bg-gradient-to-b from-[#F4F8FF] to-[#E2EDFF] border border-[#BED5FA] px-1.5 sm:px-2.5 py-2.5 shadow-2xs flex items-center gap-1.5">
+            <Wallet className="w-4 h-4 sm:w-5 sm:h-5 text-[#10264B] flex-shrink-0" strokeWidth={2.2} />
+            <div className="min-w-0 text-center flex-1">
+              <p className="text-[9px] min-[390px]:text-[9.5px] sm:text-[10.5px] font-bold text-[#081B3A] leading-tight">Total Payments</p>
+              <p className="text-[clamp(14px,4.2vw,20px)] font-black text-[#081B3A] leading-tight mt-0.5 truncate" data-testid="mobile-payments-total">
+                {totalPaidDisplay}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-gradient-to-b from-[#F2FDF6] to-[#DCFCE8] border border-[#A6E8BF] px-1.5 sm:px-2.5 py-2.5 shadow-2xs flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-[#16A34A] flex-shrink-0" strokeWidth={2.4} />
+            <div className="min-w-0 text-center flex-1">
+              <p className="text-[9px] min-[390px]:text-[9.5px] sm:text-[10.5px] font-bold text-[#081B3A] leading-tight">Successful</p>
+              <p className="text-[clamp(15px,4.2vw,20px)] font-black text-[#081B3A] leading-tight mt-0.5" data-testid="mobile-payments-success">
+                {displayPayments.length}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-gradient-to-b from-[#FFF5F7] to-[#FFE1E7] border border-[#F8B9C6] px-1.5 sm:px-2.5 py-2.5 shadow-2xs flex items-center gap-1.5">
+            <XCircle className="w-4 h-4 sm:w-5 sm:h-5 text-[#DC2626] flex-shrink-0" strokeWidth={2.4} />
+            <div className="min-w-0 text-center flex-1">
+              <p className="text-[9px] min-[390px]:text-[9.5px] sm:text-[10.5px] font-bold text-[#081B3A] leading-tight">Failed</p>
+              <p className="text-[clamp(15px,4.2vw,20px)] font-black text-[#081B3A] leading-tight mt-0.5" data-testid="mobile-payments-failed">
+                {failedCount}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Section Heading */}
+        <div className="flex items-center space-x-2 pt-0.5">
+          {activeTab === 'history' && <History className="w-4 h-4 text-[#F47716]" strokeWidth={2.5} />}
+          {activeTab === 'invoices' && <FileText className="w-4 h-4 text-[#F47716]" strokeWidth={2.5} />}
+          {activeTab === 'methods' && <CreditCard className="w-4 h-4 text-[#F47716]" strokeWidth={2.5} />}
+          <h2 className="text-[15px] font-black text-[#081B3A]">
+            {activeTab === 'history' ? 'Transaction History' : activeTab === 'invoices' ? 'Tax Invoices' : 'Payment Methods'}
+          </h2>
+        </div>
+
+        {/* Mobile Content Cards */}
+        {(activeTab === 'history' || activeTab === 'invoices') && (
+          <div className="bg-white rounded-2xl border border-slate-200/85 shadow-[0_6px_20px_rgba(16,38,75,0.06)] overflow-hidden">
+            {/* Table Column Header Strip matching Mockup */}
+            <div className="bg-slate-50/90 border-b border-slate-200/70 px-3 py-2.5 grid grid-cols-12 text-[11px] font-extrabold text-[#081B3A]">
+              <span className="col-span-3 flex items-center gap-0.5">
+                {activeTab === 'invoices' ? 'Invoice' : 'Date'}
+                <ChevronsUpDown className="w-3 h-3 text-slate-400" />
+              </span>
+              <span className="col-span-4 flex items-center gap-0.5">
+                Description
+                <ChevronsUpDown className="w-3 h-3 text-slate-400" />
+              </span>
+              <span className="col-span-3 flex items-center gap-0.5">
+                Amount
+                <ChevronsUpDown className="w-3 h-3 text-slate-400" />
+              </span>
+              <span className="col-span-2 flex items-center justify-end gap-0.5">
+                {activeTab === 'invoices' ? 'PDF' : 'Status'}
+                <ChevronsUpDown className="w-3 h-3 text-slate-400" />
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="py-12 text-center text-xs text-slate-500">Loading payment records...</div>
+            ) : displayPayments.length > 0 ? (
+              <div className="divide-y divide-slate-100">
+                {displayPayments.map((p, idx) => {
+                  const invoiceNum = p.invoiceId || `INV-${(p.id || 'TXN').slice(-6).toUpperCase()}`;
+                  return (
+                    <div key={idx} className="px-3 py-3 grid grid-cols-12 items-center gap-1 text-xs">
+                      <div className="col-span-3 min-w-0">
+                        <p className="font-bold text-[#081B3A] truncate">
+                          {activeTab === 'invoices' ? invoiceNum : p.date || 'Today'}
+                        </p>
+                      </div>
+                      <div className="col-span-4 min-w-0">
+                        <p className="font-bold text-[#10264B] truncate">
+                          {p.certificationName || p.description || 'AIICQB Exam'}
+                        </p>
+                        {(p.certificationLevel || (p as any).examLevel) && (
+                          <p className="text-[10px] text-slate-500 truncate">
+                            {p.certificationLevel || (p as any).examLevel}
+                          </p>
+                        )}
+                      </div>
+                      <div className="col-span-3 min-w-0">
+                        <p className="font-black text-[#081B3A] truncate">{formatPaymentAmount(p)}</p>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-end gap-1">
+                        {activeTab === 'history' && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            PAID
+                          </span>
+                        )}
+                        <button
+                          onClick={() => handleDownloadInvoice(p)}
+                          className="p-1.5 rounded-lg bg-orange-50 text-[#F47716] hover:bg-orange-100 cursor-pointer"
+                          title="Download Invoice PDF"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* Empty State with PAYMENT Receipt Graphic + Orange Waves + CTA */
+              <div className="relative px-4 pt-7 pb-6 text-center overflow-hidden">
+                {/* Soft Orange Double Wave Background */}
+                <svg
+                  viewBox="0 0 360 110"
+                  preserveAspectRatio="none"
+                  className="absolute inset-x-0 top-14 w-full h-28 pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <path d="M0,45 Q90,10 180,48 T360,30 L360,110 L0,110 Z" fill="#FFE6C9" opacity="0.55" />
+                  <path d="M0,65 Q100,90 190,55 T360,60 L360,110 L0,110 Z" fill="#FFFFFF" opacity="0.85" />
+                </svg>
+
+                {/* Crisp PAYMENT Receipt + Magnifying Glass Illustration */}
+                <div className="relative z-10 mx-auto w-28 h-28 flex items-center justify-center mb-2">
+                  <svg viewBox="0 0 120 115" className="w-28 h-28 drop-shadow-sm" aria-hidden="true">
+                    {/* Decorative Accent Rays */}
+                    <line x1="94" y1="18" x2="104" y2="10" stroke="#F47716" strokeWidth="3" strokeLinecap="round" />
+                    <line x1="98" y1="26" x2="110" y2="23" stroke="#F47716" strokeWidth="3" strokeLinecap="round" />
+                    {/* Zigzag Receipt Document */}
+                    <path
+                      d="M24,14 H82 A4,4 0 0 1 86,18 V92 L78,86 L71,92 L64,86 L57,92 L50,86 L43,92 L36,86 L29,92 L24,87 V18 A4,4 0 0 1 28,14 Z"
+                      fill="#FFFFFF"
+                      stroke="#F47716"
+                      strokeWidth="3"
+                    />
+                    <text x="55" y="33" textAnchor="middle" fill="#081B3A" fontSize="11" fontWeight="900" fontFamily="sans-serif">
+                      PAYMENT
+                    </text>
+                    <rect x="35" y="42" width="40" height="4" rx="2" fill="#CBD5E1" />
+                    <rect x="35" y="51" width="32" height="4" rx="2" fill="#CBD5E1" />
+                    <text x="35" y="75" fill="#F47716" fontSize="20" fontWeight="800" fontFamily="sans-serif">
+                      ₹
+                    </text>
+                    {/* Magnifying Glass */}
+                    <circle cx="84" cy="76" r="18" fill="#F47716" stroke="#FFFFFF" strokeWidth="3" />
+                    <circle cx="83" cy="75" r="8.5" fill="none" stroke="#FFFFFF" strokeWidth="2.5" />
+                    <line x1="89.5" y1="81.5" x2="96" y2="88" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" />
+                  </svg>
+                </div>
+
+                <h3 className="relative z-10 text-[18px] font-black text-[#081B3A] leading-snug">
+                  {activeTab === 'invoices' ? 'No Invoices Found' : 'No Payment Transactions'}
+                </h3>
+                <p className="relative z-10 text-xs text-slate-600 mt-1.5 max-w-xs mx-auto leading-relaxed">
+                  Transaction receipts and tax invoices will appear here after you make a payment to enroll in a certification program.
+                </p>
+
+                <Link
+                  to="/portal/certifications"
+                  className="relative z-10 mt-4 w-full py-3 px-4 rounded-full bg-gradient-to-r from-[#FFA12D] via-[#F47716] to-[#E25600] text-white font-extrabold text-sm shadow-[0_6px_16px_rgba(244,119,22,0.35)] flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+                >
+                  <GraduationCap className="w-4.5 h-4.5" />
+                  <span>Enroll in a Certification</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'methods' && (
+          <div className="bg-white rounded-2xl border border-slate-200/85 p-6 text-center shadow-sm space-y-3">
+            <CreditCard className="w-10 h-10 text-[#F47716] mx-auto" />
+            <h3 className="font-black text-base text-[#081B3A]">Secured via Razorpay</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Payments are processed securely via 256-bit encrypted Razorpay Checkout. Card numbers and CVVs are never stored on AIICQB servers.
+            </p>
+            <Link
+              to="/portal/certifications"
+              className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#FFA12D] to-[#E25600] text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2"
+            >
+              <GraduationCap className="w-4 h-4" />
+              <span>Enroll in a Certification</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        )}
       </div>
+
+      {/* ============================================================ */}
+      {/* DESKTOP SCREEN LAYOUT (>= md) - UNCHANGED FULL TABLE VIEW    */}
+      {/* ============================================================ */}
+      <div className="hidden md:block space-y-6">
+        {/* Header matching Image 2 #8 */}
+        <div>
+          <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">Payments</h1>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Manage your transactions, invoices and subscriptions.
+          </p>
+        </div>
 
       {/* Tabs matching Image 2 #8 */}
       <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
@@ -409,6 +695,7 @@ export const CandidatePayments: React.FC = () => {
           </p>
         </div>
       )}
+      </div>
     </div>
   );
 };

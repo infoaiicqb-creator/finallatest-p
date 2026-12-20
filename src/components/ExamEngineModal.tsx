@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { CertificateModal } from './CertificateModal';
 import { IdentityVerificationModal } from './ExamProctoring/IdentityVerificationModal';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
+import { syncCertificateToClientFirestore } from '../utils/firestoreEnrollmentSync';
 import {
   Clock,
   CheckCircle,
@@ -628,6 +629,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               if (!exists) {
                 localStorage.setItem('aicqb_my_certs', JSON.stringify([res.results.certificate, ...(Array.isArray(currentCerts) ? currentCerts : [])]));
               }
+              syncCertificateToClientFirestore(res.results.certificate).catch(() => {});
+              window.dispatchEvent(new CustomEvent('aicqb:certificate-earned', { detail: res.results.certificate }));
             }
 
             window.dispatchEvent(

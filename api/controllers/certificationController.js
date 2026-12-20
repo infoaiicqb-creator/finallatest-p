@@ -22,7 +22,7 @@ export function recordCertificationAudit(req, { certificationId, certificationCo
       previousData,
       updatedData,
       adminId: req.user?.uid || req.user?.id || 'admin',
-      adminEmail: req.user?.email || 'admin@aicqb.org',
+      adminEmail: req.user?.email || 'admin@aiicqb.org',
       adminName: req.user?.fullName || 'Super Admin',
       timestamp: new Date().toISOString()
     };
@@ -929,8 +929,8 @@ export async function createCertification(req, res) {
       isDeleted: false,
       tags,
       enrolledCount: 0,
-      createdBy: req.user?.email || 'admin@aicqb.org',
-      updatedBy: req.user?.email || 'admin@aicqb.org',
+      createdBy: req.user?.email || 'admin@aiicqb.org',
+      updatedBy: req.user?.email || 'admin@aiicqb.org',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1035,7 +1035,7 @@ export async function updateCertification(req, res) {
       updates.eligibilityCriteria = updates.eligibility;
     }
 
-    updates.updatedBy = req.user?.email || 'admin@aicqb.org';
+    updates.updatedBy = req.user?.email || 'admin@aiicqb.org';
     updates.updatedAt = new Date().toISOString();
 
     if (Array.isArray(updates.levels) && updates.levels.length > 0) {
@@ -1110,7 +1110,7 @@ export async function toggleStatus(req, res) {
     const newStatus = (currentStatus.toLowerCase() === 'active' || currentStatus.toLowerCase() === 'published') ? 'Inactive' : 'Active';
     const updated = db.updateDoc('certifications', cert.id, {
       status: newStatus,
-      updatedBy: req.user?.email || 'admin@aicqb.org',
+      updatedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString()
     });
 
@@ -1145,7 +1145,7 @@ export async function archiveCertification(req, res) {
       isDeleted: true,
       status: 'Archived',
       deletedAt: new Date().toISOString(),
-      deletedBy: req.user?.email || 'admin@aicqb.org',
+      deletedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString()
     });
 
@@ -1180,7 +1180,7 @@ export async function restoreCertification(req, res) {
       isDeleted: false,
       status: 'Active',
       restoredAt: new Date().toISOString(),
-      restoredBy: req.user?.email || 'admin@aicqb.org',
+      restoredBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString()
     });
 
@@ -1599,7 +1599,7 @@ export async function updatePricingConfig(req, res) {
     db.setDoc('systemSettings', 'exchangeRate', {
       key: 'exchangeRate',
       usdInrRate: rate,
-      updatedBy: req.user?.email || 'admin@aicqb.org',
+      updatedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString()
     });
 

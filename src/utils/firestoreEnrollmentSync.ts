@@ -110,3 +110,79 @@ export async function fetchCandidateEnrollmentsFromClientFirestore(uid?: string,
   } catch (_) {}
   return Array.from(results.values());
 }
+
+export async function syncCertificateToClientFirestore(certificate: any) {
+  if (!certificate || !(certificate.id || certificate.certificateNo)) return;
+  try {
+    const docId = String(certificate.id || certificate.certificateNo);
+    await setDoc(
+      doc(firestoreWebDb, 'certificates', docId),
+      stripUndefined({ ...certificate, syncedByClientAt: new Date().toISOString() }),
+      { merge: true }
+    );
+  } catch (_) {}
+}
+
+export async function fetchCandidateCertificatesFromClientFirestore(uid?: string, email?: string, candidateId?: string) {
+  const results = new Map<string, any>();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  try {
+    const queries: Promise<any>[] = [];
+    if (uid) {
+      queries.push(
+        getDocs(query(collection(firestoreWebDb, 'certificates'), where('candidateUid', '==', uid), limit(50))).catch(() => null)
+      );
+    }
+    if (cleanEmail) {
+      queries.push(
+        getDocs(query(collection(firestoreWebDb, 'certificates'), where('candidateEmail', '==', cleanEmail), limit(50))).catch(() => null)
+      );
+    }
+    if (candidateId) {
+      queries.push(
+        getDocs(query(collection(firestoreWebDb, 'certificates'), where('candidateId', '==', candidateId), limit(50))).catch(() => null)
+      );
+    }
+    const snaps = await Promise.all(queries);
+    for (const snap of snaps) {
+      if (!snap || snap.empty) continue;
+      snap.docs.forEach((d: any) => {
+        const data = d.data() || {};
+        const key = String(data.certificateNo || data.certificateNumber || d.id);
+        results.set(key, { id: d.id, ...data });
+      });
+    }
+  } catch (_) {}
+  return Array.from(results.values());
+}
+
+export async function fetchCandidatePaymentsFromClientFirestore(uid?: string, email?: string, candidateId?: string) {
+  const results = new Map<string, any>();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  try {
+    const queries: Promise<any>[] = [];
+    if (uid) {
+      queries.push(
+        getDocs(query(collection(firestoreWebDb, 'payments'), where('candidateUid', '==', uid), limit(50))).catch(() => null)
+      );
+    }
+    if (cleanEmail) {
+      queries.push(
+        getDocs(query(collection(firestoreWebDb, 'payments'), where('candidateEmail', '==', cleanEmail), limit(50))).catch(() => null)
+      );
+    }
+    if (candidateId) {
+      queries.push(
+        getDocs(query(collection(firestoreWebDb, 'payments'), where('candidateId', '==', candidateId), limit(50))).catch(() => null)
+      );
+    }
+    const snaps = await Promise.all(queries);
+    for (const snap of snaps) {
+      if (!snap || snap.empty) continue;
+      snap.docs.forEach((d: any) => {
+        results.set(d.id, { id: d.id, ...d.data() });
+      });
+    }
+  } catch (_) {}
+  return Array.from(results.values());
+}

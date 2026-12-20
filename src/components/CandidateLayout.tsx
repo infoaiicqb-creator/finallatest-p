@@ -62,7 +62,7 @@ export const CandidateLayout: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#F3F6FB] md:bg-[#F7F9FC] flex flex-col md:flex-row">
       {/* Mobile Backdrop Overlay */}
       {sidebarOpen && (
         <div
@@ -72,36 +72,35 @@ export const CandidateLayout: React.FC = () => {
         />
       )}
 
-      {/* Mobile Header: Clean white background with perfectly centered crisp logo */}
-      <div className="md:hidden bg-white text-gray-800 px-4 h-[72px] flex items-center justify-between sticky top-0 z-40 border-b border-gray-100 shadow-xs relative">
-        {/* Hamburger Menu on Left */}
+      {/* Mobile Header: Crisp white background with high-clarity centered logo and orange accent line */}
+      <div className="md:hidden bg-white text-gray-800 px-3 sm:px-5 h-[72px] sm:h-[78px] flex items-center justify-between sticky top-0 z-40 shadow-[0_2px_12px_rgba(16,38,75,0.06)] relative overflow-hidden">
+        {/* Hamburger Menu Toggle on Left */}
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="p-2 -ml-1 rounded-xl text-[#10264B] hover:bg-slate-100 active:scale-95 transition-all cursor-pointer z-10"
+          className="p-2 -ml-1 rounded-xl text-[#10264B] hover:bg-slate-100 active:scale-95 transition-all cursor-pointer z-10 flex-shrink-0"
           aria-label="Toggle Navigation Menu"
         >
           {sidebarOpen ? (
-            <X className="w-6 h-6 text-[#F47716] stroke-[3]" />
+            <X className="w-7 h-7 text-[#F47716] stroke-[3]" />
           ) : (
-            <Menu className="w-6 h-6" />
+            <Menu className="w-7 h-7 stroke-[2.75] text-[#10264B]" />
           )}
         </button>
 
-        {/* Center Logo with pure white clean background */}
+        {/* High-clarity Center Logo sized fluidly for mobile headers */}
         <Link
           to="/portal/dashboard"
-          className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center"
+          className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center z-10 max-w-[66vw] sm:max-w-[235px]"
         >
           <img
-            src="/aiicqb-mobile-logo.png"
+            src="/aiicqb-full-logo.png"
             alt="AIICQB Logo"
-            className="h-14 w-auto max-w-[195px] object-contain"
-            style={{ imageRendering: '-webkit-optimize-contrast' }}
+            className="h-[52px] sm:h-[58px] w-auto max-w-full object-contain select-none"
           />
         </Link>
 
         {/* Right Notification Bell with Red Badge Dot */}
-        <div className="relative">
+        <div className="relative z-10 flex-shrink-0">
           <button
             onClick={() => navigate('/portal/support')}
             className="p-2 -mr-1 rounded-xl text-[#10264B] hover:bg-slate-100 transition-colors cursor-pointer"
@@ -111,11 +110,14 @@ export const CandidateLayout: React.FC = () => {
             <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white" />
           </button>
         </div>
+
+        {/* Subtle Solid Crisp Orange Accent Line along Bottom of Mobile Header */}
+        <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-gradient-to-r from-[#FF9B35] via-[#F47716] to-[#FF9B35] pointer-events-none" />
       </div>
 
       {/* Candidate Left Sidebar: Slide-over drawer on mobile, sticky w-80 on desktop */}
       <aside
-        className={`fixed inset-y-0 left-0 w-80 max-w-[85vw] z-50 bg-[#10264B] text-white flex flex-col justify-between flex-shrink-0 select-none border-r border-slate-800 shadow-2xl transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 w-80 max-w-[85vw] z-[60] md:z-auto bg-[#10264B] text-white flex flex-col justify-between flex-shrink-0 select-none border-r border-slate-800 shadow-2xl transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'
           } md:translate-x-0 md:static md:sticky md:top-0 md:h-screen md:w-80 md:shadow-xl`}
       >
         {/* Top: AICQB Logo Header & Navigation */}
@@ -137,8 +139,8 @@ export const CandidateLayout: React.FC = () => {
             </button>
           </div>
 
-          {/* Navigation Items: Scrollable on mobile, evenly distributed on desktop */}
-          <nav className="p-3 sm:p-4 space-y-1.5 flex-1 overflow-y-auto min-h-0 sidebar-scroll">
+          {/* Navigation Items: Big & bold on mobile drawer, clean standard sizing on desktop */}
+          <nav className="p-3.5 sm:p-4 space-y-2 md:space-y-1.5 flex-1 overflow-y-auto min-h-0 sidebar-scroll">
             {candidateNav.map((item) => {
               const Icon = item.icon;
               const active = location.pathname === item.path;
@@ -149,12 +151,14 @@ export const CandidateLayout: React.FC = () => {
                   onMouseEnter={() => prefetchCandidateRoute(item.path)}
                   onFocus={() => prefetchCandidateRoute(item.path)}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center space-x-3.5 px-4 py-2.5 rounded-xl text-sm sm:text-[15px] font-semibold transition-all ${active
-                    ? 'bg-[#F47716] text-white shadow-lg font-bold scale-[1.01]'
-                    : 'text-slate-300 hover:bg-[#1E3A6E] hover:text-white'
+                  className={`flex items-center space-x-4 md:space-x-3.5 px-4 py-3.5 md:py-2.5 rounded-xl text-base md:text-[15px] font-extrabold md:font-semibold transition-all ${active
+                    ? 'bg-[#F47716] text-white shadow-lg font-black md:font-bold scale-[1.01]'
+                    : 'text-slate-100 md:text-slate-300 hover:bg-[#1E3A6E] hover:text-white'
                     }`}
                 >
-                  <Icon className={`w-5 h-5 flex-shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
+                  <Icon
+                    className={`w-6 h-6 md:w-5 md:h-5 flex-shrink-0 stroke-[2.5] md:stroke-2 ${active ? 'text-white' : 'text-slate-300 md:text-slate-400'}`}
+                  />
                   <span className="truncate tracking-wide">{item.label}</span>
                 </Link>
               );
@@ -166,9 +170,9 @@ export const CandidateLayout: React.FC = () => {
         <div className="p-4 border-t border-slate-700/60 bg-[#0d203f]/60 space-y-2 flex-shrink-0">
           <button
             onClick={handleLogout}
-            className="w-full flex items-center space-x-3 px-4 py-2.5 text-sm text-red-300 hover:text-red-100 rounded-xl hover:bg-red-900/40 transition-colors font-semibold cursor-pointer"
+            className="w-full flex items-center space-x-4 md:space-x-3 px-4 py-3.5 md:py-2.5 text-base md:text-sm text-red-300 hover:text-red-100 rounded-xl hover:bg-red-900/40 transition-colors font-extrabold md:font-semibold cursor-pointer"
           >
-            <LogOut className="w-4 h-4 text-red-400" />
+            <LogOut className="w-6 h-6 md:w-4 md:h-4 stroke-[2.5] md:stroke-2 text-red-400" />
             <span>Sign Out</span>
           </button>
         </div>
@@ -201,75 +205,75 @@ export const CandidateLayout: React.FC = () => {
           </div>
         </header>
 
-        {/* Page View Body with Safe Bottom Padding for Mobile Nav */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-32 md:pb-8 w-full overflow-y-auto">
+        {/* Page View Body with Clean Bottom Clearance for Fixed Mobile Nav */}
+        <main className="flex-1 flex flex-col px-2.5 sm:px-5 md:p-6 lg:p-8 pt-2.5 sm:pt-3.5 pb-[calc(4.85rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-8 w-full overflow-y-auto">
           <Suspense fallback={<div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse" />}>
             <Outlet />
           </Suspense>
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar matching Screen 2 Screenshot */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#0B1B36] text-white pt-2.5 pb-1.5 px-3 flex flex-col items-center shadow-[0_-5px_25px_rgba(0,0,0,0.35)] border-t border-slate-800/80">
-        <div className="w-full flex items-center justify-around">
-          <Link
-            to="/portal/dashboard"
-            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl text-[11px] font-bold transition-all ${location.pathname === '/portal/dashboard' || location.pathname === '/portal'
-              ? 'text-[#F47716]'
-              : 'text-white/90 hover:text-white'
-              }`}
-          >
-            <Home className="w-5 h-5 mb-0.5" />
-            <span>Home</span>
-          </Link>
-
-          <Link
-            to="/portal/exams"
-            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl text-[11px] font-medium transition-all ${location.pathname.startsWith('/portal/exams')
-              ? 'text-[#F47716] font-bold'
-              : 'text-white/90 hover:text-white'
-              }`}
-          >
-            <Calendar className="w-5 h-5 mb-0.5" />
-            <span>Exams</span>
-          </Link>
-
-          <Link
-            to="/portal/certificates"
-            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl text-[11px] font-medium transition-all ${location.pathname.startsWith('/portal/certificates')
-              ? 'text-[#F47716] font-bold'
-              : 'text-white/90 hover:text-white'
-              }`}
-          >
-            <Award className="w-5 h-5 mb-0.5" />
-            <span>Certificates</span>
-          </Link>
-
-          <Link
-            to="/portal/verification"
-            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl text-[11px] font-medium transition-all ${location.pathname.startsWith('/portal/verification')
-              ? 'text-[#F47716] font-bold'
-              : 'text-white/90 hover:text-white'
-              }`}
-          >
-            <ShieldCheck className="w-5 h-5 mb-0.5" />
-            <span>Verify</span>
-          </Link>
-
-          <Link
-            to="/portal/profile"
-            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl text-[11px] font-medium transition-all ${location.pathname.startsWith('/portal/profile')
-              ? 'text-[#F47716] font-bold'
-              : 'text-white/90 hover:text-white'
-              }`}
-          >
-            <User className="w-5 h-5 mb-0.5" />
-            <span>Profile</span>
-          </Link>
+      {/* Mobile Fixed Bottom Navigation Bar (Floating Navy Pill) */}
+      <nav className="md:hidden fixed bottom-2 inset-x-1.5 sm:inset-x-3 z-50 bg-gradient-to-b from-[#0E3168] to-[#081F44] text-white pt-2 pb-1.5 px-1 sm:px-2 rounded-2xl flex flex-col items-center shadow-[0_8px_24px_rgba(8,31,68,0.35)] border border-blue-800/40">
+        <div className="w-full max-w-xl flex items-center justify-between">
+          {[
+            {
+              to: '/portal/dashboard',
+              label: 'Home',
+              icon: Home,
+              active: location.pathname === '/portal/dashboard' || location.pathname === '/portal',
+            },
+            {
+              to: '/portal/exams',
+              label: 'Exams',
+              icon: Calendar,
+              active: location.pathname.startsWith('/portal/exams'),
+            },
+            {
+              to: '/portal/certificates',
+              label: 'Certificates',
+              icon: Award,
+              active: location.pathname.startsWith('/portal/certificates'),
+            },
+            {
+              to: '/portal/verification',
+              label: 'Verify',
+              icon: ShieldCheck,
+              active: location.pathname.startsWith('/portal/verification'),
+            },
+            {
+              to: '/portal/profile',
+              label: 'Profile',
+              icon: User,
+              active: location.pathname.startsWith('/portal/profile'),
+            },
+          ].map((tab) => {
+            const TabIcon = tab.icon;
+            const isHomeTab = tab.to === '/portal/dashboard';
+            const usePillHighlight = tab.active && !isHomeTab;
+            return (
+              <Link
+                key={tab.to}
+                to={tab.to}
+                className={`flex-1 min-w-0 flex flex-col items-center justify-center rounded-xl text-[9px] min-[360px]:text-[10.5px] sm:text-xs transition-all ${usePillHighlight
+                  ? 'bg-gradient-to-b from-[#FFA52B] via-[#F47716] to-[#DE5400] text-white font-extrabold py-1.5 px-1 shadow-[0_4px_12px_rgba(244,119,22,0.42)]'
+                  : tab.active
+                    ? 'py-0.5 px-0.5 text-[#FF9429] font-bold'
+                    : 'py-0.5 px-0.5 text-white/90 hover:text-white font-medium'
+                  }`}
+              >
+                <TabIcon className="w-[18px] h-[18px] sm:w-5 sm:h-5 mb-0.5 flex-shrink-0" strokeWidth={tab.active ? 2.4 : 2} />
+                <span className="truncate max-w-full leading-tight">{tab.label}</span>
+                {!usePillHighlight && (
+                  <span
+                    className={`mt-1 h-[3px] w-7 rounded-full transition-opacity ${tab.active ? 'bg-[#F47716] opacity-100' : 'opacity-0'
+                      }`}
+                  />
+                )}
+              </Link>
+            );
+          })}
         </div>
-
-        {/* iOS Home Indicator Bar matching Screenshot */}
-        <div className="w-36 h-1 bg-white/70 rounded-full mx-auto mt-2 mb-1" />
       </nav>
     </div>
   );

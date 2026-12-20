@@ -4,9 +4,12 @@ import { useAuth } from '../../context/AuthContext';
 import { api, getAuthToken } from '../../services/api';
 import { CertificateModal } from '../../components/CertificateModal';
 import { Certificate, ExamSchedule } from '../../types';
-import { getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
+import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
-import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
+import {
+  fetchCandidateCertificatesFromClientFirestore,
+  fetchCandidateEnrollmentsFromClientFirestore,
+} from '../../utils/firestoreEnrollmentSync';
 import {
   Award,
   CalendarCheck,
@@ -161,22 +164,21 @@ export const CandidateDashboard: React.FC = () => {
 
       if (seq !== fetchSeqRef.current) return;
 
-      if (certRes?.success && Array.isArray(certRes.certificates)) {
-        setActiveCertificates(certRes.certificates);
-        try { localStorage.setItem('aicqb_my_certs', JSON.stringify(certRes.certificates)); } catch (_) { }
-      }
+      const serverCerts = certRes?.success && Array.isArray(certRes.certificates) ? certRes.certificates : [];
+      const [fsEe, fsCerts] = (user?.uid || user?.email || candidate?.candidateId || user?.candidateId)
+        ? await Promise.all([
+            fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || user?.candidateId),
+            fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || user?.candidateId),
+          ])
+        : [[], []];
+
+      if (seq !== fetchSeqRef.current) return;
 
       const serverEe = Array.isArray((statusRes as any)?.examEnrollments) ? (statusRes as any).examEnrollments : [];
       let mergedEe: any[] = [...serverEe];
 
       // Always merge direct Firestore examEnrollments by candidateUid/email so all paid exams reflect immediately
-      if (user?.uid || user?.email) {
-        const fsEe = await fetchCandidateEnrollmentsFromClientFirestore(
-          user?.uid,
-          user?.email,
-          candidate?.candidateId || user?.candidateId
-        );
-        if (seq !== fetchSeqRef.current) return;
+      if (fsEe.length > 0 || mergedEe.length > 0) {
         const mapByExam = new Map<string, any>();
         for (const ee of [...mergedEe, ...fsEe]) {
           if (!ee) continue;
@@ -189,6 +191,67 @@ export const CandidateDashboard: React.FC = () => {
           }
         }
         mergedEe = Array.from(mapByExam.values());
+      }
+
+      const certMap = new Map<string, any>();
+      const certLevelKeys = new Set<string>();
+      for (const c of [...serverCerts, ...fsCerts]) {
+        if (!c) continue;
+        const cKey = String(c.certificateNo || c.certificateNumber || c.id || '');
+        if (cKey) certMap.set(cKey, c);
+        if (c.certificationId || c.certificationCode) {
+          certLevelKeys.add(`${c.certificationId || c.certificationCode}__${normalizeLevelKey(c.credentialLevel || c.certificationLevel)}`);
+        }
+      }
+      for (const ee of mergedEe) {
+        if (String(ee?.examStatus || '').toUpperCase() === 'COMPLETED' && (ee?.result?.passed === true || Boolean(ee?.result?.certificateNo))) {
+          const lvlName = canonicalLevelName(ee.examLevel || ee.certificationLevel);
+          const lvlKey = `${ee.certificationId || ee.certificationCode}__${normalizeLevelKey(lvlName)}`;
+          const cKey = String(ee.result?.certificateNo || `AIICQB-${getLevelExamCode(ee.certificationCode || 'ST', lvlName)}-${new Date().getFullYear()}`);
+          if (!certMap.has(cKey) && !certLevelKeys.has(lvlKey)) {
+            certLevelKeys.add(lvlKey);
+            certMap.set(cKey, {
+              id: cKey,
+              certificateNo: cKey,
+              candidateUid: ee.candidateUid,
+              candidateId: ee.candidateId,
+              candidateName: ee.candidateName,
+              certificationId: ee.certificationId,
+              certificationName: ee.examName,
+              certificationCode: ee.certificationCode || ee.examCode,
+              credentialLevel: lvlName,
+              certificationLevel: lvlName,
+              grade: ee.result?.grade || 'Verified Pass',
+              status: 'Issued',
+            });
+          }
+        }
+      }
+      const schedCompList = Array.isArray((examRes as any)?.completed) ? (examRes as any).completed : [];
+      for (const comp of schedCompList) {
+        if (comp?.passed === true || Boolean(comp?.certificateNo)) {
+          const lvlName = canonicalLevelName(comp.level || comp.examLevel || comp.certificationLevel || comp.credentialLevel);
+          const lvlKey = `${comp.certificationId || comp.certificationCode}__${normalizeLevelKey(lvlName)}`;
+          const cKey = String(comp.certificateNo || `AIICQB-${getLevelExamCode(comp.certificationCode || 'ST', lvlName)}-${new Date().getFullYear()}`);
+          if (!certMap.has(cKey) && !certLevelKeys.has(lvlKey)) {
+            certLevelKeys.add(lvlKey);
+            certMap.set(cKey, {
+              id: cKey,
+              certificateNo: cKey,
+              certificationId: comp.certificationId,
+              certificationName: comp.certificationName || comp.examName,
+              certificationCode: comp.certificationCode || comp.examCode,
+              credentialLevel: lvlName,
+              certificationLevel: lvlName,
+              status: 'Issued',
+            });
+          }
+        }
+      }
+      const mergedCertificates = Array.from(certMap.values());
+      if (certRes?.success || examRes?.success || mergedCertificates.length > 0) {
+        setActiveCertificates(mergedCertificates);
+        try { localStorage.setItem('aicqb_my_certs', JSON.stringify(mergedCertificates)); } catch (_) { }
       }
 
       const isExcludedStatus = (rec: any) => {
@@ -393,205 +456,452 @@ export const CandidateDashboard: React.FC = () => {
     });
     return Math.max(completedExams.length, keys.size);
   })();
+  const validCertificates = activeCertificates.filter(
+    (c: any) => !['revoked', 'rejected'].includes(String(c?.status || 'Issued').toLowerCase())
+  );
   const activeCertsCount = Math.max(upcomingExams.length, activeEnrollmentsCount);
   const upcomingCount = upcomingExams.length;
-  const completedExamsCount = Math.max(completedExamKeysCount, activeCertificates.length);
-  const earnedCertsCount = activeCertificates.length;
+  const completedExamsCount = Math.max(completedExamKeysCount, validCertificates.length);
+  const earnedCertsCount = validCertificates.length;
 
   const totalTracked = activeCertsCount + completedExamsCount;
   const progressPercent = totalTracked > 0 ? Math.min(100, Math.round((completedExamsCount / totalTracked) * 100)) : 0;
 
   return (
-    <div>
+    <div className="w-full flex-1 flex flex-col">
       {/* ============================================================ */}
-      {/* MOBILE SCREEN LAYOUT (< md) - EXACT MATCH FOR USER REFERENCE */}
+      {/* MOBILE SCREEN LAYOUT (< md) - FULL RESPONSIVE PORTAL DESIGN  */}
       {/* ============================================================ */}
-      <div className="md:hidden space-y-4 relative w-full overflow-y-auto">
-        {/* Candidate Profile Welcome Card with Background Image */}
-        <div
-          className="rounded-2xl p-4 border border-orange-100/80 shadow-[0_4px_18px_rgba(0,0,0,0.04)] flex items-center space-x-3.5 bg-cover bg-right relative overflow-hidden"
-          style={{ backgroundImage: `url('/candidate-welcome-bg.jpg')` }}
+      <div className="md:hidden flex-1 flex flex-col gap-2.5 sm:gap-3 relative w-full max-w-xl mx-auto">
+        {/* 1. Deep Royal Blue Welcome Banner Card */}
+        <div className="rounded-2xl px-3.5 sm:px-5 py-3.5 sm:py-4 bg-gradient-to-r from-[#062354] via-[#0B3C82] to-[#082E69] border border-[#1E539D]/55 ring-1 ring-inset ring-white/15 shadow-[0_6px_20px_rgba(11,59,130,0.22)] flex items-center relative overflow-hidden">
+          {/* Dotted Globe Visual Accent (Right) */}
+          <svg
+            viewBox="0 0 140 90"
+            preserveAspectRatio="xMaxYMid slice"
+            className="absolute right-0 top-0 h-full w-28 sm:w-40 pointer-events-none opacity-85"
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id="mobileGlobeGlow" cx="65%" cy="45%" r="55%">
+                <stop offset="0%" stopColor="#60B5FF" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#082E69" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx="98" cy="48" r="46" fill="url(#mobileGlobeGlow)" />
+            <g fill="#7CC4FF" opacity="0.65">
+              {[
+                [76, 18], [84, 15], [93, 14], [102, 14], [111, 17],
+                [69, 25], [78, 24], [87, 23], [97, 23], [107, 24], [116, 26],
+                [64, 33], [73, 32], [82, 32], [92, 31], [102, 32], [112, 33], [121, 35],
+                [62, 42], [71, 41], [80, 41], [90, 41], [100, 41], [110, 42], [120, 43],
+                [63, 51], [72, 50], [82, 50], [92, 50], [102, 50], [112, 51], [121, 52],
+                [67, 60], [77, 59], [87, 59], [97, 59], [107, 60], [116, 61],
+                [75, 68], [85, 68], [95, 68], [105, 68], [113, 69],
+              ].map(([cx, cy], idx) => (
+                <circle key={idx} cx={cx} cy={cy} r="1.4" />
+              ))}
+            </g>
+            {/* Bottom-right Orange-Gold Ribbon Accent */}
+            <path d="M52,90 Q105,82 140,42 L140,90 Z" fill="#F47716" opacity="0.92" />
+            <path d="M72,90 Q114,84 140,56 L140,90 Z" fill="#FFA834" opacity="0.6" />
+          </svg>
+
+          {/* Left Avatar + Divider + Candidate Greeting */}
+          <div className="flex items-center space-x-2.5 sm:space-x-3.5 relative z-10 min-w-0 flex-1 pr-14 sm:pr-24">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 border-white/85 bg-[#0A306B]/70 flex items-center justify-center text-white flex-shrink-0 shadow-sm overflow-hidden">
+              {candidate?.photoUrl || user?.photoUrl ? (
+                <img src={candidate?.photoUrl || user?.photoUrl} alt="Avatar" className="w-full h-full object-cover" />
+              ) : (
+                <User className="w-5 h-5 sm:w-6 sm:h-6 text-white/95" />
+              )}
+            </div>
+            <div className="border-l border-white/25 pl-2.5 sm:pl-3.5 min-w-0">
+              <h2 className="text-[clamp(15px,4.4vw,19px)] font-bold text-white leading-tight truncate">
+                Hello, {displayName}
+              </h2>
+              <p className="text-[11px] sm:text-xs text-slate-200/95 font-medium mt-0.5 truncate">
+                Candidate Portal
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Three Side-by-Side KPI Cards Row (Responsive 320px -> 767px) */}
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+          {[
+            {
+              to: '/portal/certifications',
+              testId: 'mobile-active-certs',
+              count: activeCertsCount,
+              label: 'Active Certifications',
+              badgeText: 'In Progress',
+              cardBg: 'from-white via-[#FFF7EE] to-[#FFE8D1]',
+              borderCol: 'border-[#F7C59A]',
+              badgeBg: 'from-[#F67C1B] to-[#E05800]',
+              laurelColor: '#F47716',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-6 h-6 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="8.5" r="5.5" />
+                  <polygon points="12 5.8 12.9 7.6 14.9 7.9 13.4 9.3 13.8 11.2 12 10.2 10.2 11.2 10.6 9.3 9.1 7.9 11.1 7.6 12 5.8" fill="#F47716" stroke="none" />
+                  <path d="M8.5 13.5L7.2 21l4.8-2.4 4.8 2.4-1.3-7.5" />
+                </svg>
+              ),
+              badgeIcon: (
+                <svg viewBox="0 0 16 16" className="w-3 h-3 text-white flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeDasharray="1.8 2.1">
+                  <circle cx="8" cy="8" r="5" />
+                </svg>
+              ),
+            },
+            {
+              to: '/portal/exams',
+              testId: 'mobile-upcoming-exams',
+              count: upcomingCount,
+              label: 'Upcoming Exams',
+              badgeText: 'Scheduled',
+              cardBg: 'from-white via-[#F0F7FF] to-[#DCEEFF]',
+              borderCol: 'border-[#A6CEF8]',
+              badgeBg: 'from-[#164A93] to-[#0B2E66]',
+              laurelColor: '#2E78D2',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-6 h-6 text-[#1A62C4]" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="18" height="17" rx="2.5" />
+                  <line x1="16" y1="2" x2="16" y2="6" />
+                  <line x1="8" y1="2" x2="8" y2="6" />
+                  <line x1="3" y1="9.5" x2="21" y2="9.5" />
+                  <circle cx="8.5" cy="14" r="1.2" fill="#1A62C4" stroke="none" />
+                  <circle cx="12" cy="14" r="1.2" fill="#1A62C4" stroke="none" />
+                </svg>
+              ),
+              badgeIcon: (
+                <svg viewBox="0 0 16 16" className="w-2.5 h-2.5 text-white flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="3" width="12" height="11" rx="2" />
+                  <line x1="2" y1="6.5" x2="14" y2="6.5" />
+                </svg>
+              ),
+            },
+            {
+              to: '/portal/exams',
+              testId: 'mobile-completed-exams',
+              count: completedExamsCount,
+              label: 'Completed Exams',
+              badgeText: 'Done',
+              cardBg: 'from-white via-[#EFFDF4] to-[#D6F8E1]',
+              borderCol: 'border-[#9CE4B4]',
+              badgeBg: 'from-[#1BAA4D] to-[#0E8336]',
+              laurelColor: '#16A34A',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-6 h-6 text-[#16A34A]" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+                  <polyline points="8 12.2 11 15 16.5 9" />
+                </svg>
+              ),
+              badgeIcon: (
+                <svg viewBox="0 0 16 16" className="w-2.5 h-2.5 text-white flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="8" cy="8" r="6" />
+                  <polyline points="5.5 8.2 7.2 9.8 10.6 6.2" />
+                </svg>
+              ),
+            },
+          ].map((kpi) => (
+            <Link
+              key={kpi.label}
+              to={kpi.to}
+              className={`relative overflow-hidden h-full rounded-2xl bg-gradient-to-b ${kpi.cardBg} border ${kpi.borderCol} ring-1 ring-inset ring-white/80 px-1.5 sm:px-3 pt-3 sm:pt-3.5 pb-2.5 sm:pb-3 shadow-[0_3px_10px_rgba(16,38,75,0.06)] flex flex-col items-center justify-between active:scale-[0.98] transition-transform`}
+            >
+              {/* Top Row: Icon + Large Count */}
+              <div className="relative z-10 flex items-center justify-center gap-1.5 sm:gap-2.5 w-full">
+                <div className="flex-shrink-0 scale-90 sm:scale-105">{kpi.icon}</div>
+                <span className="text-[clamp(18px,5.2vw,24px)] font-black text-[#0B1B36] leading-none" data-testid={kpi.testId}>
+                  {kpi.count}
+                </span>
+              </div>
+
+              {/* Label */}
+              <p className="relative z-10 text-[clamp(9.5px,2.7vw,12px)] font-extrabold text-[#081B3A] leading-[1.18] text-center mt-1.5 mb-2 min-h-[24px] sm:min-h-[28px] flex items-center justify-center px-0.5">
+                {kpi.label}
+              </p>
+
+              {/* Bottom Pill Status */}
+              <span className={`relative z-10 w-full py-0.5 sm:py-1 px-1 sm:px-2 rounded-full bg-gradient-to-r ${kpi.badgeBg} text-white text-[clamp(8.5px,2.4vw,10.5px)] font-bold flex items-center justify-center gap-1 shadow-2xs`}>
+                {kpi.badgeIcon}
+                <span className="truncate">{kpi.badgeText}</span>
+              </span>
+            </Link>
+          ))}
+        </div>
+
+        {/* 3. Wide Featured Royal Blue & Gold Certificates Earned Banner */}
+        <Link
+          to="/portal/certificates"
+          className="relative overflow-hidden rounded-2xl px-3 sm:px-5 py-3.5 sm:py-4 bg-gradient-to-r from-[#062252] via-[#0B3979] to-[#062355] border border-[#1E539D]/55 ring-1 ring-inset ring-white/15 shadow-[0_6px_18px_rgba(11,57,122,0.24)] flex items-center active:scale-[0.99] transition-transform"
         >
-          <div className="w-12 h-12 rounded-full bg-[#10264B] flex items-center justify-center text-white flex-shrink-0 shadow-md ring-2 ring-white/90 overflow-hidden z-10">
-            {candidate?.photoUrl || user?.photoUrl ? (
-              <img src={candidate?.photoUrl || user?.photoUrl} alt="Avatar" className="w-full h-full object-cover" />
+          {/* Subtle Gold Light Flare Accent on Right & Sparkles */}
+          <svg
+            viewBox="0 0 360 90"
+            preserveAspectRatio="none"
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id="goldCornerBurst" cx="92%" cy="85%" r="42%">
+                <stop offset="0%" stopColor="#FFE68C" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#062355" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <rect x="180" y="0" width="180" height="90" fill="url(#goldCornerBurst)" />
+            <path d="M235,90 Q312,78 360,28 L360,90 Z" fill="#F2B737" opacity="0.9" />
+            <path d="M268,90 Q324,82 360,46 L360,90 Z" fill="#FFE68C" opacity="0.55" />
+            <circle cx="28" cy="64" r="1.4" fill="#FFE68C" opacity="0.8" />
+            <circle cx="310" cy="48" r="1.6" fill="#FFF3B8" opacity="0.9" />
+            <circle cx="322" cy="30" r="1.1" fill="#FFE68C" opacity="0.7" />
+          </svg>
+
+          {/* Left Seal Medal + Tapered Golden Wreath */}
+          <div className="relative z-10 pr-3 sm:pr-5 border-r border-white/25 flex items-center justify-center flex-shrink-0">
+            <div className="relative flex items-center justify-center px-2.5 sm:px-3.5">
+              <svg viewBox="0 0 80 58" className="w-[68px] h-[48px] sm:w-[78px] sm:h-[54px]" aria-hidden="true">
+                <g fill="#F4C146" stroke="#FCE181" strokeWidth="0.35">
+                  <path d="M24,49 Q11,39 14,12" fill="none" stroke="#E5AA2B" strokeWidth="1.2" strokeLinecap="round" />
+                  <path d="M18,45 Q9,42 10,36 Q16,39 18,45 Z" />
+                  <path d="M14,36 Q6,32 8,26 Q14,30 14,36 Z" />
+                  <path d="M13,27 Q6,22 9,16 Q15,21 13,27 Z" />
+                  <path d="M16,18 Q12,11 17,7 Q20,13 16,18 Z" />
+                  <path d="M56,49 Q69,39 66,12" fill="none" stroke="#E5AA2B" strokeWidth="1.2" strokeLinecap="round" />
+                  <path d="M62,45 Q71,42 70,36 Q64,39 62,45 Z" />
+                  <path d="M66,36 Q74,32 72,26 Q66,30 66,36 Z" />
+                  <path d="M67,27 Q74,22 71,16 Q65,21 67,27 Z" />
+                  <path d="M64,18 Q68,11 63,7 Q60,13 64,18 Z" />
+                </g>
+              </svg>
+              <div className="absolute w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white ring-2 ring-[#F8D46A]/90 shadow-md flex items-center justify-center">
+                <svg viewBox="0 0 24 24" className="w-5 h-5 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z" />
+                  <polyline points="14 2 14 7 19 7" />
+                  <line x1="8" y1="10" x2="12" y2="10" />
+                  <line x1="8" y1="14" x2="11" y2="14" />
+                  <circle cx="15.5" cy="14.5" r="2.6" fill="#DC2626" stroke="#DC2626" />
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Label + Golden Laurel Count Ribbon */}
+          <div className="relative z-10 flex-1 min-w-0 flex flex-col items-center justify-center pl-2.5 sm:pl-4">
+            <span className="text-[clamp(12px,3.5vw,15px)] font-bold text-white tracking-tight leading-none mb-1.5">
+              Certificates Earned
+            </span>
+            <div className="flex items-center justify-center gap-1 sm:gap-2">
+              <svg viewBox="0 0 22 36" className="w-4 h-7 text-[#F5C144] flex-shrink-0" fill="currentColor" aria-hidden="true">
+                <path d="M15,32 Q7,22 12,5" fill="none" stroke="#E5AA2B" strokeWidth="1.2" strokeLinecap="round" />
+                <path d="M12,28 Q4,24 6,19 Q11,22 12,28 Z" />
+                <path d="M10,20 Q3,16 6,11 Q11,14 10,20 Z" />
+                <path d="M11,12 Q6,7 10,3 Q14,7 11,12 Z" />
+              </svg>
+              <span
+                className="px-6 sm:px-8 py-0.5 rounded-full bg-gradient-to-b from-[#FFE896] via-[#F3B93B] to-[#CE8510] border border-[#FFF5C8] shadow-[0_3px_10px_rgba(243,185,59,0.45)] text-[#0B1B36] font-black text-[clamp(18px,5vw,22px)] leading-tight min-w-[68px] sm:min-w-[84px] text-center"
+                data-testid="mobile-earned-certs"
+              >
+                {earnedCertsCount}
+              </span>
+              <svg viewBox="0 0 22 36" className="w-4 h-7 text-[#F5C144] flex-shrink-0" fill="currentColor" aria-hidden="true">
+                <path d="M7,32 Q15,22 10,5" fill="none" stroke="#E5AA2B" strokeWidth="1.2" strokeLinecap="round" />
+                <path d="M10,28 Q18,24 16,19 Q11,22 10,28 Z" />
+                <path d="M12,20 Q19,16 16,11 Q11,14 12,20 Z" />
+                <path d="M11,12 Q16,7 12,3 Q8,7 11,12 Z" />
+              </svg>
+            </div>
+          </div>
+        </Link>
+
+        {/* 4. Quick Action Tiles (3 columns x 2 rows) Fills Remaining Vertical Space Cleanly */}
+        <div className="grid grid-cols-3 grid-rows-2 gap-2.5 sm:gap-3 flex-1">
+          {[
+            {
+              key: 'certifications',
+              to: '/portal/certifications',
+              label: 'My Certifications',
+              highlighted: false,
+              cardBg: '',
+              cardBorder: 'border-slate-200/80',
+              waveTop: '#FFE9E4',
+              waveBottom: '#FCC3BA',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-8 h-8 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="8.5" r="5.5" />
+                  <polygon points="12 5.5 13 7.6 15.2 7.9 13.6 9.4 14 11.6 12 10.5 10 11.6 10.4 9.4 8.8 7.9 11 7.6 12 5.5" fill="#F47716" stroke="none" />
+                  <path d="M8.5 13.5L7.2 21l4.8-2.4 4.8 2.4-1.3-7.5" />
+                </svg>
+              ),
+            },
+            {
+              key: 'enroll-exam',
+              to: '/portal/certifications',
+              label: 'Enroll Exam',
+              highlighted: true,
+              cardBg: 'from-[#FFA52B] via-[#F47716] to-[#D94E00]',
+              cardBorder: 'border-[#FFB866]/65',
+              waveTop: '',
+              waveBottom: '',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-8 h-8 text-white" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4.5" width="18" height="12" rx="2" />
+                  <path d="M1.5 19h21" />
+                  <polygon points="12 7.2 16.5 9.2 12 11.2 7.5 9.2 12 7.2" fill="white" stroke="none" />
+                  <path d="M9.5 10.4v2.1c0 .7 1.1 1.3 2.5 1.3s2.5-.6 2.5-1.3v-2.1" strokeWidth="1.7" />
+                  <path d="M16.2 9.4v3" strokeWidth="1.5" />
+                </svg>
+              ),
+            },
+            {
+              key: 'my-exams',
+              to: '/portal/exams',
+              label: 'My Exams',
+              highlighted: false,
+              cardBg: '',
+              cardBorder: 'border-slate-200/80',
+              waveTop: '#EFE8FF',
+              waveBottom: '#D3BEFE',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-8 h-8 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="5" y="3.5" width="14" height="17.5" rx="2.4" />
+                  <path d="M9 8.5h6" />
+                  <polyline points="8.5 13 9.7 14.2 11.8 12" />
+                  <path d="M13.5 13.3h2.2" />
+                  <polyline points="8.5 16.8 9.7 18 11.8 15.8" />
+                  <path d="M13.5 17.1h2.2" />
+                </svg>
+              ),
+            },
+            {
+              key: 'certificates',
+              to: '/portal/certificates',
+              label: 'Certificates',
+              highlighted: false,
+              cardBg: '',
+              cardBorder: 'border-slate-200/80',
+              waveTop: '#E5F2FF',
+              waveBottom: '#B5D7FF',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-8 h-8 text-[#1D63D8]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2.5H6.5A2 2 0 0 0 4.5 4.5v15a2 2 0 0 0 2 2H11" />
+                  <path d="M14 2.5L19.5 8v4" />
+                  <polyline points="14 2.5 14 8 19.5 8" />
+                  <path d="M8.5 10.5h3.5" />
+                  <path d="M8.5 14.5h2.5" />
+                  <circle cx="16.5" cy="16.5" r="2.7" />
+                  <path d="M15 19l-.5 3 2-1.2 2 1.2-.5-3" />
+                </svg>
+              ),
+            },
+            {
+              key: 'verification',
+              to: '/portal/verification',
+              label: 'Verification',
+              highlighted: false,
+              cardBg: '',
+              cardBorder: 'border-slate-200/80',
+              waveTop: '#FFF1DF',
+              waveBottom: '#FAD2A3',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-8 h-8 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 21.5s7.5-3.8 7.5-9.5V5.2L12 2.5 4.5 5.2V12c0 5.7 7.5 9.5 7.5 9.5z" />
+                  <polyline points="9 12 11.2 14.2 15.5 9.8" />
+                </svg>
+              ),
+            },
+            {
+              key: 'refer',
+              onClick: () => setShowReferModal(true),
+              label: 'Refer & Earn',
+              highlighted: false,
+              cardBg: '',
+              cardBorder: 'border-slate-200/80',
+              waveTop: '#FCE4F2',
+              waveBottom: '#F5B5DA',
+              icon: (
+                <svg viewBox="0 0 24 24" className="w-8 h-8 text-[#E11D48]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="9.5" cy="7.5" r="3.8" />
+                  <path d="M3 20.5v-1.8a4.2 4.2 0 0 1 4.2-4.2h4.6a4.2 4.2 0 0 1 4.2 4.2v1.8" />
+                  <path d="M19 8v5" />
+                  <path d="M16.5 10.5h5" />
+                </svg>
+              ),
+            },
+          ].map((tile) => {
+            const tileClasses = tile.highlighted
+              ? `relative overflow-hidden bg-gradient-to-b ${tile.cardBg} text-white border ${tile.cardBorder} ring-1 ring-inset ring-white/25 shadow-[0_6px_16px_rgba(244,119,22,0.35)]`
+              : `relative overflow-hidden bg-white text-[#10264B] border ${tile.cardBorder} ring-1 ring-inset ring-white shadow-[0_4px_12px_rgba(16,38,75,0.06)]`;
+            const innerContent = (
+              <>
+                {!tile.highlighted && tile.waveBottom && (
+                  <svg
+                    viewBox="0 0 140 60"
+                    preserveAspectRatio="none"
+                    className="absolute bottom-0 inset-x-0 w-full h-[28%] pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id={`tileWave-${tile.key}`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={tile.waveTop} />
+                        <stop offset="100%" stopColor={tile.waveBottom} />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d="M0,18 Q36,4 72,18 T140,12 L140,60 L0,60 Z"
+                      fill={`url(#tileWave-${tile.key})`}
+                      opacity="0.95"
+                    />
+                  </svg>
+                )}
+                <div className="relative z-10 flex items-center justify-center scale-95 sm:scale-105">{tile.icon}</div>
+                <span className={`relative z-10 text-[clamp(11px,3.1vw,13px)] font-black tracking-[-0.01em] leading-tight ${tile.highlighted ? 'text-white' : 'text-[#081B3A]'}`}>
+                  {tile.label}
+                </span>
+              </>
+            );
+            const tilePosClasses = tile.highlighted ? 'py-3 sm:py-4' : 'pt-2.5 pb-6 sm:pt-3 sm:pb-7';
+            return tile.to ? (
+              <Link
+                key={tile.key}
+                to={tile.to}
+                className={`${tileClasses} ${tilePosClasses} rounded-2xl px-1.5 sm:px-3 min-h-[86px] sm:min-h-[104px] h-full flex flex-col items-center justify-center text-center gap-1.5 active:scale-[0.97] transition-all`}
+              >
+                {innerContent}
+              </Link>
             ) : (
-              <User className="w-6 h-6 text-slate-200" />
-            )}
-          </div>
-          <div className="z-10">
-            <h2 className="text-[17px] font-bold text-[#10264B] leading-tight">
-              Hello, {displayName}
-            </h2>
-            <p className="text-xs text-gray-600 font-medium mt-0.5">
-              Candidate Portal
-            </p>
-          </div>
+              <button
+                key={tile.key}
+                type="button"
+                onClick={tile.onClick}
+                className={`${tileClasses} ${tilePosClasses} rounded-2xl px-1.5 sm:px-3 min-h-[86px] sm:min-h-[104px] h-full flex flex-col items-center justify-center text-center gap-1.5 active:scale-[0.97] transition-all cursor-pointer`}
+              >
+                {innerContent}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Mobile Live Dynamic Counters (All Paid Enrollments Reflected) */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
-            <div>
-              <p className="text-lg font-black text-[#10264B] leading-none">{activeCertsCount}</p>
-              <p className="text-[10px] font-semibold text-gray-500 mt-1">Active Certifications</p>
+        {/* 5. Your Progress Card */}
+        <div className="bg-white rounded-2xl px-3.5 sm:px-4 py-3 sm:py-3.5 border border-slate-200/80 ring-1 ring-inset ring-white shadow-[0_4px_14px_rgba(16,38,75,0.06)] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <div className="flex items-center space-x-1.5 sm:space-x-2">
+              <BarChart2 className="w-4 h-4 text-[#F47716] flex-shrink-0" strokeWidth={2.75} />
+              <span className="text-[13px] sm:text-sm font-black text-[#081B3A]">Your Progress</span>
             </div>
-            <Award className="w-4 h-4 text-[#F47716]" />
-          </div>
-          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
-            <div>
-              <p className="text-lg font-black text-[#10264B] leading-none">{upcomingCount}</p>
-              <p className="text-[10px] font-semibold text-gray-500 mt-1">Upcoming Exams</p>
-            </div>
-            <CalendarCheck className="w-4 h-4 text-[#10264B]" />
-          </div>
-          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
-            <div>
-              <p className="text-lg font-black text-[#10264B] leading-none">{completedExamsCount}</p>
-              <p className="text-[10px] font-semibold text-gray-500 mt-1">Completed Exams</p>
-            </div>
-            <ClipboardCheck className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-2xs flex items-center justify-between">
-            <div>
-              <p className="text-lg font-black text-[#10264B] leading-none">{earnedCertsCount}</p>
-              <p className="text-[10px] font-semibold text-gray-500 mt-1">Certificates Earned</p>
-            </div>
-            <FileCheck2 className="w-4 h-4 text-green-600" />
-          </div>
-        </div>
-
-        {/* 6 Quick Action Grid Cards (2 columns x 3 rows) matching Screenshot */}
-        <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
-          {/* Card 1: My Certifications */}
-          <Link
-            to="/portal/certifications"
-            className="bg-white rounded-2xl p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] hover:shadow-md active:scale-[0.98] transition-all flex flex-col items-center justify-center text-center space-y-3 min-h-[125px]"
-          >
-            <div className="w-10 h-10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="8" r="6" />
-                <polygon points="12 5.5 13.2 7.8 15.5 8.2 13.8 9.8 14.2 12.1 12 11 9.8 12.1 10.2 9.8 8.5 8.2 10.8 7.8 12 5.5" fill="#F47716" stroke="none" />
-                <path d="M8.21 13.89L7 22l5-3 5 3-1.21-8.11" />
-              </svg>
-            </div>
-            <span className="text-[13px] font-bold text-[#10264B] leading-tight">
-              My Certifications
-            </span>
-          </Link>
-
-          {/* Card 2: Enroll Exam */}
-          <Link
-            to="/portal/certifications"
-            className="bg-white rounded-2xl p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] hover:shadow-md active:scale-[0.98] transition-all flex flex-col items-center justify-center text-center space-y-3 min-h-[125px]"
-          >
-            <div className="w-10 h-10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="12" rx="2" />
-                <polygon points="10 7 15 10 10 13 10 7" fill="#F47716" stroke="none" />
-                <path d="M2 20h20" />
-              </svg>
-            </div>
-            <span className="text-[13px] font-bold text-[#10264B] leading-tight">
-              Enroll Exam
-            </span>
-          </Link>
-
-          {/* Card 3: My Exams */}
-          <Link
-            to="/portal/exams"
-            className="bg-white rounded-2xl p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] hover:shadow-md active:scale-[0.98] transition-all flex flex-col items-center justify-center text-center space-y-3 min-h-[125px]"
-          >
-            <div className="w-10 h-10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="5" y="4" width="14" height="17" rx="2" />
-                <path d="M9 2h6a1 1 0 0 1 1 1v2H8V3a1 1 0 0 1 1-1z" />
-                <path d="M9 10h6" />
-                <path d="M9 14h6" />
-                <path d="M9 18h4" />
-              </svg>
-            </div>
-            <span className="text-[13px] font-bold text-[#10264B] leading-tight">
-              My Exams
-            </span>
-          </Link>
-
-          {/* Card 4: Certificates */}
-          <Link
-            to="/portal/certificates"
-            className="bg-white rounded-2xl p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] hover:shadow-md active:scale-[0.98] transition-all flex flex-col items-center justify-center text-center space-y-3 min-h-[125px]"
-          >
-            <div className="w-10 h-10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <circle cx="16" cy="16" r="2.8" />
-                <path d="M14.5 18.5L14 22l2.5-1.5L19 22l-.5-3.5" />
-                <path d="M8 11h4" />
-                <path d="M8 15h3" />
-              </svg>
-            </div>
-            <span className="text-[13px] font-bold text-[#10264B] leading-tight">
-              Certificates
-            </span>
-          </Link>
-
-          {/* Card 5: Verification */}
-          <Link
-            to="/portal/verification"
-            className="bg-white rounded-2xl p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] hover:shadow-md active:scale-[0.98] transition-all flex flex-col items-center justify-center text-center space-y-3 min-h-[125px]"
-          >
-            <div className="w-10 h-10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <polyline points="9 12 11 14 15 10" />
-              </svg>
-            </div>
-            <span className="text-[13px] font-bold text-[#10264B] leading-tight">
-              Verification
-            </span>
-          </Link>
-
-          {/* Card 6: Refer & Earn */}
-          <button
-            onClick={() => setShowReferModal(true)}
-            className="bg-white rounded-2xl p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] hover:shadow-md active:scale-[0.98] transition-all flex flex-col items-center justify-center text-center space-y-3 min-h-[125px] cursor-pointer"
-          >
-            <div className="w-10 h-10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#F47716]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="9" cy="7" r="4" />
-                <path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
-                <circle cx="19" cy="8" r="2.5" />
-                <path d="M19 14v4" />
-                <path d="M17 16h4" />
-              </svg>
-            </div>
-            <span className="text-[13px] font-bold text-[#10264B] leading-tight">
-              Refer &amp; Earn
-            </span>
-          </button>
-        </div>
-
-        {/* Your Progress Card matching Screenshot */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100/70 shadow-[0_4px_18px_rgba(0,0,0,0.04)] space-y-3.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <BarChart2 className="w-5 h-5 text-[#F47716]" />
-              <span className="text-[15px] font-bold text-[#10264B]">Your Progress</span>
-            </div>
-            <span className="text-xs font-medium text-gray-500">
-              {earnedCertsCount} of {totalTracked} Certifications Completed
+            <span className="text-[10.5px] sm:text-xs font-bold text-[#081B3A] text-right">
+              {completedExamsCount} of {totalTracked} Certifications Completed
             </span>
           </div>
 
-          <div className="flex items-center space-x-3.5">
-            <div className="flex-1 bg-gray-200/80 rounded-full h-3 overflow-hidden">
+          <div className="flex items-center space-x-2 sm:space-x-3">
+            <div className="flex-1 bg-slate-200/90 rounded-full h-3 sm:h-3.5 overflow-hidden shadow-inner p-0.5">
               <div
-                className="bg-[#F47716] h-full rounded-full transition-all duration-500"
-                style={{ width: `${Math.max(progressPercent, 12)}%` }}
+                className="bg-gradient-to-r from-[#FF9F2E] via-[#F47716] to-[#DF5800] h-full rounded-full transition-all duration-500"
+                style={{ width: `${totalTracked > 0 ? Math.max(progressPercent, completedExamsCount > 0 ? 10 : 0) : 0}%` }}
               />
             </div>
-            <span className="text-xs font-bold text-gray-700 w-9 text-right">
+            <span className="text-xs sm:text-sm font-extrabold text-[#DF5800] min-w-[36px] text-right">
               {progressPercent}%
             </span>
           </div>

@@ -8,7 +8,10 @@ import { CertificateModal } from '../../components/CertificateModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import { formatInr, getInrPrice, getUsdPrice } from '../../utils/currency';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
-import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
+import {
+  fetchCandidateCertificatesFromClientFirestore,
+  fetchCandidateEnrollmentsFromClientFirestore,
+} from '../../utils/firestoreEnrollmentSync';
 import {
   ExamLevelKey,
   canonicalLevelName,
@@ -21,15 +24,17 @@ import {
   Award,
   CheckCircle2,
   ChevronRight,
-  ChevronDown,
   GraduationCap,
   Loader2,
-  Sparkles,
   CalendarCheck,
   FileCheck2,
-  ExternalLink,
-  BookOpen,
   X,
+  SlidersHorizontal,
+  Layers,
+  Clock,
+  FileText,
+  ArrowRight,
+  Gem,
 } from 'lucide-react';
 
 const safeReadArray = <T = any>(key: string): T[] => {
@@ -56,6 +61,7 @@ export const CandidateCertifications: React.FC = () => {
   const [selectedLevelFilter, setSelectedLevelFilter] = useState<'All' | 'foundation' | 'professional' | 'expert'>('All');
   const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>([]);
   const [initialLevelModalId, setInitialLevelModalId] = useState<'foundation' | 'professional' | 'expert'>('professional');
+  const [showMobileFilterMenu, setShowMobileFilterMenu] = useState(false);
 
   // Candidate status (Level-Scoped Enrolled, Pending, Failed & Completed)
   const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_enrolled_cert_ids'));
@@ -156,23 +162,39 @@ export const CandidateCertifications: React.FC = () => {
           : (Array.isArray(statusRes.enrolledCertIds) ? statusRes.enrolledCertIds : []);
         let combinedExamEnrollments = Array.isArray((statusRes as any).examEnrollments) ? [...(statusRes as any).examEnrollments] : [];
         const extraEnrolledIds = [...freshEnrolledRaw];
+        let combinedCerts = Array.isArray(statusRes.certificates) ? [...statusRes.certificates] : [];
 
-        if (combinedExamEnrollments.length === 0 && (user?.uid || user?.email)) {
-          const fsEnrollments = await fetchCandidateEnrollmentsFromClientFirestore(
-            user?.uid,
-            user?.email,
-            candidate?.candidateId || (user as any)?.candidateId
-          );
+        if (user?.uid || user?.email) {
+          const [fsEnrollments, fsCerts] = await Promise.all([
+            fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
+            fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
+          ]);
+          if (seq !== fetchSeqRef.current) return;
           if (fsEnrollments.length > 0) {
-            combinedExamEnrollments = fsEnrollments;
+            const eeMap = new Map<string, any>();
+            for (const ee of [...combinedExamEnrollments, ...fsEnrollments]) {
+              if (!ee) continue;
+              const k = ee.examId || `${ee.certificationId}__${normalizeLevelKey(ee.examLevel || ee.certificationLevel)}`;
+              eeMap.set(k, ee);
+            }
+            combinedExamEnrollments = Array.from(eeMap.values());
             fsEnrollments.forEach((ee: any) => {
               const pSt = String(ee?.paymentStatus || '').toUpperCase();
               const eSt = String(ee?.examStatus || '').toUpperCase();
-              if ((pSt === 'PAID' || pSt === 'SUCCESS') && eSt !== 'COMPLETED') {
+              if (eSt === 'COMPLETED') {
+                if (ee.examId) freshCompleted.push(ee.examId);
+              } else if (pSt === 'PAID' || pSt === 'SUCCESS') {
                 if (ee.examId) extraEnrolledIds.push(ee.examId);
                 if (ee.examCode) extraEnrolledIds.push(ee.examCode);
               }
             });
+          }
+          if (fsCerts.length > 0) {
+            const certMap = new Map<string, any>();
+            for (const c of [...combinedCerts, ...fsCerts]) {
+              if (c) certMap.set(String(c.certificateNo || c.id), c);
+            }
+            combinedCerts = Array.from(certMap.values());
           }
         }
 
@@ -205,8 +227,8 @@ export const CandidateCertifications: React.FC = () => {
             localStorage.setItem('aicqb_exam_enrollments', JSON.stringify((statusRes as any).examEnrollments));
           }
         } catch (_) { }
-        if (Array.isArray(statusRes.certificates)) {
-          setCandidateCertificates(statusRes.certificates);
+        if (combinedCerts.length > 0 || Array.isArray(statusRes.certificates)) {
+          setCandidateCertificates(combinedCerts);
         }
       }
     } catch (err) {
@@ -414,17 +436,565 @@ export const CandidateCertifications: React.FC = () => {
     (item) => selectedLevelFilter === 'All' || item.levelKey === selectedLevelFilter
   );
 
+  const handleCardAction = (item: ExamLevelCardItem, rawExamStatus: string, isRetakeReady: boolean) => {
+    const { cert, levelKey: displayLevelKey, levelName: displayLevelName, examId, examCode: displayExamCode, levelCfg: activeLevelCfg, feeINR: displayInrFee, feeUSD: displayUsdFee, durationMinutes, passingPercentage: displayPassingPct, totalQuestions: displayTotalQuestions, completed, enrolled, matchedCertificate } = item;
+    if (completed) {
+      if (matchedCertificate) {
+        const loggedName = user?.fullName || candidate?.fullName || '';
+        const loggedId = user?.candidateId || candidate?.candidateId || '';
+        setSelectedCertificateModal({
+          ...matchedCertificate,
+          candidateName: loggedName || matchedCertificate.candidateName,
+          candidateId: loggedId || matchedCertificate.candidateId,
+        } as any);
+      } else {
+        navigate('/portal/certificates');
+      }
+      return;
+    }
+    if (enrolled) {
+      navigate(`/portal/exams?level=${encodeURIComponent(displayLevelName)}&cert=${encodeURIComponent(cert.id)}`, {
+        state: {
+          level: displayLevelName,
+          examId,
+          certificationId: cert.id,
+          certificationCode: displayExamCode,
+          openInstructions: true,
+        },
+      });
+      return;
+    }
+    if (!user) {
+      navigate(`/login?redirect=${encodeURIComponent('/portal/certifications')}`);
+      return;
+    }
+    setSelectedForEnroll({
+      ...cert,
+      level: displayLevelName,
+      code: `${displayExamCode}®`,
+      examFee: activeLevelCfg.examFee ?? displayInrFee,
+      examFeeUSD: activeLevelCfg.examFeeUSD ?? displayUsdFee,
+      examDuration: durationMinutes,
+      passingPercentage: displayPassingPct,
+      totalQuestions: displayTotalQuestions,
+      taxPercentage: activeLevelCfg.taxPercentage ?? 0,
+      duration: `${durationMinutes} Minutes`,
+      levelKey: displayLevelKey,
+      isRetakeReady,
+      rawExamStatus,
+    });
+  };
+
   return (
     <div className="space-y-6">
-      {/* Title matching Image 2 #3 */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">Certifications</h1>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Explore and enroll in AIICQB professional certifications.
-          </p>
+      {/* ============================================================ */}
+      {/* MOBILE SCREEN LAYOUT (< md) - DYNAMIC CERTIFICATIONS PORTAL  */}
+      {/* ============================================================ */}
+      <div className="md:hidden space-y-3 max-w-xl mx-auto">
+        {/* 1. Deep Royal Blue Hero Banner */}
+        <div className="-mx-2.5 sm:-mx-5 -mt-2.5 sm:-mt-3.5 px-4 pt-4 pb-5 rounded-b-3xl bg-gradient-to-br from-[#062252] via-[#0B3C82] to-[#082A5E] text-white relative overflow-hidden shadow-[0_6px_20px_rgba(8,38,94,0.28)]">
+          {/* Dotted World Globe + Bottom-Right Orange Swoosh */}
+          <svg
+            viewBox="0 0 180 110"
+            preserveAspectRatio="xMaxYMax slice"
+            className="absolute right-0 bottom-0 h-full w-44 pointer-events-none opacity-85"
+            aria-hidden="true"
+          >
+            <defs>
+              <radialGradient id="certHeroGlobeGlow" cx="72%" cy="55%" r="55%">
+                <stop offset="0%" stopColor="#60B5FF" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#082A5E" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx="132" cy="64" r="54" fill="url(#certHeroGlobeGlow)" />
+            <g fill="#7CC4FF" opacity="0.65">
+              {[
+                [108, 28], [118, 25], [128, 24], [138, 25], [148, 28],
+                [100, 36], [110, 35], [120, 34], [130, 34], [141, 35], [152, 37],
+                [95, 46], [105, 45], [115, 44], [125, 44], [136, 45], [146, 46], [157, 49],
+                [94, 56], [104, 55], [114, 55], [124, 55], [134, 55], [145, 56], [155, 58],
+                [97, 66], [107, 65], [117, 65], [128, 65], [138, 66], [148, 67],
+                [105, 76], [116, 75], [127, 75], [138, 76],
+              ].map(([cx, cy], idx) => (
+                <circle key={idx} cx={cx} cy={cy} r="1.5" />
+              ))}
+            </g>
+            <path d="M72,110 Q130,96 180,46 L180,110 Z" fill="#F47716" opacity="0.95" />
+            <path d="M100,110 Q145,100 180,64 L180,110 Z" fill="#FFA633" opacity="0.65" />
+          </svg>
+
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 pr-2">
+              <h1 className="text-[24px] font-black tracking-tight text-white leading-tight">
+                Certifications
+              </h1>
+              <p className="text-[11.5px] text-slate-200/95 font-medium leading-snug mt-1">
+                Explore, learn and get globally recognized AIICQB professional certifications.
+              </p>
+            </div>
+
+            {/* Golden International Certification Seal */}
+            <div className="relative w-20 h-20 flex-shrink-0 flex items-center justify-center mr-6">
+              <svg viewBox="0 0 88 88" className="w-20 h-20 drop-shadow-md" aria-hidden="true">
+                <circle cx="44" cy="44" r="30" fill="#072252" stroke="#F4C146" strokeWidth="2.4" />
+                <circle cx="44" cy="44" r="27" fill="none" stroke="#FFE68C" strokeWidth="0.7" opacity="0.65" />
+                <g fill="#F4C146">
+                  <path d="M18,62 Q6,42 18,18" fill="none" stroke="#E5AA2B" strokeWidth="1.6" />
+                  <path d="M12,52 Q5,46 8,40 Q14,44 12,52 Z" />
+                  <path d="M10,41 Q3,35 7,28 Q13,33 10,41 Z" />
+                  <path d="M12,29 Q7,22 12,16 Q16,22 12,29 Z" />
+                  <path d="M70,62 Q82,42 70,18" fill="none" stroke="#E5AA2B" strokeWidth="1.6" />
+                  <path d="M76,52 Q83,46 80,40 Q74,44 76,52 Z" />
+                  <path d="M78,41 Q85,35 81,28 Q75,33 78,41 Z" />
+                  <path d="M76,29 Q81,22 76,16 Q72,22 76,29 Z" />
+                </g>
+                <polygon points="38,31 40.5,26 44,29 47.5,26 50,31 38,31" fill="#FCE181" />
+                <text x="44" y="42" textAnchor="middle" fill="#FFFFFF" fontSize="6" fontWeight="800" fontFamily="sans-serif">
+                  International
+                </text>
+                <text x="44" y="50" textAnchor="middle" fill="#FFFFFF" fontSize="6" fontWeight="800" fontFamily="sans-serif">
+                  Certification
+                </text>
+              </svg>
+            </div>
+          </div>
         </div>
+
+        {/* Enrolled Success Alert on Mobile */}
+        {enrolledSuccessBanner && (
+          <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start space-x-2.5">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-black text-emerald-950">Payment Confirmed & Exam Scheduled!</p>
+                  <p className="text-[11px] text-emerald-800 leading-snug mt-0.5">
+                    Enrolled in <strong>{enrolledSuccessBanner.name} ({enrolledSuccessBanner.code})</strong>. Added to <strong>My Exams</strong>.
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => setEnrolledSuccessBanner(null)} className="p-1 text-[#F47716] cursor-pointer" aria-label="Dismiss">
+                <X className="w-4 h-4 stroke-[3]" />
+              </button>
+            </div>
+            <button
+              onClick={() => navigate('/portal/exams')}
+              className="w-full py-2 bg-[#10264B] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>View in My Exams</span>
+              <ChevronRight className="w-4 h-4 text-[#F47716]" />
+            </button>
+          </div>
+        )}
+
+        {/* 2. Search Input + Funnel Filter Button */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#081B3A] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={2.4} />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search certifications (e.g. Playwright, Java...)"
+                className="w-full pl-9 pr-3.5 py-2.5 text-xs font-medium bg-white border border-slate-200/90 rounded-full shadow-xs text-[#081B3A] placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#F47716]/40"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMobileFilterMenu((v) => !v)}
+              aria-label="Filter by Category"
+              className={`w-10 h-10 rounded-2xl border shadow-xs flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer ${
+                showMobileFilterMenu || (selectedDomain !== 'All' && selectedDomain !== 'All Categories')
+                  ? 'bg-[#F47716] border-[#F47716] text-white'
+                  : 'bg-white border-slate-200/90 text-[#081B3A]'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" strokeWidth={2.4} />
+            </button>
+          </div>
+
+          {showMobileFilterMenu && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-sm">
+              <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                Filter Domain
+              </label>
+              <select
+                value={selectedDomain}
+                onChange={(e) => setSelectedDomain(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-bold text-[#081B3A] focus:outline-none"
+              >
+                {domainOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Three Dynamic Pastel Tab Cards: Available | Enrolled | Completed */}
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            {
+              key: 'all' as const,
+              count: availableCerts.length,
+              label: 'Available Certifications',
+              bg: 'from-[#FFFDFB] via-[#FFF3E6] to-[#FFE5CC]',
+              border: activeTab === 'all' ? 'border-[#F47716] ring-2 ring-[#F47716]/25' : 'border-[#F7C59A]',
+              icon: <Layers className="w-5 h-5 text-[#F47716]" strokeWidth={2.3} />,
+            },
+            {
+              key: 'enrolled' as const,
+              count: enrolledCerts.length,
+              label: 'Enrolled Certifications',
+              bg: 'from-[#FAFCFF] via-[#ECF4FF] to-[#DBE9FF]',
+              border: activeTab === 'enrolled' ? 'border-[#1D63D8] ring-2 ring-[#1D63D8]/25' : 'border-[#A9CEF9]',
+              icon: <GraduationCap className="w-5 h-5 text-[#1D63D8]" strokeWidth={2.3} />,
+            },
+            {
+              key: 'completed' as const,
+              count: completedCerts.length,
+              label: 'Completed Certifications',
+              bg: 'from-[#FAFFFC] via-[#EBFCF1] to-[#D6F7E2]',
+              border: activeTab === 'completed' ? 'border-[#16A34A] ring-2 ring-[#16A34A]/25' : 'border-[#9BE4B4]',
+              icon: <CheckCircle2 className="w-5 h-5 text-[#16A34A]" strokeWidth={2.4} />,
+            },
+          ].map((tabCard) => (
+            <button
+              key={tabCard.key}
+              type="button"
+              onClick={() => setActiveTab(tabCard.key)}
+              className={`rounded-2xl bg-gradient-to-b ${tabCard.bg} border ${tabCard.border} px-2 py-2.5 shadow-xs flex flex-col items-center justify-center text-center active:scale-[0.98] transition-all cursor-pointer`}
+            >
+              <div className="flex items-center justify-center gap-2 w-full">
+                {tabCard.icon}
+                <span className="text-[22px] font-black text-[#081B3A] leading-none">{tabCard.count}</span>
+              </div>
+              <span className="text-[10px] font-extrabold text-[#081B3A] leading-[1.2] mt-1.5">
+                {tabCard.label}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* 4. Exam Level Pill Filter Row (All 4 fit cleanly) */}
+        <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+          <span className="text-[10.5px] font-black text-[#081B3A] flex items-center gap-1 flex-shrink-0 mr-0.5">
+            <Layers className="w-3.5 h-3.5 text-[#F47716]" strokeWidth={2.5} />
+            <span>Exam Level</span>
+          </span>
+          {[
+            { id: 'All' as const, label: 'All Levels', dot: null },
+            { id: 'foundation' as const, label: 'Foundation', dot: 'bg-blue-600' },
+            { id: 'professional' as const, label: 'Professional', dot: 'bg-[#F47716]' },
+            { id: 'expert' as const, label: 'Expert', dot: 'gem' },
+          ].map((lvl) => {
+            const active = selectedLevelFilter === lvl.id;
+            const pillStyle =
+              lvl.id === 'All'
+                ? active
+                  ? 'bg-[#082454] text-white border-[#082454]'
+                  : 'bg-white text-[#081B3A] border-slate-200'
+                : lvl.id === 'foundation'
+                  ? active
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-blue-50/90 text-blue-700 border-blue-200'
+                  : lvl.id === 'professional'
+                    ? active
+                      ? 'bg-[#F47716] text-white border-[#F47716]'
+                      : 'bg-orange-50/90 text-[#DF5D00] border-orange-200'
+                    : active
+                      ? 'bg-purple-700 text-white border-purple-700'
+                      : 'bg-purple-50/90 text-purple-700 border-purple-200';
+            return (
+              <button
+                key={lvl.id}
+                type="button"
+                onClick={() => setSelectedLevelFilter(lvl.id)}
+                className={`flex-shrink-0 px-2 sm:px-2.5 py-1 rounded-full border text-[10px] sm:text-[10.5px] font-extrabold flex items-center gap-1 shadow-2xs transition-all cursor-pointer ${pillStyle}`}
+              >
+                {lvl.dot === 'gem' ? (
+                  <Gem className={`w-3 h-3 ${active ? 'text-white' : 'text-purple-600'}`} />
+                ) : lvl.dot ? (
+                  <span className={`w-2 h-2 rounded-full ${active ? 'bg-white' : lvl.dot}`} />
+                ) : null}
+                <span>{lvl.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 5. Mobile Dynamic Certification Level Cards */}
+        {loading ? (
+          <div className="py-12 text-center">
+            <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto" />
+            <p className="text-xs text-slate-500 mt-2">Loading certifications...</p>
+          </div>
+        ) : displayCertifications.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3 shadow-xs">
+            <div className="w-12 h-12 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center mx-auto">
+              <Award className="w-6 h-6" />
+            </div>
+            <h3 className="text-sm font-black text-[#081B3A]">
+              {activeTab === 'enrolled'
+                ? 'No enrolled certifications yet'
+                : activeTab === 'completed'
+                  ? 'No completed certifications yet'
+                  : 'No matching certifications found'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {activeTab === 'enrolled'
+                ? 'Browse Available Certifications and tap Enroll Now to schedule your exam.'
+                : activeTab === 'completed'
+                  ? 'Complete your scheduled exam to unlock your verified certificate.'
+                  : 'Try clearing your search or changing the Exam Level filter.'}
+            </p>
+            {activeTab !== 'all' && (
+              <button
+                onClick={() => setActiveTab('all')}
+                className="px-4 py-2 bg-[#F47716] text-white text-xs font-extrabold rounded-full shadow-sm cursor-pointer"
+              >
+                Browse Available Certifications
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {displayCertifications.map((item) => {
+              const {
+                cert,
+                levelKey: displayLevelKey,
+                levelName: displayLevelName,
+                examCode: displayExamCode,
+                feeINR: displayInrFee,
+                durationMinutes,
+                passingPercentage: displayPassingPct,
+                totalQuestions: displayTotalQuestions,
+                completed,
+                enrolled,
+                pendingPayment,
+                failedPayment,
+                enrollment,
+                examEnrollment,
+              } = item;
+              const rawExamStatus = (examEnrollment?.examStatus || enrollment?.examStatus || 'NOT_STARTED').toUpperCase();
+              const enrAttemptsRemaining = Number(enrollment?.attemptsRemaining ?? 3);
+              const enrTotalAttempts = Number(enrollment?.totalAttemptsAllowed ?? 3);
+              const isRetakeReady = enrolled && (rawExamStatus === 'FAILED' || Boolean(enrollment?.isRetake)) && enrAttemptsRemaining > 0;
+              const examStatusLabel =
+                rawExamStatus === 'COMPLETED' || rawExamStatus === 'PASSED'
+                  ? 'COMPLETED'
+                  : rawExamStatus === 'IN_PROGRESS'
+                    ? 'IN_PROGRESS'
+                    : isRetakeReady
+                      ? `Retake (${enrAttemptsRemaining}/${enrTotalAttempts})`
+                      : 'ENROLLED';
+              const isExpert = displayLevelKey === 'expert';
+              const isFoundation = displayLevelKey === 'foundation';
+              const waveFill = isExpert ? '#EDE5FF' : isFoundation ? '#E3EFFF' : '#FFEDD9';
+              const levelPillClasses = completed
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : isExpert
+                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                  : isFoundation
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : 'bg-orange-50 text-[#DF5D00] border-orange-200';
+              const ctaGradient = completed
+                ? 'from-[#1CA950] to-[#0D8237]'
+                : enrolled
+                  ? isRetakeReady || rawExamStatus === 'IN_PROGRESS'
+                    ? 'from-[#FFA12D] to-[#DF5800]'
+                    : 'from-[#0E3675] to-[#071F48]'
+                  : isExpert
+                    ? 'from-[#9243EC] via-[#7B2AD8] to-[#5916B0]'
+                    : 'from-[#FFA52B] via-[#F47716] to-[#DE5400]';
+              const ctaLabel = completed
+                ? 'View Certificate'
+                : enrolled
+                  ? rawExamStatus === 'IN_PROGRESS'
+                    ? 'Resume Test'
+                    : isRetakeReady
+                      ? `Retake (${enrAttemptsRemaining} Left)`
+                      : 'Start Test'
+                  : failedPayment
+                    ? 'Retry Payment'
+                    : pendingPayment
+                      ? 'Complete Payment'
+                      : 'Enroll Now';
+
+              return (
+                <div
+                  key={item.key}
+                  className={`relative overflow-hidden bg-white rounded-2xl border p-3.5 shadow-[0_4px_16px_rgba(16,38,75,0.06)] ${
+                    completed ? 'border-emerald-200' : enrolled ? 'border-blue-200' : 'border-slate-200/90'
+                  }`}
+                >
+                  {/* Subtle Corner Pastel Wave */}
+                  <svg viewBox="0 0 180 60" preserveAspectRatio="none" className="absolute right-0 bottom-0 w-44 h-16 pointer-events-none opacity-75" aria-hidden="true">
+                    <path d="M20,60 Q95,45 180,0 L180,60 Z" fill={waveFill} />
+                  </svg>
+
+                  {/* Top Row: Hex Badge + Cert Info + Laptop Graphic */}
+                  <div className="relative z-10 flex items-start justify-between gap-2.5">
+                    {/* Left Hexagon Medal + Level Pill */}
+                    <div className="flex flex-col items-center flex-shrink-0 w-[96px]">
+                      <svg viewBox="0 0 64 68" className="w-12 h-13 drop-shadow-xs" aria-hidden="true">
+                        <path d="M22,42 L18,63 L27,57 L32,63 L32,42 Z" fill="#F47716" />
+                        <path d="M42,42 L46,63 L37,57 L32,63 L32,42 Z" fill="#EA580C" />
+                        <polygon points="32,4 54,16 54,40 32,52 10,40 10,16" fill="#0B2D64" stroke="#FFA52B" strokeWidth="3.5" />
+                        <text x="32" y="33" textAnchor="middle" fill="#FFA52B" fontSize="14" fontWeight="900" fontFamily="monospace">
+                          &lt;/&gt;
+                        </text>
+                      </svg>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!enrolled && !completed) {
+                            setInitialLevelModalId(displayLevelKey);
+                            setSelectedForLevelModal(cert);
+                          }
+                        }}
+                        className={`mt-1 px-1.5 py-0.5 rounded-full border text-[8.5px] sm:text-[9.5px] font-extrabold flex items-center gap-0.5 whitespace-nowrap ${levelPillClasses}`}
+                      >
+                        <GraduationCap className="w-2.5 h-2.5 flex-shrink-0" />
+                        <span>{displayLevelName}</span>
+                      </button>
+                    </div>
+
+                    {/* Middle Title, Domain & Metrics */}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h3 className="text-[13.5px] font-black text-[#081B3A] leading-tight">
+                        {cert.name}
+                      </h3>
+                      <p className="text-[11px] font-mono font-bold text-slate-600 leading-none">
+                        ({displayExamCode}®)
+                      </p>
+                      <p className="text-[11px] font-semibold text-slate-600 leading-snug">
+                        {cert.domain}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[10.5px] font-bold text-[#081B3A]">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-slate-500" />
+                          <span>{durationMinutes} Min</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <FileText className="w-3 h-3 text-slate-500" />
+                          <span>{displayTotalQuestions || 50} Qs</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1BA84F] text-white text-[9.5px] font-extrabold">
+                          <CheckCircle2 className="w-2.5 h-2.5" />
+                          <span>Pass: {displayPassingPct}%</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Right Domain Laptop Graphic */}
+                    <div className="flex-shrink-0 self-center">
+                      <svg viewBox="0 0 64 52" className="w-14 h-12" aria-hidden="true">
+                        <rect x="10" y="6" width="44" height="30" rx="3.5" fill="#EFF6FF" stroke="#1D63D8" strokeWidth="2.2" />
+                        <path d="M4,38 H60 L56,43 H8 Z" fill="#2563EB" />
+                        {isExpert ? (
+                          <text x="32" y="25" textAnchor="middle" fill="#6D28D9" fontSize="12" fontWeight="900" fontFamily="monospace">
+                            &lt;/&gt;
+                          </text>
+                        ) : (
+                          <>
+                            <path d="M19,14 H31 V23 Q25,29 19,23 Z" fill="#E11D48" />
+                            <path d="M33,15 H45 V24 Q39,30 33,24 Z" fill="#16A34A" />
+                          </>
+                        )}
+                      </svg>
+                    </div>
+                  </div>
+
+                  {/* Enrolled / Pending / Failed Status Badges when relevant */}
+                  {(enrolled || completed || pendingPayment || failedPayment) && (
+                    <div className="relative z-10 flex flex-wrap items-center gap-1.5 mt-2 text-[10px]">
+                      {enrolled && (
+                        <>
+                          <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Paid
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            {examStatusLabel}
+                          </span>
+                        </>
+                      )}
+                      {completed && (
+                        <span className="px-2 py-0.5 rounded-full font-extrabold bg-emerald-600 text-white">
+                          Done • Exam Completed
+                        </span>
+                      )}
+                      {pendingPayment && (
+                        <span className="px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          Payment Pending
+                        </span>
+                      )}
+                      {failedPayment && (
+                        <span className="px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                          Payment Failed
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Trust Feature Row */}
+                  <div className="relative z-10 mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-[9.5px] font-bold text-[#081B3A]">
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <CheckCircle2 className="w-3 h-3 text-[#1D63D8] flex-shrink-0" />
+                      <span>Globally Recognized</span>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <CheckCircle2 className="w-3 h-3 text-[#1D63D8] flex-shrink-0" />
+                      <span>Verifiable Certificate</span>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <CheckCircle2 className="w-3 h-3 text-[#1D63D8] flex-shrink-0" />
+                      <span>Career Growth</span>
+                    </span>
+                  </div>
+
+                  {/* Bottom Price + Action Pill */}
+                  <div className="relative z-10 mt-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-baseline gap-1.5 flex-shrink-0">
+                      <span className="text-[10.5px] font-bold text-[#081B3A]">Exam Fee (INR)</span>
+                      <span className="text-xl font-black text-[#081B3A] leading-none">{formatInr(displayInrFee)}</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCardAction(item, rawExamStatus, isRetakeReady)}
+                      className={`flex-1 py-2.5 px-3 rounded-full bg-gradient-to-r ${ctaGradient} text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer`}
+                    >
+                      <GraduationCap className="w-4 h-4 flex-shrink-0" />
+                      <span>{ctaLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5 flex-shrink-0" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
+
+      {/* ============================================================ */}
+      {/* DESKTOP SCREEN LAYOUT (>= md) - UNCHANGED FULL CATALOG VIEW  */}
+      {/* ============================================================ */}
+      <div className="hidden md:block space-y-6">
+        {/* Title matching Image 2 #3 */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">Certifications</h1>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Explore and enroll in AIICQB professional certifications.
+            </p>
+          </div>
+        </div>
 
       {/* Real-time Enrolled & Exam Added Alert Banner */}
       {enrolledSuccessBanner && (
@@ -888,6 +1458,7 @@ export const CandidateCertifications: React.FC = () => {
           })}
         </div>
       )}
+      </div>
 
       {/* Select Exam Level Modal (Matching Screenshot) */}
       {selectedForLevelModal && (

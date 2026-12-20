@@ -26,39 +26,44 @@ export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
     };
 
     window.addEventListener('focus', triggerSafe);
+    window.addEventListener('aicqb:certificate-earned', triggerSafe);
     document.addEventListener('visibilitychange', onVisibility);
 
-    let unsubscribeSnapshot: (() => void) | null = null;
+    const unsubscribers: Array<() => void> = [];
     const effectiveUid = uid || auth.currentUser?.uid;
 
     if (effectiveUid && db) {
-      try {
-        const q = query(
-          collection(db, 'examEnrollments'),
-          where('candidateUid', '==', effectiveUid)
-        );
-        let isInitialEmit = true;
-        unsubscribeSnapshot = onSnapshot(
-          q,
-          () => {
-            if (isInitialEmit) {
-              isInitialEmit = false;
-              return;
+      for (const colName of ['examEnrollments', 'certificates']) {
+        try {
+          const q = query(
+            collection(db, colName),
+            where('candidateUid', '==', effectiveUid)
+          );
+          let isInitialEmit = true;
+          const unsub = onSnapshot(
+            q,
+            () => {
+              if (isInitialEmit) {
+                isInitialEmit = false;
+                return;
+              }
+              triggerSafe();
+            },
+            () => {
+              // Silently ignore Firestore rule permission notice when local backend JWT auth is used without Firebase Auth session
             }
-            triggerSafe();
-          },
-          () => {
-            // Silently ignore Firestore rule permission notice when local backend JWT auth is used without Firebase Auth session
-          }
-        );
-      } catch (_) {}
+          );
+          unsubscribers.push(unsub);
+        } catch (_) {}
+      }
     }
 
     return () => {
       window.removeEventListener('focus', triggerSafe);
+      window.removeEventListener('aicqb:certificate-earned', triggerSafe);
       document.removeEventListener('visibilitychange', onVisibility);
-      if (unsubscribeSnapshot) {
-        try { unsubscribeSnapshot(); } catch (_) {}
+      for (const unsub of unsubscribers) {
+        try { unsub(); } catch (_) {}
       }
     };
   }, [uid]);

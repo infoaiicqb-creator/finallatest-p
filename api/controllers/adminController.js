@@ -924,7 +924,7 @@ export async function updateSystemSettings(req, res) {
 
     db.addDoc('auditLogs', {
       id: `log_${Date.now()}`,
-      adminEmail: req.user?.email || 'admin@aicqb.org',
+      adminEmail: req.user?.email || 'admin@aiicqb.org',
       action: 'UPDATE_SYSTEM_SETTINGS',
       details: `Updated system settings: CEO Name -> ${ceoName || 'unchanged'}`,
       timestamp: new Date().toISOString(),
@@ -957,7 +957,7 @@ export async function testFirebaseEndpoint(req, res) {
 export async function syncFirebaseEndpoint(req, res) {
   try {
     const syncResults = await db.syncAllToFirestore();
-    logAudit(req.user?.email || 'admin@aicqb.org', 'FIREBASE_FULL_SYNC', 'Initiated manual full dynamic synchronization to Firebase Cloud Firestore');
+    logAudit(req.user?.email || 'admin@aiicqb.org', 'FIREBASE_FULL_SYNC', 'Initiated manual full dynamic synchronization to Firebase Cloud Firestore');
     return res.json({ success: true, message: 'All collections synchronized to Firebase Firestore', syncResults });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -978,7 +978,7 @@ export async function updateFirebaseConfigEndpoint(req, res) {
       firebaseStatus: status.isConnected ? 'Connected & Synchronized' : 'Standby / Local Fallback',
     });
 
-    logAudit(req.user?.email || 'admin@aicqb.org', 'FIREBASE_CONFIG_UPDATE', `Updated Firebase project configuration: ${status.projectId || projectId}`);
+    logAudit(req.user?.email || 'admin@aiicqb.org', 'FIREBASE_CONFIG_UPDATE', `Updated Firebase project configuration: ${status.projectId || projectId}`);
     return res.json({ success: true, message: 'Firebase configuration updated and reloaded', status });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -1029,7 +1029,7 @@ export async function syncFirebaseSingleCollectionEndpoint(req, res) {
     const docs = db.getCollection(name) || [];
     const { syncCollectionToFirestore } = await import('../config/firebase.js');
     const result = await syncCollectionToFirestore(name, docs);
-    logAudit(req.user?.email || 'admin@aicqb.org', 'FIREBASE_COLLECTION_SYNC', `Synchronized collection ${name} (${docs.length} records) to Firestore`);
+    logAudit(req.user?.email || 'admin@aiicqb.org', 'FIREBASE_COLLECTION_SYNC', `Synchronized collection ${name} (${docs.length} records) to Firestore`);
     return res.json({ success: true, collection: name, count: docs.length, result });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });

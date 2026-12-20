@@ -11,12 +11,12 @@ async function runSeed() {
   console.log('Seeding AICQB database with multi-industry certifications and initial configuration...');
 
   // 1. Super Admin Account
-  const existingAdmin = db.findOne('users', u => u.email === 'admin@aicqb.org');
+  const existingAdmin = db.findOne('users', u => u.email === 'admin@aiicqb.org');
   if (!existingAdmin) {
     db.addDoc('users', {
       uid: 'usr_super_admin_001',
       id: 'usr_super_admin_001',
-      email: 'admin@aicqb.org',
+      email: 'admin@aiicqb.org',
       fullName: 'Super Admin',
       phoneNumber: '+91 98765 00000',
       password: bcrypt.hashSync('Admin@123456', 10),
@@ -25,7 +25,7 @@ async function runSeed() {
       emailVerified: true,
       createdAt: new Date().toISOString(),
     });
-    console.log('✓ Super Admin created: admin@aicqb.org / Admin@123456');
+    console.log('✓ Super Admin created: admin@aiicqb.org / Admin@123456');
   }
 
   // 1B. Official Candidate Account (Rahul Deshmukh from Screenshot)

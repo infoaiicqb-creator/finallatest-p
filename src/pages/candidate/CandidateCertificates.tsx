@@ -1,13 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
 import { Certificate } from '../../types';
 import { CertificateModal } from '../../components/CertificateModal';
-import { Award, Download, Share2, Eye, CheckCircle2, ShieldCheck, Loader2, ChevronRight } from 'lucide-react';
+import { Award, Download, Share2, Eye, CheckCircle2, ChevronRight } from 'lucide-react';
+import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import {
+  fetchCandidateCertificatesFromClientFirestore,
+  fetchCandidateEnrollmentsFromClientFirestore,
+} from '../../utils/firestoreEnrollmentSync';
+import { normalizeLevelKey, canonicalLevelName, getLevelExamCode } from '../../utils/examLevels';
 
 export const CandidateCertificates: React.FC = () => {
-  const { user, candidate } = useAuth();
+  const { user, candidate, loading: authLoading } = useAuth();
+  const fetchSeqRef = useRef(0);
   const [certificates, setCertificates] = useState<Certificate[]>(() => {
     try {
       const raw = localStorage.getItem('aicqb_my_certs');
@@ -30,30 +37,126 @@ export const CandidateCertificates: React.FC = () => {
   const candidateId = user?.candidateId || candidate?.candidateId || (user?.id ? `AICQB-${user.id.slice(0, 6).toUpperCase()}` : '');
 
   useEffect(() => {
+    if (authLoading || !(user || getAuthToken())) return;
     loadCertificates();
-  }, [user?.id, user?.candidateId]);
+  }, [authLoading, user?.uid, user?.id, user?.candidateId]);
 
   useEffect(() => {
     const onPortalUpdate = () => loadCertificates();
     window.addEventListener('aicqb:exam-enrolled', onPortalUpdate);
     window.addEventListener('aicqb:exam-completed', onPortalUpdate);
+    window.addEventListener('aicqb:certificate-earned', onPortalUpdate);
     return () => {
       window.removeEventListener('aicqb:exam-enrolled', onPortalUpdate);
       window.removeEventListener('aicqb:exam-completed', onPortalUpdate);
+      window.removeEventListener('aicqb:certificate-earned', onPortalUpdate);
     };
   }, []);
 
+  useExamEnrollmentSync(() => {
+    if (!authLoading && (user || getAuthToken())) {
+      loadCertificates();
+    }
+  }, authLoading ? undefined : (user?.uid || user?.id));
+
   const loadCertificates = async () => {
+    if (authLoading || !(user || getAuthToken())) return;
+    const seq = ++fetchSeqRef.current;
     try {
-      const [resCert, resSched] = await Promise.all([
+      const resolvedCid = candidate?.candidateId || user?.candidateId;
+      const [resCert, resSched, fsCerts, fsEe] = await Promise.all([
         api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
-        api.getMySchedules().catch(() => ({ success: false, upcoming: [] })),
+        api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [], examEnrollments: [] })),
+        fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, resolvedCid),
+        fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, resolvedCid),
       ]);
 
-      if (resCert?.success && Array.isArray(resCert.certificates)) {
-        setCertificates(resCert.certificates);
-        try { localStorage.setItem('aicqb_my_certs', JSON.stringify(resCert.certificates)); } catch (_) { }
+      if (seq !== fetchSeqRef.current) return;
+
+      const serverCerts = resCert?.success && Array.isArray(resCert.certificates) ? resCert.certificates : [];
+      const schedCompleted = Array.isArray((resSched as any)?.completed) ? (resSched as any).completed : [];
+      const schedEe = Array.isArray((resSched as any)?.examEnrollments) ? (resSched as any).examEnrollments : [];
+      const mergedEe = [...schedEe, ...fsEe];
+
+      const certMap = new Map<string, any>();
+      const levelSet = new Set<string>();
+      const addCertEntry = (c: any) => {
+        if (!c) return;
+        const st = String(c.status || 'Issued').toLowerCase();
+        if (st === 'revoked' || st === 'rejected') return;
+        const cKey = String(c.certificateNo || c.certificateNumber || c.id || '');
+        const lvlKey = `${c.certificationId || c.certificationCode || ''}__${normalizeLevelKey(c.credentialLevel || c.certificationLevel || c.level || c.examLevel)}`;
+        if (cKey) certMap.set(cKey, c);
+        if (c.certificationId || c.certificationCode) levelSet.add(lvlKey);
+      };
+
+      for (const c of [...serverCerts, ...fsCerts]) addCertEntry(c);
+
+      // Include completed & passed examEnrollments or completed schedules dynamically
+      for (const ee of mergedEe) {
+        const isCompletedPassed =
+          String(ee?.examStatus || '').toUpperCase() === 'COMPLETED' &&
+          (ee?.result?.passed === true || Boolean(ee?.result?.certificateNo));
+        if (!isCompletedPassed) continue;
+        const lvlName = canonicalLevelName(ee.examLevel || ee.certificationLevel);
+        const lvlKey = `${ee.certificationId || ee.certificationCode || ''}__${normalizeLevelKey(lvlName)}`;
+        if (levelSet.has(lvlKey)) continue;
+        const certNo = ee.result?.certificateNo || `AIICQB-${getLevelExamCode(ee.certificationCode || 'ST', lvlName)}-${new Date().getFullYear()}`;
+        addCertEntry({
+          id: ee.result?.certificateId || certNo,
+          certificateNo: certNo,
+          candidateUid: ee.candidateUid || user?.uid,
+          candidateId: resolvedCid || ee.candidateId,
+          candidateName: ee.candidateName || candidateName,
+          certificationId: ee.certificationId,
+          certificationName: ee.examName || ee.certificationName || 'AIICQB Certification',
+          certificationCode: ee.certificationCode || ee.examCode,
+          credentialLevel: lvlName,
+          certificationLevel: lvlName,
+          grade: ee.result?.grade || 'Verified Pass',
+          percentage: ee.result?.percentage,
+          score: ee.result?.score ?? ee.result?.percentage,
+          issueDate: ee.completedAt || ee.updatedAt || new Date().toISOString(),
+          issueDateFormatted: ee.completedAt ? new Date(ee.completedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Verified',
+          validUntilFormatted: '3 Years Validity',
+          status: 'Issued',
+        });
       }
+
+      for (const comp of schedCompleted) {
+        const isPassedComp = comp?.passed === true || Boolean(comp?.certificateNo);
+        if (!isPassedComp) continue;
+        const lvlName = canonicalLevelName(comp.level || comp.examLevel || comp.certificationLevel || comp.credentialLevel);
+        const lvlKey = `${comp.certificationId || comp.certificationCode || ''}__${normalizeLevelKey(lvlName)}`;
+        if (levelSet.has(lvlKey)) continue;
+        const certNo = comp.certificateNo || `AIICQB-${getLevelExamCode(comp.certificationCode || 'ST', lvlName)}-${new Date().getFullYear()}`;
+        addCertEntry({
+          id: comp.certificateId || certNo,
+          certificateNo: certNo,
+          candidateUid: comp.candidateUid || user?.uid,
+          candidateId: resolvedCid || comp.candidateId,
+          candidateName: comp.candidateName || candidateName,
+          certificationId: comp.certificationId,
+          certificationName: comp.certificationName || comp.examName || 'AIICQB Certification',
+          certificationCode: comp.certificationCode || comp.examCode,
+          credentialLevel: lvlName,
+          certificationLevel: lvlName,
+          grade: comp.grade || 'Verified Pass',
+          percentage: comp.percentage,
+          score: comp.score ?? comp.percentage,
+          issueDate: comp.completedAt || comp.scheduledDate || new Date().toISOString(),
+          issueDateFormatted: comp.scheduledDateFormatted || 'Verified',
+          validUntilFormatted: '3 Years Validity',
+          status: 'Issued',
+        });
+      }
+
+      const finalCerts = Array.from(certMap.values());
+      if (resCert?.success || resSched?.success || finalCerts.length > 0) {
+        setCertificates(finalCerts);
+        try { localStorage.setItem('aicqb_my_certs', JSON.stringify(finalCerts)); } catch (_) { }
+      }
+
       const localUpcoming = (() => {
         try {
           const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
@@ -62,16 +165,40 @@ export const CandidateCertificates: React.FC = () => {
         } catch (_) { return []; }
       })();
 
-      if (resSched?.success && Array.isArray(resSched.upcoming)) {
-        setEnrolledExams(resSched.upcoming);
-        try { localStorage.setItem('aicqb_my_schedules', JSON.stringify(resSched.upcoming)); } catch (_) { }
-      } else if (localUpcoming.length > 0) {
-        setEnrolledExams(localUpcoming);
+      const freshUpcoming = resSched?.success && Array.isArray(resSched.upcoming) ? [...resSched.upcoming] : [...localUpcoming];
+      const upSeen = new Set(
+        freshUpcoming.map((u: any) => `${u.certificationId || u.certificationCode}__${normalizeLevelKey(u.level || u.examLevel || u.certificationLevel)}`)
+      );
+      for (const ee of mergedEe) {
+        const paySt = String(ee?.paymentStatus || '').toUpperCase();
+        const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
+        const exSt = String(ee?.examStatus || '').toUpperCase();
+        if (exSt === 'COMPLETED' || ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'REFUNDED', 'REVOKED'].includes(paySt)) continue;
+        if (paySt !== 'PAID' && !['ACTIVE', 'ENROLLED'].includes(enrSt)) continue;
+        const lvlName = canonicalLevelName(ee.examLevel || ee.certificationLevel);
+        const key = `${ee.certificationId || ee.certificationCode}__${normalizeLevelKey(lvlName)}`;
+        if (!upSeen.has(key) && !levelSet.has(key)) {
+          upSeen.add(key);
+          freshUpcoming.push({
+            id: ee.scheduleId || `sch_${ee.id}`,
+            certificationId: ee.certificationId,
+            certificationName: ee.examName,
+            examName: ee.examName,
+            certificationCode: ee.certificationCode,
+            level: lvlName,
+            mode: 'Online Proctored',
+          });
+        }
+      }
+
+      if (resSched?.success || freshUpcoming.length > 0) {
+        setEnrolledExams(freshUpcoming);
+        try { localStorage.setItem('aicqb_my_schedules', JSON.stringify(freshUpcoming)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load certificates:', err);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   };
 
@@ -152,7 +279,14 @@ export const CandidateCertificates: React.FC = () => {
 
                     {/* Details */}
                     <div className="space-y-1.5 min-w-0">
-                      <h3 className="text-base font-bold text-[#10264B]">{cert.certificationName}</h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-bold text-[#10264B]">{cert.certificationName}</h3>
+                        {(cert.credentialLevel || cert.certificationLevel) && (
+                          <span className="px-2 py-0.5 bg-[#10264B] text-white text-[10px] font-bold rounded-full">
+                            {cert.credentialLevel || cert.certificationLevel}
+                          </span>
+                        )}
+                      </div>
                       <div className="space-y-0.5 text-xs text-gray-600">
                         <p>
                           <span className="text-gray-400">Certificate ID: </span>
