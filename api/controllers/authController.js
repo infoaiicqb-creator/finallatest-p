@@ -1,9 +1,10 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
-import { logAudit } from '../middleware/auth.js';
+import { logAudit, verifyFirebaseTokenWithPublicKeys } from '../middleware/auth.js';
 import { getAuth, getFirestore, syncDocToFirestore } from '../config/firebase.js';
 import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
+import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
 
 function getJwtSecret() {
   return process.env.JWT_SECRET || 'aicqb_production_jwt_secret_key_2026_international_auth';
@@ -93,102 +94,7 @@ async function verifyPassword(providedPassword, storedPassword) {
   return storedPassword === providedPassword;
 }
 
-const isValidCanonicalCandidateId = (id) => {
-  if (!id || typeof id !== 'string') return false;
-  const trimmed = id.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('AICQB-CAND-') || trimmed === 'AICQB-CAND' || trimmed === 'AIICQB-CANDIDATE') return false;
-  return true;
-};
-
-/**
- * Guarantees a globally unique candidateId per user AND consistent same candidateId
- * whenever the same email logs in across any device, browser, or auth provider.
- */
-async function resolveOrCreateCanonicalCandidateId({ uid, email, preferredCandidateId = '' } = {}) {
-  await db.hydrateCollections(['users', 'candidates']);
-  const cleanEmail = (email || '').trim().toLowerCase();
-
-  const matchedUsers = db.find(
-    'users',
-    u => (cleanEmail && u.email?.toLowerCase() === cleanEmail) || (uid && (u.uid === uid || u.id === uid))
-  );
-  const matchedCands = db.find(
-    'candidates',
-    c => (cleanEmail && c.email?.toLowerCase() === cleanEmail) || (uid && (c.uid === uid || c.id === uid))
-  );
-
-  for (const rec of [...matchedUsers, ...matchedCands]) {
-    if (isValidCanonicalCandidateId(rec?.candidateId)) {
-      return rec.candidateId;
-    }
-  }
-
-  const firestore = getFirestore();
-  if (firestore && cleanEmail) {
-    try {
-      for (const col of ['users', 'candidates']) {
-        const snap = await firestore.collection(col).where('email', '==', cleanEmail).limit(1).get();
-        if (!snap.empty) {
-          const data = snap.docs[0].data();
-          if (isValidCanonicalCandidateId(data?.candidateId)) {
-            return data.candidateId;
-          }
-        }
-      }
-    } catch (_) {}
-  }
-
-  const allPeople = [...(db.getCollection('users') || []), ...(db.getCollection('candidates') || [])];
-  if (isValidCanonicalCandidateId(preferredCandidateId)) {
-    const takenByDifferentEmail = allPeople.some(
-      rec =>
-        rec?.candidateId === preferredCandidateId &&
-        cleanEmail &&
-        rec.email &&
-        rec.email.toLowerCase() !== cleanEmail
-    );
-    if (!takenByDifferentEmail) {
-      return preferredCandidateId;
-    }
-  }
-
-  const usedIds = new Set(
-    [
-      ...allPeople,
-      ...(db.getCollection('results') || []),
-      ...(db.getCollection('certificates') || []),
-    ]
-      .map(item => item?.candidateId)
-      .filter(Boolean)
-  );
-
-  let maxNum = 1004700;
-  for (const id of usedIds) {
-    const match = String(id).match(/(?:AIICQB|AICQB)-(\d+)/);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (num > maxNum) maxNum = num;
-    }
-  }
-
-  const currentSeq = db.getCurrentSequence('candidate_serial');
-  if (currentSeq < maxNum) {
-    db.setSequence('candidate_serial', maxNum);
-  }
-
-  let seq = await db.getNextSequenceAsync('candidate_serial', maxNum + 1);
-  let newId = `AICQB-${seq}`;
-  while (usedIds.has(newId)) {
-    seq = await db.getNextSequenceAsync('candidate_serial');
-    newId = `AICQB-${seq}`;
-  }
-  return newId;
-}
-
-async function generateCandidateId() {
-  return resolveOrCreateCanonicalCandidateId({});
-}
+// Candidate ID resolution delegated to backend-only transactional candidateIdService
 
 export async function register(req, res) {
   try {
@@ -515,25 +421,23 @@ export async function syncFirebaseSession(req, res) {
       const fbAuth = getAuth();
       if (fbAuth) {
         fbClaims = await fbAuth.verifyIdToken(idToken);
+      } else {
+        const verified = await verifyFirebaseTokenWithPublicKeys(idToken);
+        fbClaims = {
+          uid: verified.uid,
+          email: verified.email,
+          name: verified.fullName,
+          email_verified: verified.emailVerified,
+        };
       }
     } catch (verifyErr) {
-      console.warn('[syncFirebaseSession] Admin verifyIdToken notice:', verifyErr?.message);
-    }
-
-    if (!fbClaims) {
-      const decoded = jwt.decode(idToken);
-      if (!decoded || (!decoded.user_id && !decoded.sub && !decoded.uid)) {
-        return res.status(401).json({ success: false, message: 'Invalid Firebase authentication token.' });
-      }
-      if (decoded.exp && decoded.exp * 1000 < Date.now()) {
-        return res.status(401).json({ success: false, message: 'Authentication token expired. Please sign in again.' });
-      }
-      fbClaims = {
-        uid: decoded.user_id || decoded.sub || decoded.uid,
-        email: decoded.email || bodyEmail || '',
-        name: decoded.name || bodyFullName || '',
-        email_verified: Boolean(decoded.email_verified),
-      };
+      const statusCode = verifyErr?.name === 'TokenExpiredError' ? 401 : 401;
+      return res.status(statusCode).json({
+        success: false,
+        message: verifyErr?.name === 'TokenExpiredError'
+          ? 'Authentication token expired. Please sign in again.'
+          : 'Invalid Firebase authentication token.',
+      });
     }
 
     const uid = fbClaims.uid;
@@ -697,15 +601,19 @@ export async function refreshSession(req, res) {
       try {
         const fbAuth = getAuth();
         if (fbAuth) {
-          const fbDecoded = await fbAuth.verifyIdToken(rawToken);
+          const fbDecoded = await fbAuth.verifyIdToken(rawToken, false).catch(async (err) => {
+            if (err?.code === 'auth/id-token-expired') {
+              return await verifyFirebaseTokenWithPublicKeys(rawToken, { ignoreExpiration: true });
+            }
+            throw err;
+          });
+          claims = { uid: fbDecoded.uid, email: fbDecoded.email || '' };
+        } else {
+          const fbDecoded = await verifyFirebaseTokenWithPublicKeys(rawToken, { ignoreExpiration: true });
           claims = { uid: fbDecoded.uid, email: fbDecoded.email || '' };
         }
-      } catch (_) {
-        // Allow recently expired Firebase ID token refresh only if matching active user exists
-        const expMs = unverified?.exp ? unverified.exp * 1000 : 0;
-        if (expMs && Date.now() - expMs <= 30 * 24 * 60 * 60 * 1000) {
-          claims = { uid: unverified.user_id || unverified.sub || unverified.uid, email: unverified.email || '' };
-        }
+      } catch (err) {
+        return res.status(401).json({ success: false, message: 'Invalid or expired Firebase session token.', code: 'TOKEN_INVALID' });
       }
     } else {
       try {

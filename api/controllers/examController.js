@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { getFirestore } from '../config/firebase.js';
 import { generateCertificate } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
 import {
@@ -135,7 +136,7 @@ export async function getCandidateSchedules(req, res) {
           scheduleId: `sch_pay_${pay.id || Date.now()}`,
           candidateUid: req.user.uid || pay.candidateUid,
           candidateEmail: req.user.email || pay.candidateEmail,
-          candidateId: req.user.candidateId || pay.candidateId || 'AICQB-CAND',
+          candidateId: req.user.candidateId || pay.candidateId || '',
           candidateName: req.user.fullName || pay.candidateName || 'Candidate',
           certificationId: resolvedCertId,
           certificationName: pay.certificationName || cert?.name || 'Certification Exam',
@@ -819,8 +820,29 @@ export async function startExam(req, res) {
       matchesRecordLevel(e, scheduleLevelHint)
     );
 
+    const examEnrollmentRecord = db.findOne('examEnrollments', e =>
+      matchesCandidate(e) &&
+      (e.certificationId === certId || (cert && e.certificationId === cert.id) || (certCode && e.certificationCode === certCode)) &&
+      matchesRecordLevel(e, scheduleLevelHint)
+    );
+
+    const hasVerifiedPayment =
+      Boolean(verifiedPayment) ||
+      Boolean(
+        examEnrollmentRecord &&
+        String(examEnrollmentRecord.paymentStatus || '').toUpperCase() === 'PAID' &&
+        ['ACTIVE', 'ENROLLED'].includes(String(examEnrollmentRecord.enrollmentStatus || '').toUpperCase())
+      );
+
+    const hasActiveEnrollment =
+      Boolean(enrollment) ||
+      Boolean(
+        examEnrollmentRecord &&
+        ['ACTIVE', 'ENROLLED'].includes(String(examEnrollmentRecord.enrollmentStatus || '').toUpperCase())
+      );
+
     const isPaidCert = !cert || Number(cert.examFee || 0) > 0 || Number(cert.examFeeUSD || 0) > 0;
-    if (isPaidCert && (!verifiedPayment || !enrollment)) {
+    if (isPaidCert && (!hasVerifiedPayment || !hasActiveEnrollment)) {
       logAudit(req, 'UNPAID_EXAM_BLOCKED', 'Security', `Blocked unpaid exam start for ${cert?.name || certId} (${scheduleLevelHint}) by ${candidateEmail || uid}`);
       return res.status(402).json({
         success: false,
@@ -885,18 +907,66 @@ export async function startExam(req, res) {
     const negativeMarkingEnabled = Boolean(levelConfig?.negativeMarkingEnabled);
     const negativeMarkingValue = Number(levelConfig?.negativeMarkingValue || 0);
 
-    // Check attempt eligibility against configured maximum attempts for this exam level
-    const completedAttemptsForCert = db.find('examAttempts', a =>
+    // Check attempt eligibility against configured maximum attempts for this exam level (atomic concurrency safe)
+    const attemptLockKey = `${uid || candidateId || candidateEmail}__${cert?.id || certId || certCode || 'cert'}__${targetExamLevelCode}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const allAttemptsForCert = db.find('examAttempts', a =>
       matchesCandidate(a) &&
-      (a.certificationId === certId || (cert && a.certificationId === cert.id)) &&
-      matchesRecordLevel(a, targetLevel) &&
-      (a.status === 'completed' || a.submitted === true)
+      (a.certificationId === certId || (cert && a.certificationId === cert.id) || (certCode && a.certificationCode === certCode)) &&
+      matchesRecordLevel(a, targetLevel)
     );
+    const completedAttemptsForCert = allAttemptsForCert.filter(a => a.status === 'completed' || a.submitted === true);
+    const inProgressAttemptsForCert = allAttemptsForCert.filter(a => a.status === 'in-progress');
+    const forceNewAttempt = req.query?.forceNewAttempt === 'true' || req.query?.forceNewAttempt === '1' || Boolean(req.body?.forceNewAttempt);
+
     if (completedAttemptsForCert.length >= allowedAttempts) {
       return res.status(403).json({
         success: false,
+        code: 'MAX_ATTEMPTS_REACHED',
         message: `Maximum attempts reached (${allowedAttempts}/${allowedAttempts}) for ${targetLevel}. Please contact AIICQB Support.`,
       });
+    }
+
+    // Check total active + completed attempts if forcing a brand-new attempt (prevents concurrent over-allocation)
+    if (forceNewAttempt && (completedAttemptsForCert.length + inProgressAttemptsForCert.length) >= allowedAttempts) {
+      return res.status(403).json({
+        success: false,
+        code: 'MAX_ATTEMPTS_REACHED',
+        message: `Maximum attempts reached (${allowedAttempts}/${allowedAttempts}) for ${targetLevel}. Please submit or finish your active attempt.`,
+      });
+    }
+
+    // Transactional attempt-slot reservation in Firestore when creating a new attempt (prevents concurrent bypass)
+    const fsDb = getFirestore();
+    if (fsDb && (!inProgressAttemptsForCert.length || forceNewAttempt)) {
+      const slotExceeded = await fsDb.runTransaction(async (tx) => {
+        const lockRef = fsDb.collection('counters').doc(`attempt_lock_${attemptLockKey}`);
+        const lockSnap = await tx.get(lockRef);
+        const currentCount = lockSnap.exists ? Number(lockSnap.data()?.usedAttempts || 0) : completedAttemptsForCert.length;
+        const effectiveUsed = Math.max(currentCount, completedAttemptsForCert.length);
+        if (effectiveUsed >= allowedAttempts) {
+          return true;
+        }
+        tx.set(
+          lockRef,
+          {
+            id: `attempt_lock_${attemptLockKey}`,
+            usedAttempts: effectiveUsed + 1,
+            allowedAttempts,
+            candidateUid: uid,
+            candidateId: schedule.candidateId || candidateId || null,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+        return false;
+      }).catch(() => false);
+      if (slotExceeded) {
+        return res.status(403).json({
+          success: false,
+          code: 'MAX_ATTEMPTS_REACHED',
+          message: `Maximum attempts reached (${allowedAttempts}/${allowedAttempts}) for ${targetLevel}.`,
+        });
+      }
     }
 
     const activeCertCode = (cert?.code || certCode || '').toUpperCase();
@@ -1152,6 +1222,7 @@ export async function startExam(req, res) {
       startTime: attempt.startTime,
     });
   } catch (err) {
+    console.error('[Exam Start Error]:', err?.message || err);
     return res.status(500).json({ success: false, message: 'Failed to start exam session' });
   }
 }
@@ -1465,7 +1536,7 @@ export async function submitExam(req, res) {
     let retakeGranted = false;
     let retakeScheduleRecord = null;
     const candidateName = req.user?.fullName || attempt.candidateName || 'Candidate';
-    const effectiveCandidateId = candidateId || attempt.candidateId || (req.user?.uid ? `AICQB-${req.user.uid.slice(0, 6).toUpperCase()}` : 'AICQB-CAND');
+    const effectiveCandidateId = candidateId || attempt.candidateId || '';
 
     if (passed) {
       // Auto-issue official AICQB certificate with the exact purchased exam level!
@@ -2196,7 +2267,7 @@ export async function logProctoringEvent(req, res) {
       attemptId: attemptId || 'unknown_attempt',
       scheduleId: scheduleId || 'unknown_schedule',
       candidateUid: req.user?.uid || 'anonymous',
-      candidateId: candidateId || req.user?.candidateId || 'AICQB-CAND',
+      candidateId: candidateId || req.user?.candidateId || '',
       candidateName: candidateName || req.user?.fullName || 'Candidate',
       eventType: eventType || 'General Alert',
       details: details || '',
@@ -2387,7 +2458,7 @@ export async function getExamMonitoringAdmin(req, res) {
         attemptId: att.attemptId || att.id,
         scheduleId: att.scheduleId,
         candidateName: att.candidateName || matchedSchedule?.candidateName || 'Candidate',
-        candidateId: att.candidateId || matchedSchedule?.candidateId || 'AICQB-CAND',
+        candidateId: att.candidateId || matchedSchedule?.candidateId || '',
         candidateEmail: att.candidateEmail || matchedSchedule?.candidateEmail || '',
         certificationName: att.certificationName || matchedSchedule?.certificationName || 'Certification Exam',
         certificationCode: att.certificationCode || matchedSchedule?.certificationCode || 'AICQB',

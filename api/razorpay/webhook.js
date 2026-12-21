@@ -31,6 +31,22 @@ async function readRawRequestBuffer(req) {
 }
 
 export default async function razorpayWebhookHandler(req, res) {
+  if (typeof res.status !== 'function') {
+    res.status = (code) => {
+      res.statusCode = code;
+      return res;
+    };
+  }
+  if (typeof res.json !== 'function') {
+    res.json = (obj) => {
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      }
+      res.end(JSON.stringify(obj));
+      return res;
+    };
+  }
+
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');

@@ -130,6 +130,7 @@ export const AdminFinance: React.FC = () => {
     const matchesSearch =
       searchTerm === '' ||
       (p.candidateName || p.candidate_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (p.candidateId || p.candidate_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (p.candidateEmail || p.candidate_email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (p.paymentId || p.payment_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (p.certificationName || p.certification_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||

@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import { logAudit } from '../middleware/auth.js';
 import { getFirebaseStatus, testFirebaseConnection, initFirebase, fetchCollectionFromFirestore } from '../config/firebase.js';
+import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
 
 export async function getDashboardStats(req, res) {
   try {
@@ -18,6 +19,8 @@ export async function getDashboardStats(req, res) {
       'memberships',
       'auditLogs',
       'enrollments',
+      'examEnrollments',
+      'examRegistrations',
       'certificateVerification',
     ]);
     const { dateFilter = 'all', startDate, endDate } = req.query;
@@ -28,6 +31,8 @@ export async function getDashboardStats(req, res) {
     const exams = db.getCollection('exams') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
     const examSchedules = db.getCollection('examSchedules') || [];
+    const examEnrollments = db.getCollection('examEnrollments') || [];
+    const examRegistrations = db.getCollection('examRegistrations') || [];
     const results = db.getCollection('results') || [];
     const certificates = db.getCollection('certificates') || [];
     const payments = db.getCollection('payments') || [];
@@ -142,8 +147,20 @@ export async function getDashboardStats(req, res) {
       : (users.filter(u => (u.role || '').toLowerCase() === 'candidate' && matchesDate(u.createdAt)).length || 0);
 
     const pendingPaymentsCount = filteredPayments.filter(
-      p => p.paymentStatus === 'pending' || p.status === 'Pending'
+      p => p.paymentStatus === 'pending' || p.payment_status === 'pending' || p.status === 'Pending'
     ).length;
+    const failedPaymentsCount = filteredPayments.filter(
+      p => p.paymentStatus === 'failed' || p.payment_status === 'failed' || p.status === 'Failed'
+    ).length;
+    const successfulPaymentsCount = successfulPayments.length;
+    const totalRegistrationsCount = examRegistrations.filter(isCandidateRecord).length;
+    const activeEnrollmentsList = examEnrollments.filter(
+      e => isCandidateRecord(e) && String(e.paymentStatus || '').toUpperCase() === 'PAID' && ['ACTIVE', 'ENROLLED'].includes(String(e.enrollmentStatus || '').toUpperCase())
+    );
+    const activeEnrollmentsCount = activeEnrollmentsList.length > 0 ? activeEnrollmentsList.length : validEnrollments.length;
+    const upcomingExamsCount = examSchedules.filter(
+      s => isCandidateRecord(s) && s.status !== 'completed'
+    ).length || activeEnrollmentsList.filter(e => !['COMPLETED', 'PASSED'].includes(String(e.examStatus || '').toUpperCase())).length;
 
     const paymentConversion = totalCandidates > 0 ? Math.min(100, Math.round((totalPaidCandidates / totalCandidates) * 100)) : 0;
 
@@ -319,9 +336,14 @@ export async function getDashboardStats(req, res) {
       stats: {
         dateFilter,
         totalCandidates,
+        totalRegistrations: totalRegistrationsCount,
         candidatesList: filteredCandidates,
         totalPaidCandidates,
+        successfulPaymentsCount,
+        failedPaymentsCount,
         pendingPayments: pendingPaymentsCount,
+        activeEnrollments: activeEnrollmentsCount,
+        upcomingExams: upcomingExamsCount,
         paymentConversion,
         totalRevenue,
         monthlyRevenue,
@@ -399,10 +421,8 @@ export async function createCandidate(req, res) {
       return res.status(400).json({ success: false, message: 'An account with this email already exists.' });
     }
 
-    const allCandidates = db.getCollection('candidates');
-    const seq = 1004588 + allCandidates.length;
-    const candidateId = `AICQB-${seq}`;
     const uid = `usr_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+    const candidateId = await resolveOrCreateCanonicalCandidateId({ uid, email: email.toLowerCase().trim() });
 
     const newCandidate = {
       id: `cand_${Date.now()}`,

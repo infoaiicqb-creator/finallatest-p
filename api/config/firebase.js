@@ -325,7 +325,7 @@ export async function incrementCounterInFirestore(sequenceName, initialVal = 1) 
     const nextVal = await dbInstance.runTransaction(async (tx) => {
       const snap = await tx.get(docRef);
       const existing = snap.exists ? Number(snap.data()?.currentVal || 0) : 0;
-      const resolved = snap.exists ? existing + 1 : initialVal;
+      const resolved = snap.exists ? Math.max(existing + 1, Number(initialVal || 1)) : Number(initialVal || 1);
       tx.set(
         docRef,
         {

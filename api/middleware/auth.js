@@ -20,9 +20,81 @@ const verifiedTokenCache = new Map();
 const TOKEN_CACHE_MAX = 500;
 const TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
 
+const GOOGLE_X509_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let googleCertsCache = { certs: null, expiresAt: 0 };
+
+async function getFirebasePublicCerts() {
+  if (googleCertsCache.certs && googleCertsCache.expiresAt > Date.now()) {
+    return googleCertsCache.certs;
+  }
+  const resp = await fetch(GOOGLE_X509_CERTS_URL);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Firebase public certificates (${resp.status})`);
+  }
+  const certs = await resp.json();
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Math.min(Number(maxAgeMatch[1]) * 1000, 6 * 60 * 60 * 1000) : 60 * 60 * 1000;
+  googleCertsCache = { certs, expiresAt: Date.now() + ttlMs };
+  return certs;
+}
+
+export async function verifyFirebaseTokenWithPublicKeys(token, { ignoreExpiration = false } = {}) {
+  const decodedComplete = jwt.decode(token, { complete: true });
+  if (!decodedComplete || !decodedComplete.header || !decodedComplete.payload) {
+    throw new Error('Malformed Firebase authentication token.');
+  }
+  const { kid, alg } = decodedComplete.header;
+  if (alg !== 'RS256' || !kid) {
+    throw new Error('Invalid Firebase token header.');
+  }
+
+  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'aiicqb';
+  let certs = await getFirebasePublicCerts();
+  let certPem = certs[kid];
+  if (!certPem) {
+    googleCertsCache.expiresAt = 0;
+    certs = await getFirebasePublicCerts();
+    certPem = certs[kid];
+  }
+  if (!certPem) {
+    throw new Error('Unable to verify Firebase token signing key.');
+  }
+
+  const verified = jwt.verify(token, certPem, {
+    algorithms: ['RS256'],
+    audience: projectId,
+    issuer: `https://securetoken.google.com/${projectId}`,
+    ignoreExpiration,
+  });
+
+  if (ignoreExpiration && verified.exp && Date.now() - verified.exp * 1000 > 30 * 24 * 60 * 60 * 1000) {
+    const expiredErr = new Error('Session expired. Please log in again.');
+    expiredErr.name = 'TokenExpiredError';
+    throw expiredErr;
+  }
+
+  const uid = String(verified.user_id || verified.sub || '').trim();
+  if (!uid) {
+    throw new Error('Firebase token missing subject UID.');
+  }
+  return {
+    uid,
+    id: uid,
+    email: verified.email || '',
+    fullName: verified.name || (verified.email ? verified.email.split('@')[0] : 'Candidate'),
+    emailVerified: Boolean(verified.email_verified),
+    role: 'Candidate',
+    authProvider: 'firebase',
+    exp: verified.exp,
+  };
+}
+
 /**
  * Universal Token Verifier:
- * Seamlessly verifies both Google Firebase Auth ID tokens and Express custom JWT tokens.
+ * Cryptographically verifies both Google Firebase Auth ID tokens (RS256)
+ * and Express custom JWT tokens (HS256). Never trusts unverified payloads.
  */
 async function verifyAnyToken(token) {
   const cached = verifiedTokenCache.get(token);
@@ -30,61 +102,52 @@ async function verifyAnyToken(token) {
     return cached.claims;
   }
 
-  const unverified = jwt.decode(token);
-  const isFirebaseToken = unverified && (
-    unverified.iss?.includes('securetoken.google.com') ||
-    unverified.firebase ||
-    unverified.aud === 'aiicqb'
+  const decodedComplete = jwt.decode(token, { complete: true });
+  const unverified = decodedComplete?.payload || null;
+  const headerAlg = decodedComplete?.header?.alg || '';
+  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'aiicqb';
+  const isFirebaseToken = Boolean(
+    unverified &&
+      headerAlg === 'RS256' &&
+      (unverified.iss === `https://securetoken.google.com/${projectId}` ||
+        unverified.aud === projectId ||
+        unverified.firebase)
   );
 
   if (isFirebaseToken) {
-    try {
-      const fbAuth = getAuth();
-      if (fbAuth) {
-        const fbDecoded = await fbAuth.verifyIdToken(token);
-        const claims = {
-          uid: fbDecoded.uid,
-          id: fbDecoded.uid,
-          email: fbDecoded.email || '',
-          fullName: fbDecoded.name || (fbDecoded.email ? fbDecoded.email.split('@')[0] : 'Candidate'),
-          emailVerified: fbDecoded.email_verified || false,
-          role: 'Candidate',
-          authProvider: 'firebase',
-        };
-        const expMs = fbDecoded.exp ? fbDecoded.exp * 1000 : Date.now() + TOKEN_CACHE_TTL_MS;
-        if (verifiedTokenCache.size >= TOKEN_CACHE_MAX) {
-          verifiedTokenCache.delete(verifiedTokenCache.keys().next().value);
-        }
-        verifiedTokenCache.set(token, {
-          claims,
-          expiresAt: Math.min(expMs, Date.now() + TOKEN_CACHE_TTL_MS),
-        });
-        return claims;
-      }
-    } catch (fbErr) {
-      console.warn('[Auth Middleware] Firebase verifyIdToken fallback to decoded token claims:', fbErr.message);
+    const fbAuth = getAuth();
+    let claims = null;
+    if (fbAuth) {
+      // Strictly verify via Firebase Admin SDK; never fall back to unverified decode
+      const fbDecoded = await fbAuth.verifyIdToken(token);
+      claims = {
+        uid: fbDecoded.uid,
+        id: fbDecoded.uid,
+        email: fbDecoded.email || '',
+        fullName: fbDecoded.name || (fbDecoded.email ? fbDecoded.email.split('@')[0] : 'Candidate'),
+        emailVerified: fbDecoded.email_verified || false,
+        role: 'Candidate',
+        authProvider: 'firebase',
+        exp: fbDecoded.exp,
+      };
+    } else {
+      // When Admin SDK is uninitialized (e.g., serverless without SA env), verify RS256 signature via Google's public x509 certs
+      claims = await verifyFirebaseTokenWithPublicKeys(token);
     }
 
-    // Check expiry timestamp
-    if (unverified.exp && unverified.exp * 1000 < Date.now()) {
-      const expiredErr = new Error('Session expired. Please log in again.');
-      expiredErr.name = 'TokenExpiredError';
-      throw expiredErr;
+    const expMs = claims.exp ? claims.exp * 1000 : Date.now() + TOKEN_CACHE_TTL_MS;
+    if (verifiedTokenCache.size >= TOKEN_CACHE_MAX) {
+      verifiedTokenCache.delete(verifiedTokenCache.keys().next().value);
     }
-
-    return {
-      uid: unverified.user_id || unverified.sub || unverified.uid,
-      id: unverified.user_id || unverified.sub || unverified.uid,
-      email: unverified.email || '',
-      fullName: unverified.name || (unverified.email ? unverified.email.split('@')[0] : 'Candidate'),
-      emailVerified: unverified.email_verified || false,
-      role: 'Candidate',
-      authProvider: 'firebase',
-    };
+    verifiedTokenCache.set(token, {
+      claims,
+      expiresAt: Math.min(expMs, Date.now() + TOKEN_CACHE_TTL_MS),
+    });
+    return claims;
   }
 
-  // Fallback: verify as internal Express JWT
-  return jwt.verify(token, getJwtSecret());
+  // Internal Express HS256 JWT
+  return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
 }
 
 async function resolveUserFromDbOrFirestore(decoded) {
@@ -177,9 +240,9 @@ export async function optionalAuthenticate(req, res, next) {
   const guestUser = {
     uid: 'guest_' + Date.now(),
     fullName: 'Candidate',
-    email: 'candidate@aicqb.org',
+    email: 'guest@aiicqb.org',
     role: 'Candidate',
-    candidateId: 'AICQB-CAND-' + Math.floor(100000 + Math.random() * 900000),
+    candidateId: null,
   };
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {

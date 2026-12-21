@@ -500,15 +500,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const sessionId = clientSessionId;
 
-      const existingCandId = userData?.candidateId || candData?.candidateId;
-      const fallbackCandId = existingCandId || `AICQB-${String(Date.now()).slice(-7)}${Math.floor(10 + Math.random() * 89)}`;
+      const existingCandId = userData?.candidateId || candData?.candidateId || '';
       const finalUser: User = userData || {
         id: userCredential.user.uid,
         uid: userCredential.user.uid,
         email,
         fullName: userCredential.user.displayName || email.split('@')[0],
         role: 'Candidate',
-        candidateId: fallbackCandId,
+        candidateId: existingCandId,
         status: 'Active',
         emailVerified: userCredential.user.emailVerified,
       };
@@ -516,7 +515,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const finalCand: CandidateProfile = candData || {
         id: userCredential.user.uid,
         uid: userCredential.user.uid,
-        candidateId: finalUser.candidateId || fallbackCandId,
+        candidateId: finalUser.candidateId || existingCandId,
         fullName: finalUser.fullName,
         email,
         phoneNumber: '',
@@ -688,7 +687,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const candidateId =
       regRes?.user?.candidateId ||
       existingCanonicalCandId ||
-      `AICQB-${String(Date.now()).slice(-7)}${Math.floor(10 + Math.random() * 89)}`;
+      '';
 
     const newUser: User = regRes?.user || {
       id: firebaseUid,
@@ -876,11 +875,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             };
             candidateProfile = matchedByEmailCand || null;
           } else {
-            // New user: assign unique candidateId if none exists anywhere in Firestore for this email
+            // New user: prefer backend-assigned canonical AIICQB- candidateId (no random client fallback)
             const candidateId =
               backendData?.user?.candidateId ||
               matchedByEmailCand?.candidateId ||
-              `AICQB-${String(Date.now()).slice(-7)}${Math.floor(10 + Math.random() * 89)}`;
+              '';
             const newUser: any = {
               id: firebaseUid,
               uid: firebaseUid,
@@ -957,7 +956,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         fullName,
         photoUrl,
         role: 'Candidate',
-        candidateId: candidateProfile?.candidateId || `AIICQB-${Math.floor(1004700 + Math.random() * 9000)}`,
+        candidateId: candidateProfile?.candidateId || '',
         status: 'Active',
         emailVerified,
         loginMethod: 'google',
@@ -965,7 +964,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const finalCand: CandidateProfile = backendData?.candidate || candidateProfile || {
         id: firebaseUid,
         uid: firebaseUid,
-        candidateId: finalUser.candidateId || `AIICQB-${Math.floor(1004700 + Math.random() * 9000)}`,
+        candidateId: finalUser.candidateId || '',
         fullName: finalUser.fullName,
         email: cleanEmail,
         photoUrl,

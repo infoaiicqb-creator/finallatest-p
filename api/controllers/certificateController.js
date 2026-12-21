@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import db from '../config/db.js';
 import { generateCertificate, ensureCandidateCertificates } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
+import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
 
 export async function getCandidateCertificates(req, res) {
   try {
@@ -259,7 +260,7 @@ export async function issueCertificateAdmin(req, res) {
       ? db.findOne('candidates', c => c.email && c.email.toLowerCase() === candidateEmail.trim().toLowerCase())
       : null;
     let uid = candidate ? candidate.uid : `usr_${Date.now()}`;
-    let candId = candidateId || (candidate ? candidate.candidateId : `AICQB-${Date.now().toString().slice(-7)}`);
+    let candId = candidateId || (candidate ? candidate.candidateId : await resolveOrCreateCanonicalCandidateId({ uid, email: candidateEmail }));
 
     const cert = db.findOne('certifications', c => c.id === certificationId || c.code === certificationId);
     if (!cert) {

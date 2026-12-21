@@ -1,0 +1,235 @@
+import admin from 'firebase-admin';
+import db from '../config/db.js';
+import { getFirestore } from '../config/firebase.js';
+
+const HISTORICAL_DEFAULT_CANDIDATE_FLOOR = 1012943;
+const DEFAULT_REGISTRATION_FLOOR = 285526;
+const DEFAULT_ENROLLMENT_FLOOR = 100000;
+const DEFAULT_INVOICE_FLOOR = 1000;
+
+let idAllocChain = Promise.resolve();
+
+function withSerializedQueue(fn) {
+  const next = idAllocChain.then(fn, fn);
+  idAllocChain = next.catch(() => {});
+  return next;
+}
+
+/**
+ * Validates whether a candidate ID is a real persisted identifier
+ * (supports both historical AICQB-XXXXXXX and mandatory new AIICQB-XXXXXXX formats).
+ */
+export function isValidCanonicalCandidateId(id) {
+  if (!id || typeof id !== 'string') return false;
+  const trimmed = id.trim();
+  if (!trimmed) return false;
+  if (
+    trimmed.startsWith('AICQB-CAND-') ||
+    trimmed.startsWith('AIICQB-CAND-') ||
+    trimmed === 'AICQB-CAND' ||
+    trimmed === 'AIICQB-CANDIDATE' ||
+    trimmed === 'AIICQB-GUEST'
+  ) {
+    return false;
+  }
+  return /^(?:AIICQB|AICQB)-\d{4,}$/.test(trimmed) || trimmed.startsWith('AIICQB-') || trimmed.startsWith('AICQB-');
+}
+
+function collectUsedCandidateNumbers() {
+  const usedIds = new Set();
+  const cols = ['users', 'candidates', 'results', 'certificates', 'examRegistrations', 'examEnrollments'];
+  for (const col of cols) {
+    for (const item of db.getCollection(col) || []) {
+      const cid = String(item?.candidateId || '').trim();
+      if (cid) usedIds.add(cid);
+    }
+  }
+  return usedIds;
+}
+
+function maxNumericSuffix(usedIds, baseFloor) {
+  let maxNum = baseFloor;
+  for (const id of usedIds) {
+    const match = String(id).match(/(?:AIICQB|AICQB)-(\d+)$/);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      // Only consider sequential 1,000,000..1,899,999 range so random timestamp suffixes never jump the serial counter
+      if (Number.isFinite(num) && num >= 1000000 && num < 1900000 && num > maxNum) {
+        maxNum = num;
+      }
+    }
+  }
+  return maxNum;
+}
+
+async function allocateCounterNextValue(counterName, minFloor) {
+  const fsDb = getFirestore();
+  if (fsDb) {
+    const docRef = fsDb.collection('counters').doc(counterName);
+    const val = await fsDb.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef);
+      const existing = snap.exists ? Number(snap.data()?.currentVal || 0) : 0;
+      const nextVal = Math.max(existing + 1, minFloor + 1);
+      tx.set(
+        docRef,
+        {
+          id: counterName,
+          name: counterName,
+          currentVal: nextVal,
+          updatedAt: new Date().toISOString(),
+          syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return nextVal;
+    });
+    db.setSequence(counterName, val);
+    return val;
+  }
+
+  return await db.getNextSequenceAsync(counterName, minFloor + 1);
+}
+
+/**
+ * Resolves the permanent Candidate ID for an existing user/candidate, or atomically allocates
+ * a brand-new `AIICQB-<serial>` ID using Firestore transactions (`counters/candidate_serial`).
+ * Never overwrites existing historical `AICQB-` IDs on login.
+ */
+export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferredCandidateId = '' } = {}) {
+  return withSerializedQueue(async () => {
+    await db.hydrateCollections(['users', 'candidates']);
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanUid = uid ? String(uid).trim() : '';
+
+    // 1. Existing record match in local hydrated collections (by UID or normalized email)
+    const matchedUsers = db.find(
+      'users',
+      (u) => (cleanEmail && u.email?.toLowerCase() === cleanEmail) || (cleanUid && (u.uid === cleanUid || u.id === cleanUid))
+    );
+    const matchedCands = db.find(
+      'candidates',
+      (c) => (cleanEmail && c.email?.toLowerCase() === cleanEmail) || (cleanUid && (c.uid === cleanUid || c.id === cleanUid))
+    );
+
+    for (const rec of [...matchedUsers, ...matchedCands]) {
+      if (isValidCanonicalCandidateId(rec?.candidateId)) {
+        return rec.candidateId.trim();
+      }
+    }
+
+    // 2. Direct live Firestore lookup by UID and email (prevents duplicate IDs across devices/instances)
+    const firestore = getFirestore();
+    if (firestore) {
+      try {
+        if (cleanUid) {
+          for (const col of ['users', 'candidates']) {
+            const docSnap = await firestore.collection(col).doc(cleanUid).get();
+            if (docSnap.exists) {
+              const cid = docSnap.data()?.candidateId;
+              if (isValidCanonicalCandidateId(cid)) return cid.trim();
+            }
+          }
+        }
+        if (cleanEmail) {
+          for (const col of ['users', 'candidates']) {
+            const snap = await firestore.collection(col).where('email', '==', cleanEmail).limit(1).get();
+            if (!snap.empty) {
+              const cid = snap.docs[0].data()?.candidateId;
+              if (isValidCanonicalCandidateId(cid)) return cid.trim();
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[CandidateID] Firestore lookup notice:', err.message);
+      }
+    }
+
+    // 3. Respect explicitly provided canonical ID only if not owned by a different email
+    const allPeople = [...(db.getCollection('users') || []), ...(db.getCollection('candidates') || [])];
+    if (isValidCanonicalCandidateId(preferredCandidateId)) {
+      const takenByDifferentUser = allPeople.some(
+        (rec) =>
+          rec?.candidateId === preferredCandidateId &&
+          ((cleanEmail && rec.email && rec.email.toLowerCase() !== cleanEmail) ||
+            (cleanUid && rec.uid && rec.uid !== cleanUid))
+      );
+      if (!takenByDifferentUser) {
+        return preferredCandidateId.trim();
+      }
+    }
+
+    // 4. New candidate ID allocation: ALWAYS `AIICQB-<serial>` via backend transaction, never resetting counter
+    const usedIds = collectUsedCandidateNumbers();
+    const minFloor = maxNumericSuffix(usedIds, HISTORICAL_DEFAULT_CANDIDATE_FLOOR);
+    const localCur = db.getCurrentSequence('candidate_serial');
+    if (localCur < minFloor) {
+      db.setSequence('candidate_serial', minFloor);
+    }
+
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const seq = await allocateCounterNextValue('candidate_serial', minFloor);
+      const newId = `AIICQB-${seq}`;
+      const legacyId = `AICQB-${seq}`;
+      if (!usedIds.has(newId) && !usedIds.has(legacyId)) {
+        // Double-check live Firestore collision for extra safety
+        if (firestore) {
+          const [dupUser, dupCand] = await Promise.all([
+            firestore.collection('users').where('candidateId', 'in', [newId, legacyId]).limit(1).get(),
+            firestore.collection('candidates').where('candidateId', 'in', [newId, legacyId]).limit(1).get(),
+          ]);
+          if (!dupUser.empty || !dupCand.empty) {
+            usedIds.add(newId);
+            usedIds.add(legacyId);
+            continue;
+          }
+        }
+        return newId;
+      }
+    }
+
+    throw new Error('Unable to allocate unique Candidate ID after retries.');
+  });
+}
+
+/**
+ * Generates sequential Registration ID (`REG-AICQB-YYYY-XXXXXX`) via backend transaction.
+ */
+export async function generateNextRegistrationId(year = new Date().getFullYear()) {
+  return withSerializedQueue(async () => {
+    await db.hydrateCollection('examRegistrations');
+    const existingRegs = db.getCollection('examRegistrations') || [];
+    const usedRegIds = new Set(existingRegs.map((r) => r?.registrationId).filter(Boolean));
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const seq = await allocateCounterNextValue('registration_serial', DEFAULT_REGISTRATION_FLOOR);
+      const regId = `REG-AICQB-${year}-${seq}`;
+      if (!usedRegIds.has(regId)) return regId;
+    }
+    return `REG-AICQB-${year}-${Date.now().toString().slice(-6)}`;
+  });
+}
+
+/**
+ * Generates sequential Enrollment ID (`ENR-AIICQB-YYYY-XXXXXX`) via backend transaction.
+ */
+export async function generateNextEnrollmentId(year = new Date().getFullYear()) {
+  return withSerializedQueue(async () => {
+    await db.hydrateCollection('examEnrollments');
+    const existing = new Set((db.getCollection('examEnrollments') || []).map((e) => e?.enrollmentId || e?.id).filter(Boolean));
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const seq = await allocateCounterNextValue('enrollment_serial', DEFAULT_ENROLLMENT_FLOOR);
+      const enrId = `ENR-AIICQB-${year}-${seq}`;
+      if (!existing.has(enrId)) return enrId;
+    }
+    return `ENR-AIICQB-${year}-${Date.now().toString().slice(-6)}`;
+  });
+}
+
+/**
+ * Generates sequential Invoice ID (`INV-AIICQB-YYYY-XXXX`) via backend transaction.
+ */
+export async function generateNextInvoiceId(year = new Date().getFullYear()) {
+  return withSerializedQueue(async () => {
+    const seq = await allocateCounterNextValue('invoice_serial', DEFAULT_INVOICE_FLOOR);
+    return `INV-AIICQB-${year}-${seq}`;
+  });
+}

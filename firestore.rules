@@ -5,8 +5,16 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'Super Admin' ||
+        request.auth.token.role == 'Admin'
+      );
+    }
+
     function ownsRecord() {
       return isSignedIn() && (
+        isAdmin() ||
         resource.data.candidateUid == request.auth.uid ||
         resource.data.uid == request.auth.uid ||
         (request.auth.token.email != null &&
@@ -15,7 +23,7 @@ service cloud.firestore {
       );
     }
 
-    // Public certification & exam catalog (read-only on client)
+    // Public certification & catalog collections (read-only on client; writes strictly Admin SDK)
     match /certifications/{docId} {
       allow read: if true;
       allow write: if false;
@@ -28,10 +36,35 @@ service cloud.firestore {
       allow read: if true;
       allow write: if false;
     }
+    match /certification_domains/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /certification_levels/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /pricingPlans/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /faqs/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
 
-    // Protected enrollment & payment truth:
-    // Candidates can read ONLY their own examEnrollments, payments, schedules, results & certificates.
-    // All writes are restricted strictly to backend Firebase Admin SDK (verified Razorpay API & webhooks).
+    // Protected candidate profile & enrollment/payment truth:
+    // Candidates can read ONLY their own records.
+    // Candidates CANNOT modify candidateId, paymentStatus, allowedAttempts, certificateNo, or roles.
+    // All mutations are restricted strictly to verified backend Firebase Admin SDK APIs.
+    match /users/{docId} {
+      allow read: if isSignedIn() && (isAdmin() || docId == request.auth.uid || ownsRecord());
+      allow write: if false;
+    }
+    match /candidates/{docId} {
+      allow read: if isSignedIn() && (isAdmin() || docId == request.auth.uid || ownsRecord());
+      allow write: if false;
+    }
     match /examEnrollments/{docId} {
       allow read: if ownsRecord();
       allow write: if false;
@@ -65,11 +98,19 @@ service cloud.firestore {
       allow write: if false;
     }
     match /certificates/{docId} {
-      allow read: if true;
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /examProctoringLogs/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /identityVerifications/{docId} {
+      allow read: if ownsRecord();
       allow write: if false;
     }
 
-    // Deny client read/write to internal webhook logs and system settings
+    // Deny all client read/write to questions, counters, webhook events, audit logs, and system settings
     match /{document=**} {
       allow read, write: if false;
     }

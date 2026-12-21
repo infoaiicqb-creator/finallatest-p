@@ -82,8 +82,13 @@ export const AdminDashboard: React.FC = () => {
 
   // Real Enterprise Metrics from Backend Firestore/Database Collections
   const totalCandidates = stats?.totalCandidates ?? 0;
+  const totalRegistrations = stats?.totalRegistrations ?? 0;
   const totalPaidCandidates = stats?.totalPaidCandidates ?? 0;
+  const successfulPaymentsCount = stats?.successfulPaymentsCount ?? totalPaidCandidates;
+  const failedPaymentsCount = stats?.failedPaymentsCount ?? 0;
   const pendingPayments = stats?.pendingPayments ?? 0;
+  const activeEnrollments = stats?.activeEnrollments ?? 0;
+  const upcomingExams = stats?.upcomingExams ?? 0;
   const paymentConversion = stats?.paymentConversion ?? (totalCandidates > 0 ? Math.round((totalPaidCandidates / totalCandidates) * 100) : 0);
 
   const totalExams = stats?.totalExams ?? 0;
@@ -354,6 +359,45 @@ export const AdminDashboard: React.FC = () => {
           <span className="text-xs font-bold text-gray-600 block mt-1 uppercase tracking-wider group-hover:text-[#F47716] transition-colors">
             Verifications
           </span>
+        </div>
+      </div>
+
+      {/* Row 2B: Extended Real-Time Audit KPIs (Registrations, Payment Breakdown, Enrollments & Schedules) */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div
+          onClick={() => navigate('/admin/examinations')}
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-[#10264B] transition-all"
+        >
+          <span className="text-lg font-black text-[#10264B] font-mono block">{totalRegistrations.toLocaleString('en-IN')}</span>
+          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Total Registrations</span>
+        </div>
+        <div
+          onClick={() => navigate('/admin/finance')}
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-emerald-400 transition-all"
+        >
+          <span className="text-lg font-black text-emerald-600 font-mono block">{successfulPaymentsCount.toLocaleString('en-IN')}</span>
+          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Successful Payments</span>
+        </div>
+        <div
+          onClick={() => navigate('/admin/finance')}
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-rose-400 transition-all"
+        >
+          <span className="text-lg font-black text-rose-600 font-mono block">{failedPaymentsCount.toLocaleString('en-IN')}</span>
+          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Failed Payments</span>
+        </div>
+        <div
+          onClick={() => navigate('/admin/examinations')}
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-blue-400 transition-all"
+        >
+          <span className="text-lg font-black text-blue-700 font-mono block">{activeEnrollments.toLocaleString('en-IN')}</span>
+          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Active Enrollments</span>
+        </div>
+        <div
+          onClick={() => navigate('/admin/examinations')}
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-[#F47716] transition-all"
+        >
+          <span className="text-lg font-black text-[#F47716] font-mono block">{upcomingExams.toLocaleString('en-IN')}</span>
+          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Upcoming Exams</span>
         </div>
       </div>
 

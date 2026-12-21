@@ -185,8 +185,8 @@ export const CandidateVerify: React.FC = () => {
                   onChange={(e) => setCertId(e.target.value)}
                   placeholder={
                     verifyMode === 'candidate'
-                      ? `e.g. ${myCandidateId || 'AICQB-1984764'} or AIICQB-AT-CP-2026-000123`
-                      : 'e.g. AIICQB-AT-CP-2026-000123 or AICQB-1984764'
+                      ? `e.g. ${myCandidateId || 'AIICQB-1012944'} or AIICQB-AT-CP-2026-000123`
+                      : 'e.g. AIICQB-AT-CP-2026-000123 or AIICQB-1012944'
                   }
                   className="w-full pl-9 pr-11 py-2.5 text-[11.5px] font-mono bg-slate-50/70 border border-slate-200 rounded-full text-[#081B3A] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#F47716]"
                 />
@@ -372,7 +372,7 @@ export const CandidateVerify: React.FC = () => {
                 type="text"
                 value={certId}
                 onChange={(e) => setCertId(e.target.value)}
-                placeholder="e.g. AIICQB-AT-FND-2026-000001 or AICQB-1004704"
+                placeholder="e.g. AIICQB-AT-FND-2026-000001 or AIICQB-1012944"
                 className="w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F47716]"
               />
             </div>

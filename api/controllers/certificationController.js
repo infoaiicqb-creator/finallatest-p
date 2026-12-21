@@ -10,6 +10,7 @@ import {
   matchesRecordLevel,
 } from '../services/examEnrollmentService.js';
 import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
+import { resolveOrCreateCanonicalCandidateId, generateNextEnrollmentId } from '../services/candidateIdService.js';
 
 // Dedicated Audit Logger for Certification Management
 export function recordCertificationAudit(req, { certificationId, certificationCode, action, previousData = null, updatedData = null }) {
@@ -250,9 +251,10 @@ export async function getCandidateCertificationStatus(req, res) {
       );
       if (!alreadyEnrolled) {
         const cert = db.findOne('certifications', c => c.id === payCertId || c.code === payCertCode);
+        const autoEnrId = pay.enrollment_id || await generateNextEnrollmentId();
         const autoEnr = {
-          id: pay.enrollment_id || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
-          enrollmentId: pay.enrollment_id || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
+          id: autoEnrId,
+          enrollmentId: autoEnrId,
           candidateId: candidateId || pay.candidateId,
           candidateUid: uid || pay.candidateUid,
           candidateName: req.user?.fullName || pay.candidateName || 'Candidate',
@@ -370,7 +372,7 @@ export async function getCandidateCertificationStatus(req, res) {
           scheduleId: `sch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
           candidateUid: uid || enr.candidateUid,
           candidateEmail: email || enr.candidateEmail,
-          candidateId: candidateId || enr.candidateId || 'AICQB-CAND',
+          candidateId: candidateId || enr.candidateId || null,
           candidateName: req.user?.fullName || enr.candidateName || 'Candidate',
           certificationId: cId,
           certificationName: enr.certificationName || cert?.name || 'Certification Exam',
@@ -553,12 +555,12 @@ export async function enrollCertification(req, res) {
     const candidateName = (req.user?.fullName && req.user.fullName !== 'Candidate')
       ? req.user.fullName
       : (reqName && reqName.trim()) || 'Candidate';
-    const candidateId = (req.user?.candidateId && !req.user.candidateId.startsWith('AICQB-CAND-'))
-      ? req.user.candidateId
-      : `AICQB-${Date.now().toString().slice(-7)}`;
     const uid = (req.user?.uid && !req.user.uid.startsWith('guest_'))
       ? req.user.uid
       : (req.user?.uid || `user_${Date.now()}`);
+    const candidateId = (req.user?.candidateId && !req.user.candidateId.startsWith('AICQB-CAND-'))
+      ? req.user.candidateId
+      : await resolveOrCreateCanonicalCandidateId({ uid, email });
 
     if (!uid && !email && !candidateId) {
       return res.status(401).json({ success: false, message: 'Authentication required to enroll in certifications.' });
@@ -633,7 +635,7 @@ export async function enrollCertification(req, res) {
     );
 
     if (!enrollment) {
-      const enrollmentId = verifiedPayment?.enrollment_id || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+      const enrollmentId = verifiedPayment?.enrollment_id || await generateNextEnrollmentId();
       enrollment = {
         id: enrollmentId,
         enrollment_id: enrollmentId,
@@ -700,7 +702,7 @@ export async function enrollCertification(req, res) {
     );
 
     if (!schedule) {
-      const scheduleId = `SCH-AICQB-${Date.now().toString().slice(-6)}`;
+      const scheduleId = `SCH-AIICQB-${Date.now().toString().slice(-6)}`;
       const examDate = new Date();
       examDate.setDate(examDate.getDate() + 7);
       const day = String(examDate.getDate()).padStart(2, '0');

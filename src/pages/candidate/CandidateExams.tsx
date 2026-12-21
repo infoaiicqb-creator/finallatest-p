@@ -44,7 +44,7 @@ export const CandidateExams: React.FC = () => {
   const fetchSeqRef = useRef(0);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
-  const candidateId = user?.candidateId || candidate?.candidateId || (user?.id ? `AICQB-${user.id.slice(0, 6).toUpperCase()}` : '');
+  const candidateId = user?.candidateId || candidate?.candidateId || '';
 
   const [activeTab, setActiveTab] = useState<'upcoming' | 'completed' | 'all'>('all');
   const [upcoming, setUpcoming] = useState<any[]>(() => {

@@ -152,7 +152,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     api.logProctoringEvent({
       attemptId,
       scheduleId,
-      candidateId: user?.candidateId || candidate?.candidateId || 'AICQB-CAND',
+      candidateId: user?.candidateId || candidate?.candidateId || '',
       candidateName: user?.fullName || 'Candidate',
       eventType,
       details,
@@ -323,7 +323,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       api.logProctoringEvent({
         attemptId,
         scheduleId,
-        candidateId: user?.candidateId || candidate?.candidateId || 'AICQB-CAND',
+        candidateId: user?.candidateId || candidate?.candidateId || '',
         candidateName: user?.fullName || 'Candidate',
         eventType: 'Periodic Verification Snapshot',
         details: 'Routine AI proctoring verification snapshot captured during exam.',

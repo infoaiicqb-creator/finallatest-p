@@ -156,10 +156,10 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
   return {
     ...(existing || {}),
     id: docKey,
-    enrollmentId: payload.enrollmentId || existing?.enrollmentId || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
-    candidateId: (payload.candidateId && !String(payload.candidateId).startsWith('AICQB-CAND-')) ? payload.candidateId : (existing?.candidateId || canonicalCandidateKey),
+    enrollmentId: payload.enrollmentId || existing?.enrollmentId || `ENR-AIICQB-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`,
+    candidateId: (payload.candidateId && !String(payload.candidateId).startsWith('AICQB-CAND-') && !String(payload.candidateId).startsWith('AIICQB-CAND-')) ? payload.candidateId : (existing?.candidateId || canonicalCandidateKey),
     candidateUid: (payload.candidateUid && !String(payload.candidateUid).startsWith('guest_')) ? payload.candidateUid : (existing?.candidateUid || ''),
-    candidateEmail: (payload.candidateEmail && payload.candidateEmail !== 'candidate@aicqb.org') ? payload.candidateEmail.toLowerCase() : (existing?.candidateEmail || '').toLowerCase(),
+    candidateEmail: (payload.candidateEmail && payload.candidateEmail !== 'candidate@aicqb.org' && payload.candidateEmail !== 'guest@aiicqb.org') ? payload.candidateEmail.toLowerCase() : (existing?.candidateEmail || '').toLowerCase(),
     candidateName: (payload.candidateName && payload.candidateName !== 'Candidate') ? payload.candidateName : (existing?.candidateName || 'Candidate'),
     certificationId: rawBaseCertId,
     levelId: resolvedLevelId,

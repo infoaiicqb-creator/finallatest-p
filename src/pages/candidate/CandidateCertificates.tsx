@@ -34,7 +34,7 @@ export const CandidateCertificates: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'earned' | 'progress'>('earned');
 
   const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
-  const candidateId = user?.candidateId || candidate?.candidateId || (user?.id ? `AICQB-${user.id.slice(0, 6).toUpperCase()}` : '');
+  const candidateId = user?.candidateId || candidate?.candidateId || '';
 
   useEffect(() => {
     if (authLoading || !(user || getAuthToken())) return;

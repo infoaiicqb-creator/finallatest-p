@@ -23,6 +23,28 @@ import {
   getLevelExamCode,
   matchesRecordLevel,
 } from '../services/examEnrollmentService.js';
+import {
+  resolveOrCreateCanonicalCandidateId,
+  generateNextRegistrationId,
+  generateNextEnrollmentId,
+  generateNextInvoiceId,
+} from '../services/candidateIdService.js';
+import { sendPaymentConfirmationEmail } from '../services/emailService.js';
+
+const fulfillmentMutexMap = new Map();
+async function withPaymentFulfillmentLock(lockKey, fn) {
+  const key = String(lockKey || `lock_${Date.now()}`);
+  const prev = fulfillmentMutexMap.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  fulfillmentMutexMap.set(key, next.catch(() => {}));
+  try {
+    return await next;
+  } finally {
+    if (fulfillmentMutexMap.get(key) === next) {
+      fulfillmentMutexMap.delete(key);
+    }
+  }
+}
 
 async function findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId } = {}) {
   let payment = db.findOne(
@@ -277,8 +299,11 @@ export async function createOrder(req, res) {
     } = req.body;
 
     const uid = req.user?.uid || `guest_${Date.now()}`;
-    const candidateId = req.user?.candidateId || `AICQB-${Date.now().toString().slice(-7)}`;
     const candidateEmailResolved = candidateEmail || req.user?.email || '';
+    const candidateId =
+      (req.user?.candidateId && !String(req.user.candidateId).startsWith('AICQB-CAND-'))
+        ? req.user.candidateId
+        : await resolveOrCreateCanonicalCandidateId({ uid, email: candidateEmailResolved });
 
     const rzpConfig = validateRazorpayConfig();
     if (!rzpConfig.ok) {
@@ -794,6 +819,40 @@ async function fulfillVerifiedPayment({
   signatureVerificationStatus = 'verified',
   req = null,
 }) {
+  const lockKey = razorpayOrderId || payment.razorpayOrderId || payment.paymentId || payment.id;
+  return await withPaymentFulfillmentLock(lockKey, async () => {
+    const resolvedCandidateId =
+      (effectiveCandidateId && !String(effectiveCandidateId).startsWith('AICQB-CAND-') && !String(effectiveCandidateId).startsWith('AIICQB-CAND-'))
+        ? effectiveCandidateId
+        : await resolveOrCreateCanonicalCandidateId({ uid: effectiveUid, email: effectiveEmail });
+    effectiveCandidateId = resolvedCandidateId;
+
+    const fsDb = getFirestore();
+    const orderClaimId = (razorpayOrderId || payment.razorpayOrderId || payment.id || '').toString().replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (fsDb && orderClaimId) {
+      const claimRef = fsDb.collection('payments').doc(String(payment.id || payment.paymentId || orderClaimId));
+      await fsDb.runTransaction(async (tx) => {
+        const snap = await tx.get(claimRef);
+        const existingData = snap.exists ? snap.data() : {};
+        if (existingData.paymentStatus !== 'success' && existingData.payment_status !== 'successful') {
+          tx.set(
+            claimRef,
+            {
+              paymentStatus: 'success',
+              payment_status: 'successful',
+              razorpayOrderId: razorpayOrderId || payment.razorpayOrderId || null,
+              razorpayPaymentId: razorpayPaymentId || null,
+              candidateId: effectiveCandidateId,
+              candidateUid: effectiveUid,
+              candidateEmail: effectiveEmail,
+              claimedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+        }
+      }).catch(() => {});
+    }
+
   const cert = db.findOne('certifications', c => c.id === payment.certificationId || c.code === payment.certificationCode) || {
     id: payment.certificationId,
     name: payment.certificationName,
@@ -821,7 +880,7 @@ async function fulfillVerifiedPayment({
       (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
       matchesRecordLevel(e, targetCertLevel)
   );
-  const enrollmentId = enrollment?.id || enrollment?.enrollmentId || `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+  const enrollmentId = enrollment?.id || enrollment?.enrollmentId || await generateNextEnrollmentId();
   const isBrandNewEnrollment = !enrollment;
 
   if (!enrollment) {
@@ -903,7 +962,7 @@ async function fulfillVerifiedPayment({
     });
   }
 
-  const invoiceId = payment.invoiceId || `INV-AICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`;
+  const invoiceId = payment.invoiceId || await generateNextInvoiceId();
   let invoiceRecord = db.findOne('invoices', inv => inv.id === invoiceId || inv.paymentId === (payment.paymentId || payment.id));
   if (!invoiceRecord) {
     invoiceRecord = {
@@ -914,6 +973,7 @@ async function fulfillVerifiedPayment({
       paymentId: payment.paymentId || payment.id,
       enrollment_id: enrollmentId,
       candidate_id: effectiveCandidateId,
+      candidateId: effectiveCandidateId,
       candidateUid: effectiveUid,
       candidate_name: effectiveName,
       candidateName: effectiveName,
@@ -927,7 +987,7 @@ async function fulfillVerifiedPayment({
       certificationLevel: targetCertLevel,
       items: [
         {
-          description: `AICQB Professional Certification: ${payment.certificationName} (${targetCertLevel})`,
+          description: `AIICQB Professional Certification: ${payment.certificationName} (${targetCertLevel})`,
           amount: payment.amount,
         },
       ],
@@ -945,9 +1005,18 @@ async function fulfillVerifiedPayment({
   const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
   const levelDuration = Number(payment.examDuration || matchedLevelForEnroll?.examDuration || (cert.duration ? parseInt(cert.duration) : 90));
   const passingPct = Number(payment.passingPercentage || matchedLevelForEnroll?.passingPercentage || cert.passingCriteria || 70);
-  const registrationId = payment.registrationId || `REG-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
 
-  let examRegistrationRecord = db.findOne('examRegistrations', r => r.id === registrationId || r.paymentId === (payment.paymentId || payment.id));
+  let examRegistrationRecord = db.findOne(
+    'examRegistrations',
+    r =>
+      r.paymentId === (payment.paymentId || payment.id) ||
+      (payment.registrationId && r.id === payment.registrationId) ||
+      (matchCandidateRecord(r, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+        r.certificationId === cert.id &&
+        matchesRecordLevel(r, targetCertLevel) &&
+        r.paymentStatus === 'PAID')
+  );
+  const registrationId = examRegistrationRecord?.registrationId || payment.registrationId || await generateNextRegistrationId();
   if (!examRegistrationRecord) {
     examRegistrationRecord = {
       id: registrationId,
@@ -990,7 +1059,7 @@ async function fulfillVerifiedPayment({
       matchesRecordLevel(s, targetCertLevel) &&
       s.status !== 'completed'
   );
-  const activeScheduleId = existingSchedule?.id || existingSchedule?.scheduleId || `SCH-AICQB-${Date.now().toString().slice(-6)}`;
+  const activeScheduleId = existingSchedule?.id || existingSchedule?.scheduleId || `SCH-AIICQB-${Date.now().toString().slice(-6)}`;
   let scheduleRecord;
   if (existingSchedule) {
     scheduleRecord = db.updateDoc('examSchedules', existingSchedule.id, {
@@ -1151,6 +1220,22 @@ async function fulfillVerifiedPayment({
     );
   }
 
+  sendPaymentConfirmationEmail({
+    candidateName: effectiveName,
+    candidateEmail: effectiveEmail,
+    candidateId: effectiveCandidateId,
+    certificationName: cert.name,
+    examLevel: targetCertLevel,
+    registrationId,
+    enrollmentId,
+    invoiceId: invoiceRecord?.invoiceId || invoiceId,
+    amount: payment.amount,
+    currency: payment.currency || 'INR',
+    razorpayOrderId: razorpayOrderId || payment.razorpayOrderId,
+    razorpayPaymentId,
+    examDate: examRegistrationRecord?.examDate,
+  }).catch(() => {});
+
   return {
     payment: updatedPayment,
     enrollment,
@@ -1160,6 +1245,7 @@ async function fulfillVerifiedPayment({
     registration: examRegistrationRecord,
     counts,
   };
+  });
 }
 
 export async function verifyPayment(req, res) {
@@ -1230,9 +1316,11 @@ export async function verifyPayment(req, res) {
       });
     }
 
-    const effectiveCandidateId = (candidateId && !candidateId.startsWith('AICQB-CAND-'))
-      ? candidateId
-      : (payment?.candidate_id || payment?.candidateId || `AICQB-${Date.now().toString().slice(-7)}`);
+    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org' && candidateEmail !== 'guest@aiicqb.org')
+      ? candidateEmail.trim().toLowerCase()
+      : (req.user?.email && req.user.email.includes('@'))
+        ? req.user.email.trim().toLowerCase()
+        : (payment?.candidate_email || payment?.candidateEmail || '');
 
     const effectiveUid = (uid && !uid.startsWith('guest_'))
       ? uid
@@ -1240,11 +1328,9 @@ export async function verifyPayment(req, res) {
         ? payment.candidateUid
         : (uid || payment?.candidateUid || 'candidate_user');
 
-    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org')
-      ? candidateEmail.trim().toLowerCase()
-      : (req.user?.email && req.user.email.includes('@'))
-        ? req.user.email.trim().toLowerCase()
-        : (payment?.candidate_email || payment?.candidateEmail || 'candidate@aicqb.org');
+    const effectiveCandidateId = (candidateId && !candidateId.startsWith('AICQB-CAND-') && !candidateId.startsWith('AIICQB-CAND-'))
+      ? candidateId
+      : (payment?.candidate_id || payment?.candidateId || await resolveOrCreateCanonicalCandidateId({ uid: effectiveUid, email: effectiveEmail }));
 
     const effectiveName = (candidateName && candidateName.trim() && candidateName !== 'Candidate')
       ? candidateName.trim()
@@ -1622,15 +1708,21 @@ export async function handleWebhook(req, res) {
       req.rawBody ||
       (Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body || {}));
     const bodyStr = Buffer.isBuffer(rawBodyInput) ? rawBodyInput.toString('utf8') : String(rawBodyInput || '');
-    const parsedBody = Buffer.isBuffer(req.body) ? JSON.parse(bodyStr || '{}') : (req.body || {});
+    let parsedBody = {};
+    try {
+      parsedBody = Buffer.isBuffer(req.body) ? JSON.parse(bodyStr || '{}') : (typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {}));
+    } catch (_) {
+      parsedBody = {};
+    }
 
     const isValid = verifyWebhookSignature(rawBodyInput, signature);
-    const event = parsedBody.event;
+    const event = parsedBody.event || 'unknown';
     const payload = parsedBody.payload;
     const payEntity = payload?.payment?.entity || null;
     const orderEntity = payload?.order?.entity || null;
     const orderIdForEvent = payEntity?.order_id || orderEntity?.id || null;
     const paymentIdForEvent = payEntity?.id || null;
+    const webhookNotes = payEntity?.notes || orderEntity?.notes || {};
 
     const dedupDocId = eventIdHeader
       ? `wh_${eventIdHeader.replace(/[^a-zA-Z0-9_-]/g, '_')}`
@@ -1676,21 +1768,34 @@ export async function handleWebhook(req, res) {
       webhookEventId: eventIdHeader || null,
       eventType: event || 'unknown',
       signatureVerified: isValid,
+      hasSignatureHeader: Boolean(signature),
+      rawBodyBytes: Buffer.byteLength(bodyStr || '', 'utf8'),
       razorpayOrderId: orderIdForEvent,
       razorpayPaymentId: paymentIdForEvent,
+      candidateId: webhookNotes.candidateId || null,
       processed: false,
       receivedAt: new Date().toISOString(),
     };
     db.setDoc('paymentWebhookEvents', eventRecord.id, eventRecord);
 
     if (!isValid) {
+      const failureReason = !signature
+        ? 'MISSING_SIGNATURE_HEADER'
+        : !bodyStr || bodyStr === '{}'
+          ? 'EMPTY_RAW_BODY_STREAM'
+          : 'HMAC_SHA256_SIGNATURE_MISMATCH';
+      const failedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+        failureReason,
+        processed: false,
+      }) || { ...eventRecord, failureReason };
       console.warn('[Razorpay Webhook] Signature verification failed', {
         event,
         eventId: eventIdHeader || null,
         orderId: orderIdForEvent,
+        failureReason,
       });
-      await syncDocToFirestore('paymentWebhookEvents', eventRecord.id, eventRecord).catch(() => {});
-      return res.status(400).json({ success: false, status: 'invalid_signature' });
+      await syncDocToFirestore('paymentWebhookEvents', failedWh.id, failedWh).catch(() => {});
+      return res.status(400).json({ success: false, status: 'invalid_signature', failureReason });
     }
 
     if (event === 'payment.captured' || event === 'order.paid') {
@@ -1730,14 +1835,17 @@ export async function handleWebhook(req, res) {
       if (!paymentRecord && notes.certificationId) {
         const payId = notes.paymentId || `pay_wh_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
         const whLevel = canonicalLevelName(notes.certificationLevel || 'Professional Level');
+        const whEmail = (notes.candidateEmail || payEntity?.email || '').toLowerCase();
+        const whUid = notes.candidateUid || '';
+        const whCandId = notes.candidateId || await resolveOrCreateCanonicalCandidateId({ uid: whUid, email: whEmail });
         paymentRecord = db.addDoc('payments', {
           id: payId,
           paymentId: payId,
           payment_id: payId,
-          candidateUid: notes.candidateUid || '',
-          candidateId: notes.candidateId || '',
+          candidateUid: whUid,
+          candidateId: whCandId,
           candidateName: notes.candidateName || 'Candidate',
-          candidateEmail: (notes.candidateEmail || payEntity?.email || '').toLowerCase(),
+          candidateEmail: whEmail,
           certificationId: notes.certificationId,
           certificationName: notes.certificationName || 'Certification Exam',
           certificationLevel: whLevel,
@@ -1752,8 +1860,9 @@ export async function handleWebhook(req, res) {
         });
       }
 
+      let fulfilled = null;
       if (paymentRecord && paymentRecord.paymentStatus !== 'success' && paymentRecord.payment_status !== 'successful') {
-        await fulfillVerifiedPayment({
+        fulfilled = await fulfillVerifiedPayment({
           payment: paymentRecord,
           effectiveUid: paymentRecord.candidateUid || notes.candidateUid || '',
           effectiveCandidateId: paymentRecord.candidateId || notes.candidateId || '',
@@ -1770,6 +1879,10 @@ export async function handleWebhook(req, res) {
 
       const processedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
         processed: true,
+        candidateId: fulfilled?.payment?.candidateId || paymentRecord?.candidateId || notes.candidateId || null,
+        paymentId: fulfilled?.payment?.paymentId || paymentRecord?.paymentId || null,
+        enrollmentId: fulfilled?.enrollment?.enrollmentId || paymentRecord?.enrollmentId || null,
+        registrationId: fulfilled?.registration?.registrationId || paymentRecord?.registrationId || null,
         processedAt: new Date().toISOString(),
       });
       if (processedWh?.id) await syncDocToFirestore('paymentWebhookEvents', processedWh.id, processedWh).catch(() => {});
@@ -2181,6 +2294,13 @@ export async function deletePaymentAdmin(req, res) {
 
 export async function handleTestQrScan(req, res) {
   try {
+    const activeKeyId = getRazorpayKeyId() || '';
+    if (activeKeyId.startsWith('rzp_live_') && process.env.ALLOW_TEST_QR_SIMULATION !== 'true') {
+      return res.status(403).json({
+        success: false,
+        message: 'Simulated test QR payment is disabled in Razorpay Live mode.',
+      });
+    }
     const paymentId = req.query.paymentId || req.body?.paymentId;
     const orderId = req.query.orderId || req.body?.orderId;
     const {
@@ -2205,9 +2325,11 @@ export async function handleTestQrScan(req, res) {
       payment = payments.slice().reverse().find(p => p.payment_status === 'pending');
     }
 
-    const effectiveCandidateId = (req.user?.candidateId && !req.user.candidateId.startsWith('AICQB-CAND-'))
-      ? req.user.candidateId
-      : (payment?.candidate_id || payment?.candidateId || `AICQB-${Date.now().toString().slice(-7)}`);
+    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org' && candidateEmail !== 'guest@aiicqb.org')
+      ? candidateEmail.trim().toLowerCase()
+      : (req.user?.email && req.user.email.includes('@'))
+        ? req.user.email.trim().toLowerCase()
+        : (payment?.candidate_email || payment?.candidateEmail || '');
 
     const effectiveUid = (req.user?.uid && !req.user.uid.startsWith('guest_'))
       ? req.user.uid
@@ -2215,11 +2337,9 @@ export async function handleTestQrScan(req, res) {
         ? payment.candidateUid
         : (req.user?.uid || payment?.candidateUid || 'candidate_user');
 
-    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org')
-      ? candidateEmail.trim().toLowerCase()
-      : (req.user?.email && req.user.email.includes('@'))
-        ? req.user.email.trim().toLowerCase()
-        : (payment?.candidate_email || payment?.candidateEmail || 'candidate@aicqb.org');
+    const effectiveCandidateId = (req.user?.candidateId && !req.user.candidateId.startsWith('AICQB-CAND-') && !req.user.candidateId.startsWith('AIICQB-CAND-'))
+      ? req.user.candidateId
+      : (payment?.candidate_id || payment?.candidateId || await resolveOrCreateCanonicalCandidateId({ uid: effectiveUid, email: effectiveEmail }));
 
     const effectiveName = (candidateName && candidateName.trim() && candidateName !== 'Candidate')
       ? candidateName.trim()
@@ -2278,216 +2398,23 @@ export async function handleTestQrScan(req, res) {
     if (payment.payment_status !== 'successful' && payment.paymentStatus !== 'success') {
       const paidAt = new Date().toISOString();
       const simulatedPaymentId = `pay_qr_test_${Date.now()}`;
-      enrollmentId = `ENR-AICQB-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-
-      const cert = db.findOne('certifications', c => c.id === payment.certificationId || c.code === payment.certificationCode) || {
-        id: payment.certificationId,
-        name: payment.certificationName,
-        level: payment.certificationLevel || 'Professional Level',
-        code: payment.certificationCode || 'AICQB-CERT',
-      };
-
-      const targetQrLevel = (payment.certificationLevel || payment.certification_level || cert.level || 'Professional Level').trim();
-      const targetQrExamLevelCode = targetQrLevel.toLowerCase().includes('foundation')
-        ? 'FOUNDATION'
-        : (targetQrLevel.toLowerCase().includes('expert') || targetQrLevel.toLowerCase().includes('advanced'))
-          ? 'EXPERT'
-          : 'PROFESSIONAL';
-      const allLevelsQr = db.getCollection('examLevels') || [];
-      const matchedQrLevel = allLevelsQr.find(
-        l => (l.certificationId === cert.id || l.certificationCode === cert.code) && l.levelName?.toLowerCase() === targetQrLevel.toLowerCase()
-      );
-
-      // 1. Create Enrollment (deduplicated against repeated QR scan callbacks)
-      let enrollment = db.findOne(
-        'enrollments',
-        e =>
-          ((effectiveUid && e.candidateUid === effectiveUid) ||
-            (effectiveCandidateId && (e.candidateId === effectiveCandidateId || e.candidate_id === effectiveCandidateId)) ||
-            (effectiveEmail && e.candidateEmail?.toLowerCase() === effectiveEmail.toLowerCase())) &&
-          (e.certificationId === cert.id || e.certificationCode === cert.code)
-      );
-      if (enrollment) {
-        enrollmentId = enrollment.id || enrollment.enrollmentId;
-      } else {
-        enrollment = {
-          id: enrollmentId,
-          enrollment_id: enrollmentId,
-          enrollmentId,
-          candidate_id: effectiveCandidateId,
-          candidateId: effectiveCandidateId,
-          candidateUid: effectiveUid,
-          candidate_name: effectiveName,
-          candidateName: effectiveName,
-          candidate_email: effectiveEmail,
-          candidateEmail: effectiveEmail,
-          candidate_phone: effectivePhone,
-          country: payment.country || 'India',
-          certification_id: cert.id,
-          certificationId: cert.id,
-          certification_name: cert.name,
-          certificationName: cert.name,
-          certification_level: targetQrLevel,
-          certificationLevel: targetQrLevel,
-          examLevel: targetQrExamLevelCode,
-          levelId: payment.levelId || matchedQrLevel?.levelId || (targetQrExamLevelCode === 'FOUNDATION' ? 'lvl_fnd' : targetQrExamLevelCode === 'EXPERT' ? 'lvl_exp' : 'lvl_prf'),
-          examDuration: Number(payment.examDuration || matchedQrLevel?.examDuration || parseInt(cert.duration) || 90),
-          passingPercentage: Number(payment.passingPercentage || matchedQrLevel?.passingPercentage || cert.passingCriteria || 70),
-          totalQuestions: Number(payment.totalQuestions || matchedQrLevel?.totalQuestions || 60),
-          certificationCode: cert.code,
-          domain: cert.domain || 'Technology',
-          enrollmentDate: paidAt,
-          enrolled_at: paidAt,
-          paymentStatus: 'PAID',
-          enrollmentStatus: 'ENROLLED',
-          examStatus: 'NOT_STARTED',
-          status: 'PAID',
-          progressPercentage: 0,
-          payment_id: payment.paymentId || payment.id,
-          paymentId: payment.paymentId || payment.id,
-          amount: payment.amount,
-          amountPaid: payment.amount,
-          listedAmountUSD: payment.listedAmountUSD || cert.examFeeUSD || 0,
-          currency: payment.currency,
-          created_at: paidAt,
-          createdAt: paidAt,
-        };
-        db.addDoc('enrollments', enrollment);
-      }
-
-      // Increment enrolled count
-      if (cert.id && db.findOne('certifications', c => c.id === cert.id)) {
-        db.updateDoc('certifications', cert.id, {
-          enrolledCount: (cert.enrolledCount || 0) + 1,
-        });
-      }
-
-      // 2. Create Invoice
-      invoiceId = payment.invoiceId || `INV-AICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`;
-      const invoiceRecord = {
-        id: invoiceId,
-        invoice_id: invoiceId,
-        invoiceId,
-        payment_id: payment.paymentId || payment.id,
-        paymentId: payment.paymentId || payment.id,
-        enrollment_id: enrollmentId,
-        candidate_id: effectiveCandidateId,
-        candidateUid: effectiveUid,
-        candidate_name: effectiveName,
-        candidateName: effectiveName,
-        candidate_email: effectiveEmail,
-        candidateEmail: effectiveEmail,
-        country: payment.country || 'India',
-        amount: payment.amount,
-        currency: payment.currency,
-        certification_name: cert.name,
-        certification_level: cert.level || 'Professional Level',
-        items: [
-          {
-            description: `AICQB Professional Certification: ${payment.certificationName} (${cert.level || 'Professional Level'})`,
-            amount: payment.amount,
-          },
-        ],
-        date: paidAt,
-        created_at: paidAt,
-        status: 'Paid',
-      };
-      db.addDoc('invoices', invoiceRecord);
-
-      // 3. Create Exam Schedule & Enable Access
-      scheduleId = `SCH-AICQB-${Date.now().toString().slice(-6)}`;
-      const examDate = new Date();
-      examDate.setDate(examDate.getDate() + 7);
-      const day = String(examDate.getDate()).padStart(2, '0');
-      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
-
-      const scheduleRecord = {
-        id: scheduleId,
-        schedule_id: scheduleId,
-        scheduleId,
-        candidate_id: effectiveCandidateId,
-        candidateId: effectiveCandidateId,
-        candidateUid: effectiveUid,
-        candidate_name: effectiveName,
-        candidateName: effectiveName,
-        candidate_email: effectiveEmail,
-        candidateEmail: effectiveEmail,
-        certification_id: cert.id,
-        certificationId: cert.id,
-        certification_name: cert.name,
-        certificationName: cert.name,
-        certification_level: cert.level || 'Professional Level',
-        certificationCode: cert.code,
-        examId: `exam_${cert.id}`,
-        examName: cert.name,
-        examCode: `${cert.code}-EXAM`,
-        scheduledDate: examDate.toISOString().split('T')[0],
-        scheduledDateDay: day,
-        scheduledDateMonth: monthYear,
-        scheduledDateFormatted: `${day} ${monthYear}`,
-        scheduledTime: '10:00 AM – 11:30 AM (IST)',
-        mode: 'Online Proctored',
-        durationMinutes: cert.duration ? parseInt(cert.duration) : 90,
-        status: 'scheduled',
-        payment_id: payment.paymentId || payment.id,
-        paymentId: payment.paymentId || payment.id,
-        enrollment_id: enrollmentId,
-        enrollmentId,
-        instructions: [
-          'Ensure a stable high-speed internet connection.',
-          'Keep your camera and microphone enabled for AI proctoring.',
-          'No external tabs or notes permitted during the examination.',
-          'Exam will auto-submit when the countdown timer reaches 00:00.',
-        ],
-        createdAt: paidAt,
-        created_at: paidAt,
-      };
-      db.addDoc('examSchedules', scheduleRecord);
-
-      // Recompute candidate dashboard counts once (instead of duplicate +1 increments)
-      syncCandidateCounters(effectiveUid, effectiveCandidateId, effectiveEmail);
-
-      // 4. Update Payment Record
-      payment = db.updateDoc('payments', payment.id, {
-        candidateUid: effectiveUid,
-        candidate_id: effectiveCandidateId,
-        candidateId: effectiveCandidateId,
-        candidate_name: effectiveName,
-        candidateName: effectiveName,
-        candidate_email: effectiveEmail,
-        candidateEmail: effectiveEmail,
-        razorpay_payment_id: simulatedPaymentId,
+      const result = await fulfillVerifiedPayment({
+        payment,
+        effectiveUid,
+        effectiveCandidateId,
+        effectiveEmail,
+        effectiveName,
+        effectivePhone,
+        razorpayOrderId: payment.razorpayOrderId || payment.razorpay_order_id || `order_qr_${Date.now()}`,
         razorpayPaymentId: simulatedPaymentId,
-        payment_status: 'successful',
-        paymentStatus: 'success',
-        signatureVerificationStatus: 'verified_via_qr_scan',
         paidAt,
-        verified_at: paidAt,
-        verifiedAt: paidAt,
-        enrollment_id: enrollmentId,
-        enrollmentId,
-        schedule_id: scheduleId,
-        scheduleId,
-        invoiceId,
-      });
-
-      logAudit(
+        signatureVerificationStatus: 'verified_via_qr_scan',
         req,
-        'QR_SCAN_PAYMENT_SUCCESS',
-        'Finance & Payments',
-        `Test QR code scanned & verified for ${payment.certificationName} (${payment.amount} ${payment.currency})`
-      );
-
-      // Persist to Firestore when running on serverless (Vercel) so desktop status polling sees isPaid immediately across instances
-      if (process.env.VERCEL) {
-        await Promise.allSettled([
-          syncDocToFirestore('payments', payment.id, payment),
-          syncDocToFirestore('enrollments', enrollment.id, enrollment),
-          syncDocToFirestore('invoices', invoiceRecord.id, invoiceRecord),
-          syncDocToFirestore('examSchedules', scheduleRecord.id, scheduleRecord),
-        ]);
-      }
+      });
+      payment = result.payment;
+      enrollmentId = result.enrollment?.id || result.enrollment?.enrollmentId;
+      scheduleId = result.schedule?.id || result.schedule?.scheduleId;
+      invoiceId = result.invoice?.id || result.invoice?.invoiceId;
     }
 
     const enrollment = db.findOne('enrollments', e => e.id === enrollmentId || e.enrollment_id === enrollmentId);
