@@ -356,7 +356,7 @@ export const api = {
   scheduleExam: (body: { certificationId: string; scheduledDate?: string; scheduledTime?: string }) =>
     request('/exams/schedule', { method: 'POST', body: JSON.stringify(body) }),
   startExamSession: (scheduleId: string, level?: string) =>
-    request(`/exams/session/${scheduleId}${level ? `?level=${encodeURIComponent(level)}` : ''}`),
+    request(`/exams/session/${encodeURIComponent(scheduleId)}${level ? `?level=${encodeURIComponent(level)}` : ''}`),
   beginExamSession: (body: { attemptId?: string; scheduleId: string }) =>
     request('/exams/begin', { method: 'POST', body: JSON.stringify(body) }),
   submitExam: (body: { attemptId: string; answers: Record<string, any>; scheduleId?: string }) =>

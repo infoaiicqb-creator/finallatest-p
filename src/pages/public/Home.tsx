@@ -377,23 +377,23 @@ export const Home: React.FC = () => {
                     </Link>
                   </div>
 
-                  {/* Elevated Frosted 4-Feature Bar */}
+                  {/* Elevated Frosted 4-Feature Bar (strict single line) */}
                   <div className="animate-hero-5 pt-2">
-                    <div className="inline-flex flex-wrap items-center bg-[#061A46]/75 backdrop-blur-md border border-white/15 rounded-2xl px-2 py-2.5 shadow-xl divide-x divide-white/20 text-xs font-bold text-white">
-                      <div className="flex items-center space-x-2 px-3 hover:text-[#FFB347] transition-colors">
-                        <Globe2 className="w-4 h-4 text-[#FFB347] flex-shrink-0" />
+                    <div className="inline-flex flex-nowrap items-center whitespace-nowrap bg-[#061A46]/75 backdrop-blur-md border border-white/15 rounded-2xl px-1.5 py-2.5 shadow-xl divide-x divide-white/20 text-[11px] xl:text-xs font-bold text-white">
+                      <div className="flex items-center space-x-1.5 px-2.5 xl:px-3 hover:text-[#FFB347] transition-colors flex-shrink-0">
+                        <Globe2 className="w-3.5 h-3.5 xl:w-4 xl:h-4 text-[#FFB347] flex-shrink-0" />
                         <span>Global Standards</span>
                       </div>
-                      <div className="flex items-center space-x-2 px-3 hover:text-[#FFB347] transition-colors">
-                        <BarChart3 className="w-4 h-4 text-[#FFB347] flex-shrink-0" />
+                      <div className="flex items-center space-x-1.5 px-2.5 xl:px-3 hover:text-[#FFB347] transition-colors flex-shrink-0">
+                        <BarChart3 className="w-3.5 h-3.5 xl:w-4 xl:h-4 text-[#FFB347] flex-shrink-0" />
                         <span>Industry Relevant</span>
                       </div>
-                      <div className="flex items-center space-x-2 px-3 hover:text-[#FFB347] transition-colors">
-                        <Laptop className="w-4 h-4 text-[#FFB347] flex-shrink-0" />
+                      <div className="flex items-center space-x-1.5 px-2.5 xl:px-3 hover:text-[#FFB347] transition-colors flex-shrink-0">
+                        <Laptop className="w-3.5 h-3.5 xl:w-4 xl:h-4 text-[#FFB347] flex-shrink-0" />
                         <span>Online Exams</span>
                       </div>
-                      <div className="flex items-center space-x-2 px-3 hover:text-[#FFB347] transition-colors">
-                        <Award className="w-4 h-4 text-[#FFB347] flex-shrink-0" />
+                      <div className="flex items-center space-x-1.5 px-2.5 xl:px-3 hover:text-[#FFB347] transition-colors flex-shrink-0">
+                        <Award className="w-3.5 h-3.5 xl:w-4 xl:h-4 text-[#FFB347] flex-shrink-0" />
                         <span>Digital Certificate</span>
                       </div>
                     </div>

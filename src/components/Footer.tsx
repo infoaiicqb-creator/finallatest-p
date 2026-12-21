@@ -100,7 +100,6 @@ export const Footer: React.FC = () => {
                   { label: 'Verify Certificate', to: '/verify' },
                   { label: 'Online Examinations', to: '/exams' },
                   { label: 'Learning Hub (LMS)', to: '/learning' },
-                  { label: 'Pricing & Plans', to: '/pricing' },
                   { label: 'Study Guides & Syllabi', to: '/resources' },
                   { label: 'Events & Webinars', to: '/events' },
                 ].map((item) => (
@@ -286,11 +285,6 @@ export const Footer: React.FC = () => {
               <li>
                 <Link to="/learning" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
                   Learning Hub (LMS)
-                </Link>
-              </li>
-              <li>
-                <Link to="/pricing" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  Pricing & Plans
                 </Link>
               </li>
               <li>
