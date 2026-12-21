@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -24,6 +24,122 @@ export const CandidateLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mobileHeaderVisible, setMobileHeaderVisible] = useState(true);
+  const [mobileHeaderCompact, setMobileHeaderCompact] = useState(false);
+
+  const mainContentRef = useRef<HTMLElement | null>(null);
+  const lastScrollYRef = useRef(0);
+  const headerVisibleRef = useRef(true);
+  const headerCompactRef = useRef(false);
+  const sidebarOpenRef = useRef(false);
+
+  useEffect(() => {
+    sidebarOpenRef.current = sidebarOpen;
+    if (sidebarOpen && !headerVisibleRef.current) {
+      headerVisibleRef.current = true;
+      setMobileHeaderVisible(true);
+    }
+  }, [sidebarOpen]);
+
+  // Reset mobile header state cleanly on route change without altering scroll restoration
+  useEffect(() => {
+    const initialY = Math.max(window.scrollY || 0, mainContentRef.current?.scrollTop || 0);
+    lastScrollYRef.current = initialY;
+    if (!headerVisibleRef.current) {
+      headerVisibleRef.current = true;
+      setMobileHeaderVisible(true);
+    }
+    const nextCompact = initialY > 24;
+    if (headerCompactRef.current !== nextCompact) {
+      headerCompactRef.current = nextCompact;
+      setMobileHeaderCompact(nextCompact);
+    }
+  }, [location.pathname]);
+
+  // Intelligent mobile scroll-direction detection (12px threshold, rAF-throttled, zero unnecessary re-renders)
+  useEffect(() => {
+    const SCROLL_THRESHOLD = 12;
+    let rafId: number | null = null;
+
+    const getScrollY = () => {
+      const winY = window.scrollY ?? window.pageYOffset ?? document.documentElement.scrollTop ?? 0;
+      const mainY = mainContentRef.current?.scrollTop ?? 0;
+      return Math.max(winY, mainY, 0);
+    };
+
+    const updateFromScroll = () => {
+      rafId = null;
+      // Mobile-only behavior (< 768px)
+      if (window.innerWidth >= 768) {
+        if (!headerVisibleRef.current) {
+          headerVisibleRef.current = true;
+          setMobileHeaderVisible(true);
+        }
+        if (headerCompactRef.current) {
+          headerCompactRef.current = false;
+          setMobileHeaderCompact(false);
+        }
+        return;
+      }
+
+      if (sidebarOpenRef.current) return;
+
+      const currentY = getScrollY();
+      const delta = currentY - lastScrollYRef.current;
+
+      if (currentY <= 12) {
+        lastScrollYRef.current = currentY;
+        if (!headerVisibleRef.current) {
+          headerVisibleRef.current = true;
+          setMobileHeaderVisible(true);
+        }
+        if (headerCompactRef.current) {
+          headerCompactRef.current = false;
+          setMobileHeaderCompact(false);
+        }
+        return;
+      }
+
+      if (Math.abs(delta) < SCROLL_THRESHOLD) {
+        return;
+      }
+
+      lastScrollYRef.current = currentY;
+
+      if (delta > 0 && currentY > 72) {
+        if (headerVisibleRef.current) {
+          headerVisibleRef.current = false;
+          setMobileHeaderVisible(false);
+        }
+      } else if (delta < 0) {
+        if (!headerVisibleRef.current) {
+          headerVisibleRef.current = true;
+          setMobileHeaderVisible(true);
+        }
+        const nextCompact = currentY > 24;
+        if (headerCompactRef.current !== nextCompact) {
+          headerCompactRef.current = nextCompact;
+          setMobileHeaderCompact(nextCompact);
+        }
+      }
+    };
+
+    const handleScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateFromScroll);
+    };
+
+    lastScrollYRef.current = getScrollY();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    const mainEl = mainContentRef.current;
+    mainEl?.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      mainEl?.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   const candidateNav = [
     { label: 'Dashboard', path: '/portal/dashboard', icon: LayoutDashboard },
@@ -62,7 +178,7 @@ export const CandidateLayout: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F3F6FB] md:bg-[#F7F9FC] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#F3F6FB] md:bg-[#F7F9FC] flex flex-col md:flex-row overflow-x-clip">
       {/* Mobile Backdrop Overlay */}
       {sidebarOpen && (
         <div
@@ -72,8 +188,19 @@ export const CandidateLayout: React.FC = () => {
         />
       )}
 
-      {/* Mobile Header: Crisp white background with high-clarity centered logo and orange accent line */}
-      <div className="md:hidden bg-white text-gray-800 px-3 sm:px-5 h-[72px] sm:h-[78px] flex items-center justify-between sticky top-0 z-40 shadow-[0_2px_12px_rgba(16,38,75,0.06)] relative overflow-hidden">
+      {/* Mobile Header: Scroll-aware fixed header (hides smoothly on scroll-down, reveals compact sticky bar on scroll-up) */}
+      <header
+        aria-label="Mobile Navigation Header"
+        className={`md:hidden fixed top-0 left-0 right-0 z-40 px-3 sm:px-5 flex items-center justify-between overflow-hidden transition-[transform,height,background-color,box-shadow] duration-300 ease-out will-change-transform ${
+          mobileHeaderVisible
+            ? 'translate-y-0 pointer-events-auto'
+            : '-translate-y-full pointer-events-none'
+        } ${
+          mobileHeaderCompact
+            ? 'h-[60px] sm:h-[64px] bg-white/95 backdrop-blur-md shadow-[0_6px_22px_rgba(16,38,75,0.12)]'
+            : 'h-[72px] sm:h-[78px] bg-white shadow-[0_2px_12px_rgba(16,38,75,0.06)]'
+        }`}
+      >
         {/* Hamburger Menu Toggle on Left */}
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -81,13 +208,13 @@ export const CandidateLayout: React.FC = () => {
           aria-label="Toggle Navigation Menu"
         >
           {sidebarOpen ? (
-            <X className="w-7 h-7 text-[#F47716] stroke-[3]" />
+            <X className={`stroke-[3] text-[#F47716] transition-all duration-200 ${mobileHeaderCompact ? 'w-6 h-6' : 'w-7 h-7'}`} />
           ) : (
-            <Menu className="w-7 h-7 stroke-[2.75] text-[#10264B]" />
+            <Menu className={`stroke-[2.75] text-[#10264B] transition-all duration-200 ${mobileHeaderCompact ? 'w-6 h-6' : 'w-7 h-7'}`} />
           )}
         </button>
 
-        {/* High-clarity Center Logo sized fluidly for mobile headers */}
+        {/* High-clarity Center Logo sized fluidly for standard & compact mobile headers */}
         <Link
           to="/portal/dashboard"
           className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center z-10 max-w-[66vw] sm:max-w-[235px]"
@@ -95,7 +222,9 @@ export const CandidateLayout: React.FC = () => {
           <img
             src="/aiicqb-full-logo.png"
             alt="AIICQB Logo"
-            className="h-[52px] sm:h-[58px] w-auto max-w-full object-contain select-none"
+            className={`w-auto max-w-full object-contain select-none transition-[height] duration-300 ease-out ${
+              mobileHeaderCompact ? 'h-[44px] sm:h-[48px]' : 'h-[52px] sm:h-[58px]'
+            }`}
           />
         </Link>
 
@@ -113,7 +242,7 @@ export const CandidateLayout: React.FC = () => {
 
         {/* Subtle Solid Crisp Orange Accent Line along Bottom of Mobile Header */}
         <div className="absolute bottom-0 inset-x-0 h-[2.5px] bg-gradient-to-r from-[#FF9B35] via-[#F47716] to-[#FF9B35] pointer-events-none" />
-      </div>
+      </header>
 
       {/* Candidate Left Sidebar: Slide-over drawer on mobile, sticky w-80 on desktop */}
       <aside
@@ -178,8 +307,8 @@ export const CandidateLayout: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      {/* Main Content Area (Top clearance matches fixed mobile header so scroll never jumps) */}
+      <div className="flex-1 flex flex-col min-w-0 pt-[72px] sm:pt-[78px] md:pt-0">
         {/* Candidate Topbar - Hidden on Mobile, Shown on Desktop */}
         <header className="hidden md:flex bg-white border-b border-gray-200 h-14 sm:h-16 items-center justify-between px-3 sm:px-6 lg:px-8 sticky top-0 z-20 shadow-xs">
           <div className="flex items-center space-x-2 sm:space-x-3">
@@ -206,16 +335,23 @@ export const CandidateLayout: React.FC = () => {
         </header>
 
         {/* Page View Body with Clean Bottom Clearance for Fixed Mobile Nav */}
-        <main className="flex-1 flex flex-col px-2.5 sm:px-5 md:p-6 lg:p-8 pt-2.5 sm:pt-3.5 pb-[calc(4.85rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-8 w-full overflow-y-auto">
+        <main
+          ref={mainContentRef}
+          className="flex-1 flex flex-col px-2.5 sm:px-5 md:p-6 lg:p-8 pt-2.5 sm:pt-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-8 w-full overflow-x-clip md:overflow-y-auto"
+        >
           <Suspense fallback={<div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse" />}>
             <Outlet />
           </Suspense>
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar (Floating Navy Pill) */}
-      <nav className="md:hidden fixed bottom-2 inset-x-1.5 sm:inset-x-3 z-50 bg-gradient-to-b from-[#0E3168] to-[#081F44] text-white pt-2 pb-1.5 px-1 sm:px-2 rounded-2xl flex flex-col items-center shadow-[0_8px_24px_rgba(8,31,68,0.35)] border border-blue-800/40">
-        <div className="w-full max-w-xl flex items-center justify-between">
+      {/* Mobile Fixed Bottom Navigation Bar (Full-Width, Edge-to-Edge Bottom with Safe Area Extension) */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        className="md:hidden fixed bottom-0 left-0 right-0 w-full z-50 bg-gradient-to-b from-[#0E3168] to-[#081F44] text-white border-t border-blue-800/50 shadow-[0_-6px_22px_rgba(8,31,68,0.28)]"
+      >
+        <div className="w-full max-w-xl mx-auto px-1.5 sm:px-3 pt-1.5 pb-1.5 flex items-center justify-between gap-0.5">
           {[
             {
               to: '/portal/dashboard',
