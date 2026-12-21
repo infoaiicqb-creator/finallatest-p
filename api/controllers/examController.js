@@ -7,6 +7,7 @@ import {
   upsertExamEnrollmentAtomic,
   hydrateCandidateStateFromFirestore,
   getCandidateExamEnrollments,
+  fetchExamEnrollmentViaFirebaseUserToken,
   normalizeLevelKey,
   canonicalLevelName,
   getScopedExamId,
@@ -725,6 +726,8 @@ export async function startExam(req, res) {
       'systemSettings',
     ]);
     const { scheduleId } = req.params;
+    const unwrappedScheduleId = String(scheduleId || '').replace(/^sch_(?:pay_)?/, '');
+    const requestedCertId = req.query?.certId ? String(req.query.certId).trim() : null;
     const requestedLevelParam = req.query?.level ? canonicalLevelName(String(req.query.level)) : null;
     const uid = req.user?.uid;
     if (!uid) {
@@ -737,8 +740,28 @@ export async function startExam(req, res) {
     const candidateId = req.user?.candidateId || currentUser.candidateId || cand?.candidateId || '';
     const candidateEmail = (req.user?.email || currentUser.email || cand?.email || '').toLowerCase().trim();
 
-    // Always hydrate live Firestore candidate payments, enrollments, schedules & registrations first
+    // Always hydrate live Firestore candidate payments, enrollments, examEnrollments, schedules & registrations first
     await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail).catch(() => false);
+
+    // If Admin SDK is unavailable on serverless cold start, check authenticated Firestore REST for candidate's examEnrollments
+    const fbIdToken =
+      req.headers['x-firebase-id-token'] ||
+      (req.headers.authorization?.startsWith('Bearer ') && req.user?.authProvider === 'firebase'
+        ? req.headers.authorization.split(' ')[1]
+        : null);
+    if (!getFirestore() && fbIdToken) {
+      const candidateRestDocIds = [unwrappedScheduleId, scheduleId];
+      if (requestedCertId) {
+        const lvlKey = normalizeLevelKey(requestedLevelParam || 'Professional Level');
+        if (uid) candidateRestDocIds.push(`${uid}__${requestedCertId}__${lvlKey}`, `${uid}__${requestedCertId}`);
+        if (candidateId) candidateRestDocIds.push(`${candidateId}__${requestedCertId}__${lvlKey}`, `${candidateId}__${requestedCertId}`);
+      }
+      await fetchExamEnrollmentViaFirebaseUserToken({
+        firebaseIdToken: String(fbIdToken),
+        docIds: [...new Set(candidateRestDocIds)],
+        uid,
+      }).catch(() => null);
+    }
 
     const matchesCandidate = (rec) => {
       if (!rec) return false;
@@ -748,7 +771,16 @@ export async function startExam(req, res) {
       return false;
     };
 
-    let schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId || s.enrollmentId === scheduleId);
+    let schedule = db.findOne(
+      'examSchedules',
+      s =>
+        s.id === scheduleId ||
+        s.scheduleId === scheduleId ||
+        s.id === unwrappedScheduleId ||
+        s.scheduleId === unwrappedScheduleId ||
+        s.enrollmentId === scheduleId ||
+        s.enrollmentId === unwrappedScheduleId
+    );
 
     // Prevent unauthorized access to another candidate's exam schedule
     if (schedule && !matchesCandidate(schedule) && req.user?.role !== 'Super Admin') {
@@ -759,65 +791,101 @@ export async function startExam(req, res) {
       });
     }
 
-    // If caller passed examEnrollment ID, enrollment ID, examId, certificationId, or registrationId instead of scheduleId:
+    // Parse optional `<uid>__<certId>__<levelKey>` pattern if scheduleId was synthesized from examEnrollments
+    const parsedFromSynthetic = (() => {
+      const parts = String(unwrappedScheduleId).split('__');
+      if (parts.length >= 2) {
+        return { certHint: parts[1], levelHint: parts[2] || null };
+      }
+      return { certHint: null, levelHint: null };
+    })();
+    const lookupCertHint = requestedCertId || parsedFromSynthetic.certHint;
+    const lookupLvlHint = requestedLevelParam || (parsedFromSynthetic.levelHint ? canonicalLevelName(parsedFromSynthetic.levelHint) : null);
+
+    // If caller passed examEnrollment ID, sch_<eeId>, enrollment ID, examId, certificationId, or registrationId:
     if (!schedule) {
+      const matchesLookupId = (rec) =>
+        rec.id === scheduleId ||
+        rec.id === unwrappedScheduleId ||
+        rec.enrollmentId === scheduleId ||
+        rec.enrollmentId === unwrappedScheduleId ||
+        rec.scheduleId === scheduleId ||
+        rec.scheduleId === unwrappedScheduleId ||
+        rec.examId === scheduleId ||
+        rec.examId === unwrappedScheduleId ||
+        rec.registrationId === scheduleId ||
+        rec.registrationId === unwrappedScheduleId ||
+        rec.certificationId === scheduleId ||
+        rec.certificationCode === scheduleId ||
+        (lookupCertHint &&
+          (rec.certificationId === lookupCertHint || rec.certificationCode === lookupCertHint) &&
+          (!lookupLvlHint || matchesRecordLevel(rec, lookupLvlHint)));
+
       const candidateEe = db.findOne('examEnrollments', e =>
         matchesCandidate(e) &&
         String(e.paymentStatus || '').toUpperCase() === 'PAID' &&
-        (!requestedLevelParam || matchesRecordLevel(e, requestedLevelParam)) &&
-        (e.id === scheduleId || e.enrollmentId === scheduleId || e.scheduleId === scheduleId || e.examId === scheduleId || e.certificationId === scheduleId || e.certificationCode === scheduleId)
+        (!lookupLvlHint || matchesRecordLevel(e, lookupLvlHint)) &&
+        matchesLookupId(e)
       );
       const candidateEnr = candidateEe || db.findOne('enrollments', e =>
         matchesCandidate(e) &&
         ['PAID', 'COMPLETED'].includes(String(e.paymentStatus || e.status || '').toUpperCase()) &&
-        (!requestedLevelParam || matchesRecordLevel(e, requestedLevelParam)) &&
-        (e.id === scheduleId || e.enrollmentId === scheduleId || e.certificationId === scheduleId || e.certificationCode === scheduleId)
+        (!lookupLvlHint || matchesRecordLevel(e, lookupLvlHint)) &&
+        matchesLookupId(e)
       );
       const candidateReg = candidateEnr || db.findOne('examRegistrations', r =>
         matchesCandidate(r) &&
         String(r.paymentStatus || '').toUpperCase() === 'PAID' &&
-        (!requestedLevelParam || matchesRecordLevel(r, requestedLevelParam)) &&
-        (r.id === scheduleId || r.registrationId === scheduleId || r.certificationId === scheduleId || r.certificationCode === scheduleId)
+        (!lookupLvlHint || matchesRecordLevel(r, lookupLvlHint)) &&
+        matchesLookupId(r)
       );
       const candidatePay = candidateReg || db.findOne('payments', p =>
         matchesCandidate(p) &&
         (p.payment_status === 'successful' || p.paymentStatus === 'success') &&
-        (!requestedLevelParam || matchesRecordLevel(p, requestedLevelParam)) &&
-        (p.scheduleId === scheduleId || p.schedule_id === scheduleId || p.enrollmentId === scheduleId || p.enrollment_id === scheduleId || p.certificationId === scheduleId || p.certificationCode === scheduleId)
+        (!lookupLvlHint || matchesRecordLevel(p, lookupLvlHint)) &&
+        matchesLookupId(p)
       );
 
-      if (candidatePay) {
-        const resolvedCertId = candidatePay.certificationId || candidatePay.certification_id;
-        const resolvedCertCode = candidatePay.certificationCode;
+      // Final candidate lookup when a stale `sch_*` synthetic ID was cached on client:
+      // match any verified PAID enrollment/payment for the requested certificationId + level
+      const resolvedPaidRecord =
+        candidatePay ||
+        (lookupLvlHint &&
+          (db.findOne('examEnrollments', e => matchesCandidate(e) && String(e.paymentStatus || '').toUpperCase() === 'PAID' && matchesRecordLevel(e, lookupLvlHint) && (!lookupCertHint || e.certificationId === lookupCertHint || e.certificationCode === lookupCertHint)) ||
+           db.findOne('payments', p => matchesCandidate(p) && (p.payment_status === 'successful' || p.paymentStatus === 'success') && matchesRecordLevel(p, lookupLvlHint) && (!lookupCertHint || p.certificationId === lookupCertHint || p.certificationCode === lookupCertHint))));
+
+      if (resolvedPaidRecord) {
+        const resolvedCertId = resolvedPaidRecord.certificationId || resolvedPaidRecord.certification_id;
+        const resolvedCertCode = resolvedPaidRecord.certificationCode;
         const resolvedLvl = canonicalLevelName(
-          requestedLevelParam ||
-          candidatePay.examLevel ||
-          candidatePay.certificationLevel ||
-          candidatePay.certification_level ||
-          candidatePay.levelName ||
+          lookupLvlHint ||
+          resolvedPaidRecord.examLevel ||
+          resolvedPaidRecord.certificationLevel ||
+          resolvedPaidRecord.certification_level ||
+          resolvedPaidRecord.levelName ||
           'Professional Level'
         );
         schedule = db.findOne('examSchedules', s =>
           matchesCandidate(s) &&
-          (s.certificationId === resolvedCertId || s.enrollmentId === candidatePay.id || s.enrollmentId === candidatePay.enrollmentId) &&
+          (s.certificationId === resolvedCertId || s.enrollmentId === resolvedPaidRecord.id || s.enrollmentId === resolvedPaidRecord.enrollmentId) &&
           matchesRecordLevel(s, resolvedLvl)
         ) || {
-          id: candidatePay.scheduleId || candidatePay.schedule_id || `sch_${candidatePay.id}`,
-          scheduleId: candidatePay.scheduleId || candidatePay.schedule_id || `sch_${candidatePay.id}`,
-          enrollmentId: candidatePay.enrollmentId || candidatePay.enrollment_id || candidatePay.id,
+          id: resolvedPaidRecord.scheduleId || resolvedPaidRecord.schedule_id || `sch_${resolvedPaidRecord.id}`,
+          scheduleId: resolvedPaidRecord.scheduleId || resolvedPaidRecord.schedule_id || `sch_${resolvedPaidRecord.id}`,
+          enrollmentId: resolvedPaidRecord.enrollmentId || resolvedPaidRecord.enrollment_id || resolvedPaidRecord.id,
           candidateUid: uid,
           candidateId,
           candidateName,
           candidateEmail,
           certificationId: resolvedCertId,
-          certificationName: candidatePay.examName || candidatePay.certificationName || candidatePay.certification_name || 'Certification Examination',
+          certificationName: resolvedPaidRecord.examName || resolvedPaidRecord.certificationName || resolvedPaidRecord.certification_name || 'Certification Examination',
           certificationCode: resolvedCertCode,
           certificationLevel: resolvedLvl,
           level: resolvedLvl,
           examLevel: resolvedLvl,
-          examCode: candidatePay.examCode || getLevelExamCode(resolvedCertCode || resolvedCertId, resolvedLvl),
-          examName: `${candidatePay.examName || candidatePay.certificationName || 'Certification'} Online Proctored Examination`,
-          durationMinutes: candidatePay.examDuration || 90,
+          examCode: resolvedPaidRecord.examCode || getLevelExamCode(resolvedCertCode || resolvedCertId, resolvedLvl),
+          examName: `${resolvedPaidRecord.examName || resolvedPaidRecord.certificationName || 'Certification'} Online Proctored Examination`,
+          durationMinutes: resolvedPaidRecord.examDuration || 90,
           paymentStatus: 'PAID',
           enrollmentStatus: 'ACTIVE',
           status: 'scheduled',

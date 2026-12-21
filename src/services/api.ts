@@ -355,8 +355,23 @@ export const api = {
   },
   scheduleExam: (body: { certificationId: string; scheduledDate?: string; scheduledTime?: string }) =>
     request('/exams/schedule', { method: 'POST', body: JSON.stringify(body) }),
-  startExamSession: (scheduleId: string, level?: string) =>
-    request(`/exams/session/${encodeURIComponent(scheduleId)}${level ? `?level=${encodeURIComponent(level)}` : ''}`),
+  startExamSession: async (scheduleId: string, level?: string, certificationId?: string) => {
+    const params = new URLSearchParams();
+    if (level) params.set('level', level);
+    if (certificationId) params.set('certId', certificationId);
+    const qs = params.toString();
+    let fbHeader: Record<string, string> = {};
+    try {
+      const { auth } = await import('../config/firebase');
+      if (auth?.currentUser) {
+        const idTok = await auth.currentUser.getIdToken();
+        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+      }
+    } catch (_) {}
+    return request(`/exams/session/${encodeURIComponent(scheduleId)}${qs ? `?${qs}` : ''}`, {
+      headers: fbHeader,
+    });
+  },
   beginExamSession: (body: { attemptId?: string; scheduleId: string }) =>
     request('/exams/begin', { method: 'POST', body: JSON.stringify(body) }),
   submitExam: (body: { attemptId: string; answers: Record<string, any>; scheduleId?: string }) =>

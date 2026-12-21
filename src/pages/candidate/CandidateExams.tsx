@@ -80,7 +80,7 @@ export const CandidateExams: React.FC = () => {
     }
   });
   const [loading, setLoading] = useState(true);
-  const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string } | null>(null);
+  const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string; certificationId?: string } | null>(null);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
   const [selectedExamForGuidelines, setSelectedExamForGuidelines] = useState<any>(null);
   const [showScoreModal, setShowScoreModal] = useState<any>(null);
@@ -107,11 +107,12 @@ export const CandidateExams: React.FC = () => {
   };
 
   const handleJoinExam = (exam: any) => {
-    const examId = typeof exam === 'string' ? exam : (exam?.id || exam?.scheduleId);
+    const examId = typeof exam === 'string' ? exam : (exam?.scheduleId || exam?.id || exam?.certificationId || exam?.examId);
     const lvl = (typeof exam === 'object' && exam)
       ? (exam.level || exam.examLevel || exam.certificationLevel || 'Professional Level')
       : 'Professional Level';
-    setActiveExamSession({ id: examId, level: lvl });
+    const certId = typeof exam === 'object' && exam ? (exam.certificationId || exam.certificationCode) : undefined;
+    setActiveExamSession({ id: examId, level: lvl, certificationId: certId });
     try {
       if (!document.fullscreenElement) {
         document.documentElement.requestFullscreen().catch(() => { });
@@ -1531,6 +1532,7 @@ export const CandidateExams: React.FC = () => {
         <ExamEngineModal
           scheduleId={activeExamSession.id}
           examLevel={activeExamSession.level}
+          certificationId={activeExamSession.certificationId}
           onClose={() => setActiveExamSession(null)}
           onExamCompleted={() => {
             setActiveExamSession(null);

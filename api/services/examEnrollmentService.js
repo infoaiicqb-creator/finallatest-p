@@ -271,7 +271,16 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
   const fbStatus = getFirebaseStatus();
   if (!fbStatus.isConnected) return false;
 
-  const collections = ['payments', 'enrollments', 'examSchedules', 'results', 'certificates', 'examAttempts'];
+  const collections = [
+    'payments',
+    'enrollments',
+    'examEnrollments',
+    'examRegistrations',
+    'examSchedules',
+    'results',
+    'certificates',
+    'examAttempts',
+  ];
   const emailLower = email ? String(email).trim().toLowerCase() : '';
 
   try {
@@ -471,4 +480,58 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
   }
 
   return db.find('examEnrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));
+}
+
+function decodeFirestoreRestValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('stringValue' in val) return val.stringValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) return (val.arrayValue?.values || []).map(decodeFirestoreRestValue);
+  if ('mapValue' in val) {
+    const out = {};
+    for (const [k, v] of Object.entries(val.mapValue?.fields || {})) {
+      out[k] = decodeFirestoreRestValue(v);
+    }
+    return out;
+  }
+  return null;
+}
+
+/**
+ * Cryptographically authenticated Firestore REST read using the signed-in candidate's
+ * Firebase ID token when Firebase Admin SDK is uninitialized on serverless cold starts.
+ */
+export async function fetchExamEnrollmentViaFirebaseUserToken({ firebaseIdToken, docIds = [], uid } = {}) {
+  if (!firebaseIdToken || !docIds.length) return null;
+  const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'aiicqb';
+  const dbId = process.env.FIRESTORE_DATABASE_ID || 'defalut';
+
+  for (const rawDocId of docIds) {
+    if (!rawDocId) continue;
+    const cleanId = String(rawDocId).trim();
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/examEnrollments/${encodeURIComponent(cleanId)}`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      });
+      if (!resp.ok) continue;
+      const docJson = await resp.json();
+      if (!docJson?.fields) continue;
+      const decoded = {};
+      for (const [k, v] of Object.entries(docJson.fields)) {
+        decoded[k] = decodeFirestoreRestValue(v);
+      }
+      decoded.id = cleanId;
+      if (uid && decoded.candidateUid && decoded.candidateUid !== uid) continue;
+      if (String(decoded.paymentStatus || '').toUpperCase() === 'PAID') {
+        db.hydrateDoc('examEnrollments', cleanId, decoded);
+        return decoded;
+      }
+    } catch (_) {}
+  }
+  return null;
 }

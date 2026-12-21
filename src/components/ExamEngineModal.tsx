@@ -52,11 +52,12 @@ interface ExamEngineModalProps {
   scheduleId: string;
   examLevel?: string;
   level?: string;
+  certificationId?: string;
   onClose: () => void;
   onExamCompleted: () => void;
 }
 
-export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, examLevel, level, onClose, onExamCompleted }) => {
+export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, examLevel, level, certificationId, onClose, onExamCompleted }) => {
   const { user, candidate } = useAuth();
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -359,7 +360,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       setLoading(true);
       setAccessError(null);
       const targetExamLvl = examLevel || level;
-      const res = await api.startExamSession(scheduleId, targetExamLvl);
+      const res = await api.startExamSession(scheduleId, targetExamLvl, certificationId);
       // Ignore stale responses if StrictMode or retake triggered a newer request
       if (reqId !== sessionRequestIdRef.current) return;
       if (res && res.success) {
