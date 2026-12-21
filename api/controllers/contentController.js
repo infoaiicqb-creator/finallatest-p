@@ -17,6 +17,7 @@ export async function getSiteConfig(_req, res) {
       'candidates',
       'certificates',
       'examAttempts',
+      'examEnrollments',
       'trainingPartners',
       'certification_domains',
     ]);
@@ -30,6 +31,7 @@ export async function getSiteConfig(_req, res) {
     const candidates = db.getCollection('candidates');
     const certificates = db.getCollection('certificates');
     const attempts = db.getCollection('examAttempts');
+    const enrollments = db.getCollection('examEnrollments');
     const partners = db.find('trainingPartners', p => !p.status || p.status === 'Active' || p.status === 'Verified');
 
     const countrySet = new Set(
@@ -39,6 +41,8 @@ export async function getSiteConfig(_req, res) {
     );
 
     const passedAttempts = attempts.filter(a => a.passed === true || a.status === 'Completed' || a.examStatus === 'COMPLETED');
+    const completedEnrollments = enrollments.filter(e => String(e.examStatus || '').toUpperCase() === 'COMPLETED');
+    const realExamsCount = Math.max(attempts.length, completedEnrollments.length);
 
     res.json({
       success: true,
@@ -61,12 +65,12 @@ export async function getSiteConfig(_req, res) {
         certifiedProfessionals: certificates.length + Number(settings.baseProfessionalsCount || 0),
         registeredCandidates: candidates.length,
         countriesCount: Math.max(countrySet.size, Number(settings.baseCountriesCount || 0)),
-        activeCertifications: certs.length,
+        activeCertifications: Math.max(certs.length, Number(settings.baseCertificationsCount || 0)),
         activeDomains: domains.length,
-        examsDelivered: attempts.length + Number(settings.baseExamsCount || 0),
-        passedExamsCount: passedAttempts.length,
+        examsDelivered: realExamsCount + Number(settings.baseExamsCount || 0),
+        passedExamsCount: Math.max(passedAttempts.length, completedEnrollments.length),
         activePartners: partners.length,
-        satisfactionRate: Number(settings.satisfactionRate || 0) || null,
+        satisfactionRate: Number(settings.satisfactionRate || 0),
       },
     });
   } catch (err) {

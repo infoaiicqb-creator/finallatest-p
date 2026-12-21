@@ -64,7 +64,7 @@ export const VerifyCertificate: React.FC = () => {
   };
 
   return (
-    <div className="bg-white min-h-screen flex flex-col">
+    <div className="bg-white pb-4 sm:pb-8">
       {/* ================================================================= */}
       {/* HERO BANNER: VERIFY AIICQB CERTIFICATE                            */}
       {/* ================================================================= */}
@@ -370,25 +370,6 @@ export const VerifyCertificate: React.FC = () => {
             </div>
           </div>
         </section>
-      </div>
-
-      {/* Curved Orange & Navy Bottom Wave Accent above Footer */}
-      <div className="w-full overflow-hidden leading-none mt-auto">
-        <svg
-          viewBox="0 0 1440 68"
-          preserveAspectRatio="none"
-          className="w-full h-11 sm:h-14 md:h-16 block"
-          aria-hidden="true"
-        >
-          <path
-            d="M0,12 Q320,66 720,42 T1440,8 L1440,68 L0,68 Z"
-            fill="#F47716"
-          />
-          <path
-            d="M0,26 Q340,72 740,46 T1440,20 L1440,68 L0,68 Z"
-            fill="#072255"
-          />
-        </svg>
       </div>
 
       {/* Modal View */}

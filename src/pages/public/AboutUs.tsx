@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 
 import { api } from '../../services/api';
+import { loadResolvedSiteStats } from '../../utils/firestoreEnrollmentSync';
 
 export const AboutUs: React.FC = () => {
   const [statCounts, setStatCounts] = useState({
@@ -27,48 +28,45 @@ export const AboutUs: React.FC = () => {
     let rafId = 0;
     let active = true;
 
-    api
-      .getSiteConfig()
-      .then((res) => {
-        if (!active || !res?.success || !res.stats) return;
-        const targets = {
-          professionals: Number(res.stats.certifiedProfessionals ?? 0),
-          countries: Number(res.stats.countriesCount ?? 0),
-          certifications: Number(res.stats.activeCertifications ?? 0),
-          exams: Number(res.stats.examsDelivered ?? 0),
-          satisfaction: Number(res.stats.satisfactionRate ?? 0),
-        };
+    loadResolvedSiteStats(() => api.getSiteConfig()).then((stats) => {
+      if (!active || !stats) return;
+      const targets = {
+        professionals: Number(stats.certifiedProfessionals ?? 0),
+        countries: Number(stats.countriesCount ?? 0),
+        certifications: Number(stats.activeCertifications ?? 0),
+        exams: Number(stats.examsDelivered ?? 0),
+        satisfaction: Number(stats.satisfactionRate ?? 0),
+      };
 
-        const prefersReducedMotion =
-          typeof window !== 'undefined' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-        if (prefersReducedMotion) {
-          setStatCounts(targets);
-          return;
+      if (prefersReducedMotion) {
+        setStatCounts(targets);
+        return;
+      }
+
+      const duration = 1200;
+      const startTime = performance.now();
+
+      const tick = (now: number) => {
+        const progress = Math.min((now - startTime) / duration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        setStatCounts({
+          professionals: Math.round(targets.professionals * eased),
+          countries: Math.round(targets.countries * eased),
+          certifications: Math.round(targets.certifications * eased),
+          exams: Math.round(targets.exams * eased),
+          satisfaction: Math.round(targets.satisfaction * eased),
+        });
+        if (progress < 1) {
+          rafId = requestAnimationFrame(tick);
         }
+      };
 
-        const duration = 1200;
-        const startTime = performance.now();
-
-        const tick = (now: number) => {
-          const progress = Math.min((now - startTime) / duration, 1);
-          const eased = 1 - Math.pow(1 - progress, 3);
-          setStatCounts({
-            professionals: Math.round(targets.professionals * eased),
-            countries: Math.round(targets.countries * eased),
-            certifications: Math.round(targets.certifications * eased),
-            exams: Math.round(targets.exams * eased),
-            satisfaction: Math.round(targets.satisfaction * eased),
-          });
-          if (progress < 1) {
-            rafId = requestAnimationFrame(tick);
-          }
-        };
-
-        rafId = requestAnimationFrame(tick);
-      })
-      .catch(() => {});
+      rafId = requestAnimationFrame(tick);
+    });
 
     return () => {
       active = false;

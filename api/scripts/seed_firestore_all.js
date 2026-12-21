@@ -358,6 +358,10 @@ async function runSeed() {
     ceoName: 'Pushpak Wani',
     directorName: 'Dr. Neha Kulkarni',
     exchangeRate: 85,
+    baseProfessionalsCount: 150000,
+    baseCountriesCount: 40,
+    baseCertificationsCount: 75,
+    baseExamsCount: 100000,
     satisfactionRate: 99,
     ...generalDoc,
   };

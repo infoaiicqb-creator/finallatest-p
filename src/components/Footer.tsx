@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Mail, MapPin, ShieldCheck, Check, Layers, Laptop, Users } from 'lucide-react';
 
 export const Footer: React.FC = () => {
+  const copyrightYear = Math.max(2027, new Date().getFullYear());
   const scrollToTop = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
   };
@@ -162,7 +163,7 @@ export const Footer: React.FC = () => {
             </div>
             <div className="flex-1 min-w-0 space-y-1.5 text-[10px] text-slate-300 leading-snug">
               <p>
-                © {new Date().getFullYear()} AIICQB – AI International Certification &amp;
+                © {copyrightYear} AIICQB – AI International Certification &amp;
                 Qualification Board. All rights reserved.
               </p>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold text-white">
@@ -348,7 +349,7 @@ export const Footer: React.FC = () => {
         {/* Copyright and Links */}
         <div className="pt-6 pb-4 text-xs text-slate-400 text-center md:text-left">
           <div className="flex flex-col md:flex-row items-center justify-center md:justify-between text-xs text-center md:text-left">
-            <p className="text-center md:text-left">© {new Date().getFullYear()} AIICQB – AI International Certification & Qualification Board. All rights reserved.</p>
+            <p className="text-center md:text-left">© {copyrightYear} AIICQB – AI International Certification & Qualification Board. All rights reserved.</p>
             <div className="flex flex-wrap items-center justify-center md:justify-end gap-2 sm:gap-4 mt-3 md:mt-0 text-slate-400">
               <Link to="/terms" onClick={scrollToTop} className="hover:text-white transition-colors">
                 Terms of Service

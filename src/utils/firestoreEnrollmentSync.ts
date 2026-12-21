@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
 import { db as firestoreWebDb } from '../config/firebase';
 
 const stripUndefined = (obj: Record<string, any>) => {
@@ -185,4 +185,63 @@ export async function fetchCandidatePaymentsFromClientFirestore(uid?: string, em
     }
   } catch (_) {}
   return Array.from(results.values());
+}
+
+/**
+ * Fetches live platform statistics directly from Firestore Web SDK
+ * (`systemSettings/general`, `certifications`, `certificates`, `examEnrollments`)
+ * as a zero-hardcode fallback if the serverless backend container is cold.
+ */
+export async function fetchSiteStatsFromClientFirestore() {
+  try {
+    const [generalSnap, certsSnap, certificatesSnap, enrollmentsSnap] = await Promise.all([
+      getDoc(doc(firestoreWebDb, 'systemSettings', 'general')).catch(() => null),
+      getDocs(collection(firestoreWebDb, 'certifications')).catch(() => null),
+      getDocs(collection(firestoreWebDb, 'certificates')).catch(() => null),
+      getDocs(collection(firestoreWebDb, 'examEnrollments')).catch(() => null),
+    ]);
+    const g = generalSnap?.exists() ? generalSnap.data() || {} : {};
+    const activeCertsCount = certsSnap
+      ? certsSnap.docs.filter((d: any) => {
+          const st = d.data()?.status;
+          return !st || st === 'Active';
+        }).length
+      : 0;
+    const certificatesCount = certificatesSnap ? certificatesSnap.size : 0;
+    const completedExamsCount = enrollmentsSnap
+      ? enrollmentsSnap.docs.filter((d: any) => String(d.data()?.examStatus || '').toUpperCase() === 'COMPLETED').length
+      : 0;
+
+    return {
+      certifiedProfessionals: certificatesCount + Number(g.baseProfessionalsCount || 0),
+      countriesCount: Number(g.baseCountriesCount || 0),
+      activeCertifications: Math.max(activeCertsCount, Number(g.baseCertificationsCount || 0)),
+      examsDelivered: completedExamsCount + Number(g.baseExamsCount || 0),
+      satisfactionRate: Number(g.satisfactionRate || 0),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+export async function loadResolvedSiteStats(fetchSiteConfig: () => Promise<any>) {
+  try {
+    const res = await fetchSiteConfig().catch(() => null);
+    let stats = res?.success && res.stats ? res.stats : null;
+    if (!stats || Number(stats.satisfactionRate ?? 0) === 0 || Number(stats.examsDelivered ?? 0) === 0) {
+      const fsStats = await fetchSiteStatsFromClientFirestore();
+      if (fsStats) {
+        stats = {
+          certifiedProfessionals: Math.max(Number(stats?.certifiedProfessionals ?? 0), fsStats.certifiedProfessionals),
+          countriesCount: Math.max(Number(stats?.countriesCount ?? 0), fsStats.countriesCount),
+          activeCertifications: Math.max(Number(stats?.activeCertifications ?? 0), fsStats.activeCertifications),
+          examsDelivered: Math.max(Number(stats?.examsDelivered ?? 0), fsStats.examsDelivered),
+          satisfactionRate: Math.max(Number(stats?.satisfactionRate ?? 0), fsStats.satisfactionRate),
+        };
+      }
+    }
+    return stats;
+  } catch (_) {
+    return await fetchSiteStatsFromClientFirestore();
+  }
 }
