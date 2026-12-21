@@ -1,18 +1,29 @@
 [
   {
     "id": "general",
-    "boardName": "AI International Certification & Qualification Board (AIICQB)",
-    "supportEmail": "support@aiicqb.org",
+    "verificationEmail": "verification@aiicqb.org",
+    "supportWhatsApp": "+49 152 3456 7890",
+    "directorTitle": "Director – Certification",
+    "supportPhone": "+49 30 6543 2100",
+    "gstin": "27AABCA1234F1Z8",
     "officeAddress": "AIICQB Headquarters, Berlin, Mitte, Federal State of Berlin, Germany",
-    "portalVersion": "2026.1.0-PROD",
+    "boardName": "AI International Certification & Qualification Board (AIICQB)",
     "razorpayLiveMode": true,
+    "ceoTitle": "Chief Executive Officer (CEO)",
+    "createdAt": "2026-11-10T10:11:43.202Z",
+    "supportEmail": "support@aiicqb.org",
+    "directorName": "Dr. Neha Kulkarni",
+    "exchangeRate": 85,
     "firebaseStatus": "Configured & Online",
     "certificatePrefix": "AIICQB",
     "ceoName": "Kalik sham",
-    "ceoTitle": "Chief Executive Officer (CEO)",
-    "directorName": "Dr. Neha Kulkarni",
-    "directorTitle": "Director – Certification",
-    "createdAt": "2026-11-10T10:11:43.202Z",
-    "updatedAt": "2026-11-10T10:12:49.658Z"
+    "key": "general",
+    "portalVersion": "2026.1.0-PROD",
+    "satisfactionRate": 99,
+    "baseProfessionalsCount": 150000,
+    "baseExamsCount": 100000,
+    "baseCountriesCount": 40,
+    "baseCertificationsCount": 75,
+    "updatedAt": "2026-12-21T05:18:24.934Z"
   }
 ]

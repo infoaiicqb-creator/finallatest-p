@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
 import { db as firestoreWebDb } from '../config/firebase';
 
 const stripUndefined = (obj: Record<string, any>) => {
@@ -188,19 +188,16 @@ export async function fetchCandidatePaymentsFromClientFirestore(uid?: string, em
 }
 
 /**
- * Fetches live platform statistics directly from Firestore Web SDK
- * (`systemSettings/general`, `certifications`, `certificates`, `examEnrollments`)
- * as a zero-hardcode fallback if the serverless backend container is cold.
+ * Fetches public live certification & certificate counts directly from Firestore Web SDK
+ * (`certifications`, `certificates` — both allow public read in firestore.rules)
+ * without querying protected collections (`systemSettings`, `examEnrollments`).
  */
 export async function fetchSiteStatsFromClientFirestore() {
   try {
-    const [generalSnap, certsSnap, certificatesSnap, enrollmentsSnap] = await Promise.all([
-      getDoc(doc(firestoreWebDb, 'systemSettings', 'general')).catch(() => null),
+    const [certsSnap, certificatesSnap] = await Promise.all([
       getDocs(collection(firestoreWebDb, 'certifications')).catch(() => null),
       getDocs(collection(firestoreWebDb, 'certificates')).catch(() => null),
-      getDocs(collection(firestoreWebDb, 'examEnrollments')).catch(() => null),
     ]);
-    const g = generalSnap?.exists() ? generalSnap.data() || {} : {};
     const activeCertsCount = certsSnap
       ? certsSnap.docs.filter((d: any) => {
           const st = d.data()?.status;
@@ -208,16 +205,13 @@ export async function fetchSiteStatsFromClientFirestore() {
         }).length
       : 0;
     const certificatesCount = certificatesSnap ? certificatesSnap.size : 0;
-    const completedExamsCount = enrollmentsSnap
-      ? enrollmentsSnap.docs.filter((d: any) => String(d.data()?.examStatus || '').toUpperCase() === 'COMPLETED').length
-      : 0;
 
     return {
-      certifiedProfessionals: certificatesCount + Number(g.baseProfessionalsCount || 0),
-      countriesCount: Number(g.baseCountriesCount || 0),
-      activeCertifications: Math.max(activeCertsCount, Number(g.baseCertificationsCount || 0)),
-      examsDelivered: completedExamsCount + Number(g.baseExamsCount || 0),
-      satisfactionRate: Number(g.satisfactionRate || 0),
+      certifiedProfessionals: certificatesCount,
+      countriesCount: 0,
+      activeCertifications: activeCertsCount,
+      examsDelivered: 0,
+      satisfactionRate: 0,
     };
   } catch (_) {
     return null;
