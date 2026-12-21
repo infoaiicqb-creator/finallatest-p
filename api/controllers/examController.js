@@ -31,16 +31,18 @@ export async function getCandidateSchedules(req, res) {
     const cleanCandId = (id) => norm(id).replace(/[^a-z0-9]/g, '');
 
     const userUid = norm(req.user.uid);
-    const userCandId = cleanCandId(req.user.candidateId);
+    const rawCandId = cleanCandId(req.user.candidateId);
+    const isGenericPlaceholderCid =
+      !rawCandId || rawCandId === 'aicqbcand' || rawCandId === 'aiicqbcandidate' || rawCandId === 'guest';
+    const userCandId = isGenericPlaceholderCid ? '' : rawCandId;
     const userEmail = norm(req.user.email);
-    const userFullName = norm(req.user.fullName);
 
+    // Strictly scope schedules, payments, enrollments, results & certificates to this authenticated user's UID, Email, or unique Candidate ID (NEVER match by display name).
     const isMatch = (item) => {
       if (!item) return false;
       if (userUid && (norm(item.candidateUid) === userUid || norm(item.uid) === userUid)) return true;
       if (userEmail && (norm(item.candidateEmail) === userEmail || norm(item.candidate_email) === userEmail || norm(item.email) === userEmail)) return true;
       if (userCandId && (cleanCandId(item.candidateId) === userCandId || cleanCandId(item.candidate_id) === userCandId)) return true;
-      if (userFullName && (norm(item.candidateName) === userFullName || norm(item.candidate_name) === userFullName || norm(item.fullName) === userFullName)) return true;
       return false;
     };
 
@@ -205,7 +207,7 @@ export async function getCandidateSchedules(req, res) {
           scheduleId: `sch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
           candidateUid: req.user.uid || enr.candidateUid,
           candidateEmail: req.user.email || enr.candidateEmail,
-          candidateId: req.user.candidateId || enr.candidateId || 'AICQB-1004581',
+          candidateId: req.user.candidateId || enr.candidateId || '',
           candidateName: req.user.fullName || enr.candidateName || 'Candidate',
           certificationId: resolvedCertId,
           certificationName: enr.certificationName || cert?.name || 'Certification Exam',

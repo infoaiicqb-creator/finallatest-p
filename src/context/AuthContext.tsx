@@ -465,6 +465,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             { merge: true }
           ).catch(() => { });
 
+          clearCandidateStorage();
+          clearApiCache();
           markSessionStarted();
           setSessionReplacedNotice(null);
           setSessionId(finalSessionId);
@@ -473,8 +475,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setCandidate(synced.candidate || null);
           localStorage.setItem('aicqb_user', JSON.stringify(synced.user));
           if (synced.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(synced.candidate));
-          clearCandidateStorage();
-          clearApiCache();
           return synced;
         }
       } catch (syncErr: any) {
@@ -548,6 +548,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         { merge: true }
       ).catch(() => { });
 
+      clearCandidateStorage();
+      clearApiCache();
       const token = await userCredential.user.getIdToken();
       markSessionStarted();
       setSessionReplacedNotice(null);
@@ -558,8 +560,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('aicqb_user', JSON.stringify(finalUser));
       localStorage.setItem('aicqb_candidate', JSON.stringify(finalCand));
 
-      clearCandidateStorage();
-      clearApiCache();
       return { success: true, token, sessionId, user: finalUser, candidate: finalCand };
     } catch (fbErr: any) {
       if (fbErr.code === 'auth/user-not-found' || fbErr.code === 'auth/wrong-password' || fbErr.code === 'auth/invalid-credential') {
@@ -594,6 +594,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ) {
           auth.signOut().catch(() => { });
         }
+        clearCandidateStorage();
+        clearApiCache();
         markSessionStarted();
         setSessionReplacedNotice(null);
         setSessionId(assignedSessionId);
@@ -602,8 +604,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCandidate(data.candidate);
         localStorage.setItem('aicqb_user', JSON.stringify(data.user));
         if (data.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(data.candidate));
-        clearCandidateStorage();
-        clearApiCache();
         return data;
       }
       return data;
@@ -719,7 +719,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profileCompletion: 0,
       emailVerified: firebaseUser.emailVerified,
       rewardPoints: 0,
-      activeCertificationsCount: formData.selectedCertificationId ? 1 : 0,
+      activeCertificationsCount: 0,
       upcomingExamsCount: 0,
       certificatesEarnedCount: 0,
       coursesInProgressCount: 0,
@@ -748,7 +748,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ).catch(() => null);
     const persistentToken = regRes?.token || token;
 
-    // Step 6: Set persistent 30-day user session
+    // Step 6: Clear any previous candidate's cached portal data BEFORE establishing the new user session
+    clearCandidateStorage();
+    clearApiCache();
     setRememberMePreference(true);
     markSessionStarted();
     setSessionReplacedNotice(null);
@@ -759,8 +761,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('aicqb_user', JSON.stringify(newUser));
     localStorage.setItem('aicqb_candidate', JSON.stringify(newCand));
 
-    clearCandidateStorage();
-    clearApiCache();
     return { success: true, token: persistentToken, sessionId: finalSessionId, user: newUser, candidate: newCand, firebaseUid };
   };
 
@@ -984,6 +984,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         coursesInProgressCount: 0,
       };
 
+      clearCandidateStorage();
+      clearApiCache();
       markSessionStarted();
       setSessionReplacedNotice(null);
       setSessionId(assignedSessionId);
@@ -994,8 +996,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCandidate(finalCand);
       localStorage.setItem('aicqb_user', JSON.stringify(finalUser));
       localStorage.setItem('aicqb_candidate', JSON.stringify(finalCand));
-      clearCandidateStorage();
-      clearApiCache();
 
       return {
         success: true,
