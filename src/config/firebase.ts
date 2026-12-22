@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getAuth, Auth } from 'firebase/auth';
+import { getAuth, Auth, setPersistence, browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
 import { getFirestore, Firestore } from 'firebase/firestore';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
@@ -24,6 +24,16 @@ export const app: FirebaseApp = !getApps().length ? initializeApp(firebaseConfig
 
 // Firebase Core Services
 export const auth: Auth = getAuth(app);
+if (typeof window !== 'undefined') {
+  const remember = (() => {
+    try {
+      return localStorage.getItem('aicqb_remember_me') !== 'false';
+    } catch (_) {
+      return true;
+    }
+  })();
+  setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
+}
 const databaseId = ((import.meta as any)?.env?.VITE_FIRESTORE_DATABASE_ID) || 'defalut';
 export const db: Firestore = getFirestore(app, databaseId);
 export const storage: FirebaseStorage = getStorage(app);

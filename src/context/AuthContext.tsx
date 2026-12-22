@@ -153,8 +153,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return readStoredObject<CandidateProfile>('aicqb_candidate');
   });
   const [loading, setLoading] = useState<boolean>(() => {
-    // Only true if token exists but no valid cached user profile in storage
-    return !!getAuthToken() && !readStoredObject<User>('aicqb_user');
+    // Wait until stored session or Firebase Auth initialization completes before allowing route guards to redirect
+    if (getAuthToken() && !readStoredObject<User>('aicqb_user')) return true;
+    return typeof (auth as any)?.authStateReady === 'function' && !readStoredObject<User>('aicqb_user');
   });
   const [sessionReplacedNotice, setSessionReplacedNotice] = useState<SessionReplacedNotice | null>(null);
 
@@ -393,13 +394,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.addEventListener('aicqb:session-invalidated', onSessionInvalidated);
     maybeProactiveRefresh();
 
-    // Fast session restoration via Firebase authStateReady ONLY when active token is a matching Firebase token
-    if (typeof (auth as any).authStateReady === 'function') {
-      (auth as any).authStateReady().then(() => {
-        if (!isMounted) return;
-        const currentFbUser = auth.currentUser;
-        const existingToken = getAuthToken();
-        if (!currentFbUser || !existingToken) return;
+    // Wait for Firebase Auth persistence restoration on mount before confirming unauthenticated state
+    let initialRefreshFired = false;
+    const initReadyPromise =
+      typeof (auth as any).authStateReady === 'function'
+        ? (auth as any).authStateReady().catch(() => {})
+        : Promise.resolve();
+
+    initReadyPromise.then(async () => {
+      if (!isMounted || isAuthenticatingRef.current) return;
+      const currentFbUser = auth.currentUser;
+      const existingToken = getAuthToken();
+
+      if (currentFbUser && existingToken) {
         try {
           const cachedUserRaw = localStorage.getItem('aicqb_user');
           const cachedUser = cachedUserRaw ? JSON.parse(cachedUserRaw) : null;
@@ -407,7 +414,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             cachedUser?.email &&
             currentFbUser.email &&
             cachedUser.email.toLowerCase() === currentFbUser.email.toLowerCase();
-          // Decode JWT payload safely to check if existingToken is a Firebase ID token (never overwrite Express JWT!)
           const parts = existingToken.split('.');
           let isFbToken = false;
           if (parts.length === 3) {
@@ -415,23 +421,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             isFbToken = Boolean(payload?.iss?.includes('securetoken.google.com') || payload?.firebase);
           }
           if (sameEmail && isFbToken) {
-            currentFbUser.getIdToken().then((tok) => {
-              if (tok && isMounted && getAuthToken()) setAuthToken(tok);
-            }).catch(() => { });
+            const tok = await currentFbUser.getIdToken().catch(() => '');
+            if (tok && isMounted && getAuthToken()) setAuthToken(tok);
           }
         } catch (_) { }
-      }).catch(() => { });
-    }
+      } else if (currentFbUser && !existingToken && currentFbUser.email) {
+        // Restore backend session automatically if Firebase Auth remained signed in across browser restart
+        await performSilentTokenRefresh().catch(() => {});
+      }
 
-    // Subscribe to Firebase auth persistence across browser refreshes
-    let initialRefreshFired = false;
+      if (isMounted && !getAuthToken() && !currentFbUser) {
+        setLoading(false);
+      }
+    });
+
+    // Subscribe to Firebase auth persistence across browser refreshes as primary Firebase listener
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!isMounted || isAuthenticatingRef.current) return;
       if (fbUser) {
         const existingLocalToken = getAuthToken();
         if (existingLocalToken && initialRefreshFired) {
-          // Only refresh on subsequent Firebase auth state changes, avoiding duplicate mount call
           refreshUser(true);
+        } else if (!existingLocalToken && fbUser.email) {
+          await performSilentTokenRefresh().catch(() => {});
+          if (isMounted) setLoading(false);
         }
       } else {
         const localToken = getAuthToken();
@@ -476,18 +489,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const userDocRef = doc(db, 'users', String(activeUid));
     const deletedDocRef = doc(db, 'deletedAccounts', String(activeUid));
 
+    let userDocSeenExisting = false;
     const unsubUser = onSnapshot(
       userDocRef,
       (snap) => {
-        if (!getAuthToken()) return;
+        if (!getAuthToken() || isAuthenticatingRef.current) return;
         const sinceStartMs = Date.now() - (sessionStartedAtRef.current || 0);
         if (!snap.exists()) {
-          // Only trigger immediate deletion logout if a pre-existing user doc disappears outside initial creation window
-          if (sinceStartMs > 5000 && sessionStartedAtRef.current > 0) {
+          // Only trigger immediate deletion logout when a previously observed user doc actually disappears
+          if (userDocSeenExisting && sinceStartMs > 5000 && sessionStartedAtRef.current > 0) {
             handleSessionReplacedLocally(undefined, undefined, 'account_deactivated');
           }
           return;
         }
+        userDocSeenExisting = true;
         const data = snap.data() as any;
         const stLower = String(data?.status || data?.accountStatus || '').toLowerCase();
         if (['deleted', 'suspended', 'deactivated', 'inactive', 'disabled'].includes(stLower)) {
@@ -552,47 +567,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const nowIso = new Date().toISOString();
 
       // Primary: sync Firebase login directly with backend DB for a long-lived 30-day session
-      try {
-        const synced = await api.syncFirebaseSession({
-          idToken: fbIdToken,
-          email,
-          fullName: userCredential.user.displayName || '',
-          deviceId,
-          deviceInfo,
-          rememberMe,
-          forceLogoutOtherDevice: true,
-          sessionId: clientSessionId,
-        });
-        if (synced && synced.success && synced.token) {
-          const finalSessionId = synced.sessionId || clientSessionId;
-          // Mirror active session to Firestore asynchronously so real-time listeners on other devices fire immediately
-          setDoc(
-            doc(db, 'users', userCredential.user.uid),
-            {
-              ...(synced.user || {}),
-              activeSessionId: finalSessionId,
-              activeDeviceId: deviceId,
-              activeDeviceInfo: deviceInfo,
-              activeSessionAt: nowIso,
-              lastLoginAt: nowIso,
-            },
-            { merge: true }
-          ).catch(() => { });
-
-          clearCandidateStorage();
-          clearApiCache();
-          markSessionStarted();
-          setSessionReplacedNotice(null);
-          setSessionId(finalSessionId);
-          setAuthToken(synced.token);
-          setUser(synced.user);
-          setCandidate(synced.candidate || null);
-          localStorage.setItem('aicqb_user', JSON.stringify(synced.user));
-          if (synced.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(synced.candidate));
-          return synced;
+      let lastSyncErr: any = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const synced = await api.syncFirebaseSession({
+            idToken: fbIdToken,
+            email,
+            fullName: userCredential.user.displayName || '',
+            deviceId,
+            deviceInfo,
+            rememberMe,
+            forceLogoutOtherDevice: true,
+            sessionId: clientSessionId,
+          });
+          if (synced && synced.success && synced.token) {
+            const finalSessionId = synced.sessionId || clientSessionId;
+            clearCandidateStorage();
+            clearApiCache();
+            markSessionStarted();
+            setSessionReplacedNotice(null);
+            setSessionId(finalSessionId);
+            setAuthToken(synced.token);
+            setUser(synced.user);
+            setCandidate(synced.candidate || null);
+            localStorage.setItem('aicqb_user', JSON.stringify(synced.user));
+            if (synced.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(synced.candidate));
+            return synced;
+          }
+        } catch (syncErr: any) {
+          if (syncErr?.code === 'ACCOUNT_DEACTIVATED') {
+            throw syncErr;
+          }
+          lastSyncErr = syncErr;
+          console.warn(`[syncFirebaseSession attempt ${attempt + 1}]`, syncErr?.message);
         }
-      } catch (syncErr: any) {
-        console.warn('[syncFirebaseSession] fallback to client Firestore session:', syncErr?.message);
+      }
+      if (lastSyncErr && !navigator.onLine) {
+        console.warn('[syncFirebaseSession] offline fallback to client Firestore session');
       }
 
       const cleanEmailLower = email.trim().toLowerCase();
