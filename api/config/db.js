@@ -33,6 +33,92 @@ const cache = {};
 const cacheMtime = {};
 const firestoreHydratedAt = {};
 const inFlightHydrations = new Map();
+const pendingLocalMutations = {};
+
+const CATALOG_COLLECTIONS = new Set([
+  'certifications',
+  'certification_domains',
+  'certification_levels',
+  'examLevels',
+  'exams',
+  'questions',
+  'systemSettings',
+  'announcements',
+  'faqs',
+  'events',
+  'careers',
+  'resources',
+  'learningMaterials',
+  'pricingPlans',
+  'memberships',
+  'trainingPartners',
+  'blogPosts',
+  'syllabi',
+]);
+
+function trackLocalMutation(name, id, op, doc = null) {
+  if (!name || !id) return;
+  if (!pendingLocalMutations[name]) pendingLocalMutations[name] = new Map();
+  pendingLocalMutations[name].set(String(id), {
+    op,
+    doc,
+    mutatedAt: Date.now(),
+    expiresAt: Date.now() + 20000,
+  });
+  // Refresh local hydration freshness when local mutations occur via this container
+  firestoreHydratedAt[name] = Date.now();
+}
+
+function mergeHydratedWithLocalMutations(name, remoteDocs) {
+  const localList = loadCollection(name);
+  const deletedList = name === 'users' || name === 'candidates' ? loadCollection('deletedAccounts') : [];
+  const deletedUids = new Set(deletedList.map(d => String(d?.uid || d?.id || '')).filter(Boolean));
+
+  const byId = new Map();
+  for (const r of remoteDocs) {
+    if (!r || !r.id) continue;
+    byId.set(String(r.id), r);
+  }
+
+  // Union-merge local documents so seeded records (e.g. Super Admin) & in-flight local exam/enrollment records
+  // NEVER disappear if Firestore returns a partial or slightly lagging snapshot.
+  for (const localDoc of localList) {
+    if (!localDoc || !localDoc.id) continue;
+    const key = String(localDoc.id);
+    if ((name === 'users' || name === 'candidates') && deletedUids.has(String(localDoc.uid || localDoc.id))) {
+      continue;
+    }
+    const remoteDoc = byId.get(key);
+    if (!remoteDoc) {
+      byId.set(key, localDoc);
+    } else {
+      const lTime = localDoc.updatedAt ? new Date(localDoc.updatedAt).getTime() : 0;
+      const rTime = remoteDoc.updatedAt ? new Date(remoteDoc.updatedAt).getTime() : 0;
+      if (lTime > rTime + 500) {
+        byId.set(key, localDoc);
+      }
+    }
+  }
+
+  // Explicitly re-apply any recent pending/in-flight local mutations (including deletes)
+  const mutMap = pendingLocalMutations[name];
+  if (mutMap && mutMap.size > 0) {
+    const now = Date.now();
+    for (const [idKey, mut] of mutMap.entries()) {
+      if (mut.expiresAt < now) {
+        mutMap.delete(idKey);
+        continue;
+      }
+      if (mut.op === 'delete') {
+        byId.delete(idKey);
+      } else if (mut.doc) {
+        byId.set(idKey, mut.doc);
+      }
+    }
+  }
+
+  return Array.from(byId.values());
+}
 
 export const ALL_DB_COLLECTIONS = [
   'users',
@@ -163,7 +249,7 @@ export const db = {
       ...data,
       updatedAt: new Date().toISOString(),
     });
-    // Real-time asynchronous Firebase Firestore mirror
+    trackLocalMutation(name, docData.id, 'upsert', docData);
     syncDocToFirestore(name, docData.id, docData).catch(() => {});
     return docData;
   },
@@ -211,7 +297,7 @@ export const db = {
     };
     list.push(docData);
     saveCollection(name, list);
-    // Real-time asynchronous Firebase Firestore mirror
+    trackLocalMutation(name, docData.id, 'upsert', docData);
     syncDocToFirestore(name, docData.id, docData).catch(() => {});
     return docData;
   },
@@ -287,7 +373,7 @@ export const db = {
         updatedAt: new Date().toISOString(),
       };
       saveCollection(name, list);
-      // Real-time asynchronous Firebase Firestore mirror
+      trackLocalMutation(name, list[index].id || id, 'upsert', list[index]);
       syncDocToFirestore(name, list[index].id || id, list[index]).catch(() => {});
       return list[index];
     }
@@ -299,24 +385,31 @@ export const db = {
     const target = list.find(item => item.id === id || item._id === id || item.uid === id || item.candidateId === id);
     const filtered = list.filter(item => item.id !== id && item._id !== id && item.uid !== id && item.candidateId !== id);
     saveCollection(name, filtered);
-    // Real-time asynchronous Firebase Firestore mirror
     const targetId = target?.id || id;
+    trackLocalMutation(name, targetId, 'delete');
     deleteDocFromFirestore(name, targetId).catch(() => {});
     return true;
   },
 
   /**
    * Hydrate a collection directly from Firebase Firestore (single source of truth).
-   * In-flight deduplication and short TTL prevent redundant round-trips while keeping
-   * Vercel containers and local runs strictly synchronized with Firestore.
+   * In-flight deduplication and collection-aware TTL prevent redundant round-trips while keeping
+   * Vercel containers and local runs strictly synchronized without dropping recent local writes.
    */
-  async hydrateCollection(name, { force = false, maxAgeMs = 15000, strict = false } = {}) {
+  async hydrateCollection(name, { force = false, maxAgeMs, strict = false } = {}) {
     const fbStatus = getFirebaseStatus();
     if (!fbStatus.isConnected) return loadCollection(name);
 
+    const resolvedMaxAge =
+      maxAgeMs !== undefined
+        ? maxAgeMs
+        : CATALOG_COLLECTIONS.has(name)
+          ? 120000
+          : 30000;
+
     const now = Date.now();
     const lastSync = firestoreHydratedAt[name] || 0;
-    if (!force && lastSync && now - lastSync < maxAgeMs && Array.isArray(cache[name])) {
+    if (!force && lastSync && now - lastSync < resolvedMaxAge && Array.isArray(cache[name])) {
       return cache[name];
     }
 
@@ -326,13 +419,13 @@ export const db = {
 
     const promise = (async () => {
       try {
-        const docs = await fetchCollectionFromFirestore(name, null, { strict, timeoutMs: 9000 });
+        const docs = await fetchCollectionFromFirestore(name, null, { strict, timeoutMs: 7000 });
         if (Array.isArray(docs)) {
-          // Strip internal Firestore mirror marker before caching cleanly
           const cleaned = docs.map(({ syncedToFirestoreAt, ...rest }) => rest);
-          saveCollection(name, cleaned);
+          const merged = mergeHydratedWithLocalMutations(name, cleaned);
+          saveCollection(name, merged);
           firestoreHydratedAt[name] = Date.now();
-          return cleaned;
+          return merged;
         }
         return loadCollection(name);
       } catch (err) {

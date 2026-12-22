@@ -81,6 +81,15 @@ export const CandidateExams: React.FC = () => {
       return [];
     }
   });
+  const [attemptHistory, setAttemptHistory] = useState<any[]>(() => {
+    try {
+      const raw = localStorage.getItem('aicqb_my_attempts');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  });
   const [loading, setLoading] = useState(true);
   const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string; certificationId?: string } | null>(null);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
@@ -274,6 +283,60 @@ export const CandidateExams: React.FC = () => {
           }
         }
 
+        // Ensure every paid/in-progress/exhausted examEnrollment from server response is projected cleanly without ever disappearing
+        const serverEes = Array.isArray((res as any).examEnrollments) ? (res as any).examEnrollments : [];
+        for (const ee of serverEes) {
+          const pSt = String(ee?.paymentStatus || '').toUpperCase();
+          const eSt = String(ee?.examStatus || '').toUpperCase();
+          const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
+          const isPassDone = eSt === 'COMPLETED' && ee?.result?.passed !== false;
+          if (isPassDone) continue;
+          if (['FAILED', 'PAYMENT_FAILED', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED'].includes(pSt)) continue;
+          if (pSt !== 'PAID' && !['PAID', 'ENROLLED', 'IN_PROGRESS', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt)) continue;
+
+          const eeLvl = normalizeLevelKey(ee.examLevel || ee.certificationLevel);
+          const alreadyInUpcoming = mergedUpcoming.some(
+            (u) =>
+              u.examId === ee.examId ||
+              ((u.certificationId === ee.certificationId || (ee.certificationCode && normCode(u.certificationCode) === normCode(ee.certificationCode))) &&
+                normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === eeLvl)
+          );
+          const alreadyDone = cleanCompleted.some(
+            (c) =>
+              c.examId === ee.examId ||
+              ((c.certificationId === ee.certificationId || (ee.certificationCode && normCode(c.certificationCode) === normCode(ee.certificationCode))) &&
+                normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === eeLvl)
+          );
+          if (!alreadyInUpcoming && !alreadyDone) {
+            const isExh = eSt === 'FAILED_MAX_ATTEMPTS' || eSt === 'EXHAUSTED' || enrSt === 'FAILED_MAX_ATTEMPTS' || ee.attemptsRemaining === 0;
+            mergedUpcoming.push({
+              id: ee.scheduleId || `sch_${ee.id}`,
+              scheduleId: ee.scheduleId || `sch_${ee.id}`,
+              examId: ee.examId,
+              examName: ee.examName,
+              examCode: ee.examCode,
+              certificationId: ee.certificationId,
+              certificationName: ee.examName,
+              certificationCode: ee.certificationCode,
+              level: ee.examLevel,
+              examLevel: ee.examLevel,
+              certificationLevel: ee.examLevel,
+              durationMinutes: ee.examDuration || 90,
+              passingPercentage: ee.passingPercentage || 70,
+              paymentStatus: 'PAID',
+              enrollmentStatus: isExh ? 'FAILED_MAX_ATTEMPTS' : (ee.enrollmentStatus || 'ACTIVE'),
+              examStatus: isExh ? 'Failed – Maximum Attempts Reached' : (ee.examStatus || 'ENROLLED'),
+              reEnrollRequired: isExh,
+              attemptsCompleted: ee.attemptsCompleted ?? (isExh ? 3 : 0),
+              attemptsRemaining: isExh ? 0 : (ee.attemptsRemaining ?? 3),
+              totalAttemptsAllowed: ee.totalAttemptsAllowed ?? 3,
+              attemptCycle: ee.attemptCycle ?? 1,
+              scheduledTime: 'Available Now • Online Proctored',
+              purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
+            });
+          }
+        }
+
         // If backend returned empty upcoming (e.g. cold serverless container without Admin SDK env), read directly from Client Firestore
         if (mergedUpcoming.length === 0 && (user?.uid || user?.email)) {
           const fsEnrollments = await fetchCandidateEnrollmentsFromClientFirestore(
@@ -284,7 +347,7 @@ export const CandidateExams: React.FC = () => {
           const activePaid = fsEnrollments.filter((ee: any) => {
             const pSt = String(ee?.paymentStatus || '').toUpperCase();
             const eSt = String(ee?.examStatus || '').toUpperCase();
-            return (pSt === 'PAID' || pSt === 'SUCCESS') && eSt !== 'COMPLETED';
+            return (pSt === 'PAID' || pSt === 'SUCCESS') && !(eSt === 'COMPLETED' && ee?.result?.passed !== false);
           });
           for (const ee of activePaid) {
             const alreadyDone = cleanCompleted.some(
@@ -294,6 +357,7 @@ export const CandidateExams: React.FC = () => {
                   normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === normalizeLevelKey(ee.examLevel))
             );
             if (!alreadyDone) {
+              const isExh = ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(ee?.examStatus || '').toUpperCase()) || ee?.attemptsRemaining === 0;
               mergedUpcoming.push({
                 id: ee.scheduleId || `sch_${ee.id}`,
                 scheduleId: ee.scheduleId || `sch_${ee.id}`,
@@ -309,8 +373,12 @@ export const CandidateExams: React.FC = () => {
                 durationMinutes: ee.examDuration || 90,
                 passingPercentage: ee.passingPercentage || 70,
                 paymentStatus: 'PAID',
-                enrollmentStatus: ee.enrollmentStatus || 'ACTIVE',
-                examStatus: ee.examStatus || 'ENROLLED',
+                enrollmentStatus: isExh ? 'FAILED_MAX_ATTEMPTS' : (ee.enrollmentStatus || 'ACTIVE'),
+                examStatus: isExh ? 'Failed – Maximum Attempts Reached' : (ee.examStatus || 'ENROLLED'),
+                reEnrollRequired: isExh,
+                attemptsCompleted: ee.attemptsCompleted ?? (isExh ? 3 : 0),
+                attemptsRemaining: isExh ? 0 : (ee.attemptsRemaining ?? 3),
+                totalAttemptsAllowed: ee.totalAttemptsAllowed ?? 3,
                 scheduledTime: 'Available Now • Online Proctored',
                 purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
               });
@@ -318,13 +386,21 @@ export const CandidateExams: React.FC = () => {
           }
         }
 
+        const completedAttHistory = Array.isArray((res as any).attempts)
+          ? (res as any).attempts
+              .filter((a: any) => a && (a.status === 'completed' || a.submitted === true))
+              .sort((a: any, b: any) => new Date(b.submittedAt || b.createdAt || 0).getTime() - new Date(a.submittedAt || a.createdAt || 0).getTime())
+          : [];
+
         // Trust server truth directly so completed exams are NEVER re-injected from stale localStorage
         setUpcoming(mergedUpcoming);
         setCompleted(cleanCompleted);
+        setAttemptHistory(completedAttHistory);
         try {
           localStorage.setItem('aicqb_my_upcoming', JSON.stringify(mergedUpcoming));
           localStorage.setItem('aicqb_my_schedules', JSON.stringify(mergedUpcoming));
           localStorage.setItem('aicqb_my_completed', JSON.stringify(cleanCompleted));
+          localStorage.setItem('aicqb_my_attempts', JSON.stringify(completedAttHistory));
         } catch (_) { }
       } else {
         // Retain previous in-memory state on transient error; never wipe loaded schedules
@@ -1263,6 +1339,42 @@ export const CandidateExams: React.FC = () => {
               <p className="text-xs text-gray-500 max-w-sm mx-auto">
                 Once you finish and pass your scheduled proctored exams, your score report and official verified certificate will appear here.
               </p>
+            </div>
+          )}
+
+          {/* Preserved Examination Attempt History (Passed & Failed Attempts Never Disappear) */}
+          {attemptHistory.length > 0 && (
+            <div className="pt-4 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                Examination Attempt History ({attemptHistory.length})
+              </h3>
+              <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden shadow-2xs">
+                {attemptHistory.map((att: any) => {
+                  const isPass = Boolean(att.passed);
+                  return (
+                    <div key={att.id || att.attemptId} className="p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#10264B] truncate">
+                          {att.certificationName} ({att.levelName || att.examLevel || 'Standard'})
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          Cycle {att.attemptCycle || 1} • Attempt {att.attemptNumber || 1} of {att.allowedAttempts || 3} •{' '}
+                          {att.submittedAt ? new Date(att.submittedAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Submitted'}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                          isPass
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        {isPass ? `Passed (${att.percentage ?? att.score ?? 0}%)` : `Failed (${att.percentage ?? att.score ?? 0}%)`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

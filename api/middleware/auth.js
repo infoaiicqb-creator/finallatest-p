@@ -20,6 +20,15 @@ const verifiedTokenCache = new Map();
 const TOKEN_CACHE_MAX = 500;
 const TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
 
+// Short-lived per-UID cache for auth/session state (avoids redundant Firestore reads on concurrent bursts while preserving instant local invalidation)
+const authUserStateCache = new Map();
+const AUTH_STATE_TTL_MS = 3000;
+
+export function invalidateAuthUserCache(uid) {
+  if (!uid) return;
+  authUserStateCache.delete(String(uid));
+}
+
 const GOOGLE_X509_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 let googleCertsCache = { certs: null, expiresAt: 0 };
@@ -208,13 +217,28 @@ export async function authenticate(req, res, next) {
 
     const uidForLookup = decoded.uid || decoded.id;
     const emailLowerForLookup = (decoded.email || '').toLowerCase().trim();
+    const cacheKeyUid = uidForLookup ? String(uidForLookup) : emailLowerForLookup;
+    const cachedAuthState = cacheKeyUid ? authUserStateCache.get(cacheKeyUid) : null;
+    const useCachedFs = Boolean(cachedAuthState && cachedAuthState.expiresAt > Date.now());
 
-    // Check explicit deleted-account tombstones (local + Firestore) before resolving user
-    await db.hydrateCollections(['deletedAccounts']);
-    const deletedRecord = db.findOne(
+    // Fast path: check in-memory deletedAccounts without scanning full Firestore collection on every request
+    let deletedRecord = db.findOne(
       'deletedAccounts',
       d => d && ((uidForLookup && (d.uid === uidForLookup || d.id === uidForLookup)) || (emailLowerForLookup && d.email === emailLowerForLookup && d.uid === uidForLookup))
     );
+    const fsDb = getFirestore();
+    if (!deletedRecord && !useCachedFs && fsDb && uidForLookup && process.env.VERCEL) {
+      try {
+        const delSnap = await Promise.race([
+          fsDb.collection('deletedAccounts').doc(String(uidForLookup)).get(),
+          new Promise((resolve) => setTimeout(() => resolve(null), 400)),
+        ]);
+        if (delSnap && delSnap.exists) {
+          deletedRecord = { id: delSnap.id, ...delSnap.data() };
+          db.hydrateDoc('deletedAccounts', deletedRecord.id, deletedRecord);
+        }
+      } catch (_) {}
+    }
     if (deletedRecord) {
       return res.status(403).json({
         success: false,
@@ -223,20 +247,26 @@ export async function authenticate(req, res, next) {
       });
     }
 
-    // Refresh user role, status & candidateId from local db or Firestore (always get latest activeSessionId & status on critical requests)
+    // Refresh user role, status & candidateId from local db or cached Firestore lookup
     let userDoc = await resolveUserFromDbOrFirestore(decoded);
-    const fsDb = getFirestore();
-    if (fsDb && (uidForLookup || userDoc?.uid)) {
+    if (fsDb && !useCachedFs && (uidForLookup || userDoc?.uid)) {
       try {
         const targetFsUid = String(userDoc?.uid || uidForLookup);
         const snap = await Promise.race([
           fsDb.collection('users').doc(targetFsUid).get(),
-          new Promise((resolve) => setTimeout(() => resolve(null), 500)),
+          new Promise((resolve) => setTimeout(() => resolve(null), 450)),
         ]);
         if (snap && snap.exists) {
           const fsData = snap.data() || {};
-          userDoc = { ...(userDoc || {}), id: snap.id, ...fsData };
-          db.hydrateDoc('users', userDoc.id || userDoc.uid || targetFsUid, userDoc);
+          const localTime = userDoc?.updatedAt ? new Date(userDoc.updatedAt).getTime() : 0;
+          const remoteTime = fsData.updatedAt ? new Date(fsData.updatedAt).getTime() : 0;
+          if (!userDoc || remoteTime >= localTime) {
+            userDoc = { ...(userDoc || {}), id: snap.id, ...fsData };
+            db.hydrateDoc('users', userDoc.id || userDoc.uid || targetFsUid, userDoc);
+          }
+        }
+        if (cacheKeyUid) {
+          authUserStateCache.set(cacheKeyUid, { expiresAt: Date.now() + AUTH_STATE_TTL_MS });
         }
       } catch (_) {}
     }

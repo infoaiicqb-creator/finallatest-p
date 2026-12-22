@@ -6,6 +6,7 @@ import {
   upsertExamEnrollment,
   upsertExamEnrollmentAtomic,
   hydrateCandidateStateFromFirestore,
+  invalidateCandidateHydration,
   getCandidateExamEnrollments,
   fetchExamEnrollmentViaFirebaseUserToken,
   matchesCandidateEnrollment,
@@ -180,10 +181,12 @@ export async function getCandidateSchedules(req, res) {
       }
     }
 
-    // 2. Fetch candidate's enrollments from payments/courses taken
-    const enrollments = db.find('enrollments', e => isMatch(e));
-    const validEnrollmentStatuses = ['enrolled', 'in-progress', 'PAID', 'paid', 'active', 'success', 'confirmed'];
-    const activeEnrollments = enrollments.filter(e => !e.status || validEnrollmentStatuses.includes(e.status));
+    // 2. Fetch candidate's enrollments from payments/courses taken (preserve active, paid, in-progress, and exhausted records)
+    const enrollments = db.find('enrollments', e => isMatch(e) && !e.supersededByEnrollmentId);
+    const validEnrollmentStatuses = ['enrolled', 'in-progress', 'paid', 'active', 'success', 'confirmed', 'exhausted', 'failed_max_attempts'];
+    const activeEnrollments = enrollments.filter(
+      e => !e.status || validEnrollmentStatuses.includes(String(e.status).toLowerCase())
+    );
 
     // 3. For any course enrollment without an exam schedule for that level, automatically add it to My Exams!
     for (const enr of activeEnrollments) {
@@ -2193,6 +2196,7 @@ export async function submitExam(req, res) {
       syncTasks.push(syncDocToFirestore('enrollments', enr.id, enr));
     }
     await Promise.allSettled(syncTasks);
+    invalidateCandidateHydration(uid, effectiveCandidateId, req.user?.email || attempt.candidateEmail);
 
     logAudit(
       req,

@@ -123,7 +123,7 @@ const CACHEABLE_GET_PATHS = [
   '/exams/levels',
   '/certificates/public-registry',
 ];
-const GET_CACHE_TTL_MS = 30 * 1000;
+const GET_CACHE_TTL_MS = 60 * 1000;
 
 function isCacheableGet(endpoint: string): boolean {
   const pathOnly = endpoint.split('?')[0];

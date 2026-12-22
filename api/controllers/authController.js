@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
-import { logAudit, verifyFirebaseTokenWithPublicKeys } from '../middleware/auth.js';
+import { logAudit, verifyFirebaseTokenWithPublicKeys, invalidateAuthUserCache } from '../middleware/auth.js';
 import { getAuth, getFirestore, syncDocToFirestore } from '../config/firebase.js';
 import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
@@ -354,6 +354,7 @@ export async function login(req, res) {
       lastLoginAt: nowLoginIso,
     };
     user = db.updateDoc('users', user.id || user.uid, sessionFields) || { ...user, ...sessionFields };
+    invalidateAuthUserCache(user.uid || user.id);
 
     await db.hydrateCollection('candidates');
     let candidateProfile = db.findOne(
@@ -529,6 +530,7 @@ export async function syncFirebaseSession(req, res) {
         lastLoginAt: nowIso,
       };
       user = db.updateDoc('users', user.id || user.uid, sessionFields) || { ...user, ...sessionFields };
+    invalidateAuthUserCache(user.uid || user.id);
     }
 
     let candidate = db.findOne(
@@ -581,6 +583,7 @@ export async function syncFirebaseSession(req, res) {
       syncDocToFirestore('users', user.uid || user.id, user),
       ...(candidate ? [syncDocToFirestore('candidates', candidate.uid || candidate.id, candidate)] : []),
     ]);
+    invalidateAuthUserCache(user.uid || user.id);
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
     const token = jwt.sign(

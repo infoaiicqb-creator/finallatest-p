@@ -295,13 +295,36 @@ export async function upsertExamEnrollmentAtomic(payload = {}, { strict = false 
   }
 }
 
+const candidateHydrationInFlight = new Map();
+const candidateHydratedAt = new Map();
+const CANDIDATE_HYDRATION_TTL_MS = 6000;
+
+export function invalidateCandidateHydration(uid, candidateId, email) {
+  [uid, candidateId, email ? String(email).toLowerCase().trim() : null].filter(Boolean).forEach((k) => {
+    candidateHydratedAt.delete(String(k));
+  });
+}
+
 /**
  * Pull candidate's cloud Firestore state across core exam/payment collections into local container cache
  * so Vercel serverless containers and multi-device logins always see Firestore as single source of truth.
+ * Deduplicates concurrent bursts & applies a short TTL so portal loads stay fast.
  */
-export async function hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict = false } = {}) {
+export async function hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict = false, force = false } = {}) {
   const fbStatus = getFirebaseStatus();
   if (!fbStatus.isConnected) return false;
+
+  const emailLower = email ? String(email).trim().toLowerCase() : '';
+  const dedupKey = `${uid || ''}::${candidateId || ''}::${emailLower}`;
+  if (!force && !strict) {
+    const lastTs = candidateHydratedAt.get(String(uid || candidateId || emailLower)) || 0;
+    if (lastTs && Date.now() - lastTs < CANDIDATE_HYDRATION_TTL_MS) {
+      return true;
+    }
+    if (candidateHydrationInFlight.has(dedupKey)) {
+      return candidateHydrationInFlight.get(dedupKey);
+    }
+  }
 
   const collections = [
     'payments',
@@ -313,38 +336,49 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
     'certificates',
     'examAttempts',
   ];
-  const emailLower = email ? String(email).trim().toLowerCase() : '';
 
-  try {
-    await Promise.all(
-      collections.map(async (col) => {
-        const queryPromises = [];
-        if (uid) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateUid', '==', uid), { strict }));
-        if (candidateId) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateId', '==', candidateId), { strict }));
-        if (emailLower) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateEmail', '==', emailLower), { strict }));
-        const batches = await Promise.all(queryPromises);
-        for (const docs of batches) {
-          for (const doc of docs) {
-            if (!doc || !doc.id) continue;
-            const localExisting = db.findOne(col, item => item.id === doc.id);
-            const remotePayDone = col === 'payments' && (doc.paymentStatus === 'success' || doc.payment_status === 'successful');
-            const localPayDone = col === 'payments' && localExisting && (localExisting.paymentStatus === 'success' || localExisting.payment_status === 'successful');
-            const remoteUpdatedMs = doc.updatedAt ? new Date(doc.updatedAt).getTime() : 0;
-            const localUpdatedMs = localExisting?.updatedAt ? new Date(localExisting.updatedAt).getTime() : 0;
+  const runPromise = (async () => {
+    try {
+      await Promise.all(
+        collections.map(async (col) => {
+          const queryPromises = [];
+          if (uid) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateUid', '==', uid), { strict, timeoutMs: 5000 }));
+          if (candidateId) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateId', '==', candidateId), { strict, timeoutMs: 5000 }));
+          if (emailLower) queryPromises.push(fetchCollectionFromFirestore(col, ref => ref.where('candidateEmail', '==', emailLower), { strict, timeoutMs: 5000 }));
+          const batches = await Promise.all(queryPromises);
+          for (const docs of batches) {
+            for (const doc of docs) {
+              if (!doc || !doc.id) continue;
+              const localExisting = db.findOne(col, item => item.id === doc.id);
+              const remotePayDone = col === 'payments' && (doc.paymentStatus === 'success' || doc.payment_status === 'successful');
+              const localPayDone = col === 'payments' && localExisting && (localExisting.paymentStatus === 'success' || localExisting.payment_status === 'successful');
+              const remoteUpdatedMs = doc.updatedAt ? new Date(doc.updatedAt).getTime() : 0;
+              const localUpdatedMs = localExisting?.updatedAt ? new Date(localExisting.updatedAt).getTime() : 0;
 
-            if (!localExisting || (remotePayDone && !localPayDone) || (!localPayDone && remoteUpdatedMs >= localUpdatedMs)) {
-              db.hydrateDoc(col, doc.id, doc);
+              if (!localExisting || (remotePayDone && !localPayDone) || (!localPayDone && remoteUpdatedMs > localUpdatedMs + 500)) {
+                db.hydrateDoc(col, doc.id, doc);
+              }
             }
           }
-        }
-      })
-    );
-    return true;
-  } catch (err) {
-    console.warn('[Firestore] Candidate state hydration warning:', err.message);
-    if (strict) throw err;
-    return false;
+        })
+      );
+      [uid, candidateId, emailLower].filter(Boolean).forEach((k) => {
+        candidateHydratedAt.set(String(k), Date.now());
+      });
+      return true;
+    } catch (err) {
+      console.warn('[Firestore] Candidate state hydration warning:', err.message);
+      if (strict) throw err;
+      return false;
+    } finally {
+      candidateHydrationInFlight.delete(dedupKey);
+    }
+  })();
+
+  if (!strict) {
+    candidateHydrationInFlight.set(dedupKey, runPromise);
   }
+  return runPromise;
 }
 
 /**
@@ -385,7 +419,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
               (localExisting?.examStatus === 'NOT_PURCHASED' || localExisting?.examStatus === 'PAYMENT_FAILED') &&
               doc.examStatus === 'PAYMENT_PENDING' &&
               localUpdatedMs >= remoteUpdatedMs;
-            if (!isStaleRemotePending && (!localExisting || remoteRank >= localRank)) {
+            if (!isStaleRemotePending && (!localExisting || remoteUpdatedMs > localUpdatedMs + 500 || (remoteRank > localRank && remoteUpdatedMs >= localUpdatedMs))) {
               db.hydrateDoc('examEnrollments', doc.id, normalizedDoc);
             }
           }
@@ -397,8 +431,10 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
     }
   }
 
-  // Backfill legacy enrollments strictly by (certificationId + examLevel)
-  const enrollments = db.find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));
+  // Backfill legacy enrollments chronologically (oldest -> newest, skipping superseded cycles)
+  const enrollments = db
+    .find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email) && !e.supersededByEnrollmentId)
+    .sort((a, b) => new Date(a.purchasedAt || a.createdAt || 0).getTime() - new Date(b.purchasedAt || b.createdAt || 0).getTime());
   const payments = db.find('payments', p => matchesCandidateEnrollment(p, uid, candidateId, email));
   const schedules = db.find('examSchedules', s => matchesCandidateEnrollment(s, uid, candidateId, email));
   const certificates = db.find('certificates', c => matchesCandidateEnrollment(c, uid, candidateId, email));
@@ -430,13 +466,23 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
         normalizeLevelKey(p.certificationLevel || p.levelName || enrLevel) === enrLvlKey)
     );
 
+    const enrStatusLower = String(enr.status || '').toLowerCase();
+    const enrExUpper = String(enr.examStatus || '').toUpperCase();
     const isDone =
       Boolean(matchedCert) ||
       Boolean(matchedResult) ||
-      String(enr.status || '').toLowerCase() === 'completed' ||
-      String(enr.examStatus || '').toUpperCase() === 'PASSED' ||
-      String(enr.examStatus || '').toUpperCase() === 'COMPLETED';
-    const isInProg = !isDone && String(enr.examStatus || '').toUpperCase() === 'IN_PROGRESS';
+      enrStatusLower === 'completed' ||
+      enrExUpper === 'PASSED' ||
+      (enrExUpper === 'COMPLETED' && !enr.reEnrollRequired);
+    const isExhaustedEnr =
+      !isDone &&
+      (enrStatusLower === 'exhausted' ||
+        String(enr.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+        enrExUpper === 'FAILED_MAX_ATTEMPTS' ||
+        enrExUpper === 'EXHAUSTED' ||
+        enr.reEnrollRequired === true ||
+        Number(enr.attemptsRemaining) === 0);
+    const isInProg = !isDone && !isExhaustedEnr && enrExUpper === 'IN_PROGRESS';
 
     upsertExamEnrollment({
       enrollmentId: enr.enrollmentId || enr.id,
@@ -457,8 +503,14 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
       razorpayPaymentId: matchedPay?.razorpayPaymentId || matchedPay?.razorpay_payment_id,
       paymentId: matchedPay?.paymentId || enr.paymentId,
       paymentStatus: 'PAID',
-      enrollmentStatus: 'ACTIVE',
-      examStatus: isDone ? 'COMPLETED' : isInProg ? 'IN_PROGRESS' : 'ENROLLED',
+      enrollmentStatus: isExhaustedEnr ? 'FAILED_MAX_ATTEMPTS' : 'ACTIVE',
+      examStatus: isDone ? 'COMPLETED' : isExhaustedEnr ? 'FAILED_MAX_ATTEMPTS' : isInProg ? 'IN_PROGRESS' : 'ENROLLED',
+      attemptCycle: Number(enr.attemptCycle || matchedSched?.attemptCycle || 1),
+      cycleStartedAt: enr.cycleStartedAt || matchedSched?.cycleStartedAt || enr.purchasedAt,
+      reEnrollmentCount: Number(enr.reEnrollmentCount || 0),
+      attemptsCompleted: Number(enr.attemptsCompleted ?? (isExhaustedEnr ? 3 : 0)),
+      attemptsRemaining: Number(enr.attemptsRemaining ?? (isExhaustedEnr ? 0 : 3)),
+      totalAttemptsAllowed: Number(enr.totalAttemptsAllowed || 3),
       amount: enr.amount || matchedPay?.amount || 0,
       currency: enr.currency || matchedPay?.currency || 'INR',
       purchasedAt: enr.purchasedAt || enr.enrollmentDate || enr.createdAt || matchedPay?.paidAt,

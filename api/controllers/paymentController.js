@@ -16,6 +16,7 @@ import {
   upsertExamEnrollment,
   upsertExamEnrollmentAtomic,
   hydrateCandidateStateFromFirestore,
+  invalidateCandidateHydration,
   getCandidateExamEnrollments,
   matchesCandidateEnrollment,
   normalizeLevelKey,
@@ -177,11 +178,18 @@ async function reconcilePaymentWithRazorpay(payment, req = null) {
 
 export async function reconcilePendingPaymentsForCandidate(uid, candidateId, email) {
   await hydrateCandidateStateFromFirestore(uid, candidateId, email);
+  const twoDaysAgoMs = Date.now() - 48 * 60 * 60 * 1000;
   const candidatePayments = db
     .find('payments', p => matchCandidateRecord(p, uid, candidateId, email))
-    .filter(p => p.paymentStatus !== 'success' && p.payment_status !== 'successful' && p.razorpayOrderId)
+    .filter(p => {
+      const pSt = String(p.paymentStatus || p.payment_status || 'pending').toLowerCase();
+      if (pSt !== 'pending') return false;
+      if (!p.razorpayOrderId) return false;
+      const createdMs = new Date(p.createdAt || 0).getTime();
+      return !createdMs || createdMs >= twoDaysAgoMs;
+    })
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-    .slice(0, 5);
+    .slice(0, 3);
 
   let reconciledCount = 0;
   for (const pay of candidatePayments) {
@@ -1333,6 +1341,7 @@ async function fulfillVerifiedPayment({
   ]);
 
   const counts = syncCandidateCounters(effectiveUid, effectiveCandidateId, effectiveEmail);
+  invalidateCandidateHydration(effectiveUid, effectiveCandidateId, effectiveEmail);
 
   if (req) {
     logAudit(

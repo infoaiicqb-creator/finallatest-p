@@ -1,5 +1,5 @@
 import db from '../config/db.js';
-import { logAudit } from '../middleware/auth.js';
+import { logAudit, invalidateAuthUserCache } from '../middleware/auth.js';
 import {
   getFirebaseStatus,
   testFirebaseConnection,
@@ -662,6 +662,7 @@ export async function deleteCandidate(req, res) {
       reason: 'Deleted by Administrator',
     };
     db.setDoc('deletedAccounts', String(targetUid), tombstone);
+    invalidateAuthUserCache(targetUid);
     await syncDocToFirestore('deletedAccounts', String(targetUid), tombstone).catch(() => {});
 
     if (user) {
@@ -757,6 +758,7 @@ export async function deactivateCandidate(req, res) {
         deactivatedAt: nowIso,
         updatedAt: nowIso,
       });
+      invalidateAuthUserCache(targetUid);
       if (updatedUser) await syncDocToFirestore('users', String(updatedUser.uid || updatedUser.id), updatedUser).catch(() => {});
     }
 
@@ -799,6 +801,7 @@ export async function activateCandidate(req, res) {
         deactivatedAt: null,
         updatedAt: nowIso,
       });
+      invalidateAuthUserCache(targetUid);
       if (updatedUser) await syncDocToFirestore('users', String(updatedUser.uid || updatedUser.id), updatedUser).catch(() => {});
     }
 
@@ -835,6 +838,7 @@ export async function revokeCandidateSessions(req, res) {
         sessionRevokedAt: nowIso,
         updatedAt: nowIso,
       });
+      invalidateAuthUserCache(targetUid);
       if (updatedUser) await syncDocToFirestore('users', String(updatedUser.uid || updatedUser.id), updatedUser).catch(() => {});
     }
 
