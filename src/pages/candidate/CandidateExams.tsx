@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { api, getAuthToken } from '../../services/api';
 import { ExamEngineModal } from '../../components/ExamEngineModal';
 import { CertificateModal } from '../../components/CertificateModal';
+import { RazorpayModal } from '../../components/RazorpayModal';
 import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
@@ -32,6 +33,7 @@ import {
   RotateCcw,
   GraduationCap,
   UserCheck,
+  CreditCard,
 } from 'lucide-react';
 
 export const CandidateExams: React.FC = () => {
@@ -85,7 +87,40 @@ export const CandidateExams: React.FC = () => {
   const [selectedExamForGuidelines, setSelectedExamForGuidelines] = useState<any>(null);
   const [showScoreModal, setShowScoreModal] = useState<any>(null);
   const [showCertificateModal, setShowCertificateModal] = useState<any>(null);
+  const [reEnrollModalData, setReEnrollModalData] = useState<any>(null);
+  const [reEnrollLoadingId, setReEnrollLoadingId] = useState<string | null>(null);
   const [systemCheckPassed, setSystemCheckPassed] = useState(false);
+
+  const handleOpenReEnrollPayment = async (examItem: any) => {
+    const key = String(examItem?.id || examItem?.certificationId || 'reenroll');
+    try {
+      setReEnrollLoadingId(key);
+      const certId = examItem?.certificationId || '';
+      const certCode = examItem?.certificationCode || '';
+      const lvl = examItem?.level || examItem?.examLevel || examItem?.certificationLevel || 'Professional Level';
+      let certInfo: any = null;
+      if (certId) {
+        const res = await api.getCertificationById(certId).catch(() => null);
+        certInfo = res?.certification || res;
+      }
+      if (!certInfo) {
+        const listRes = await api.getCertifications().catch(() => null);
+        const all = Array.isArray(listRes?.certifications) ? listRes.certifications : [];
+        certInfo = all.find((c: any) => c.id === certId || c.code === certCode) || all[0];
+      }
+      setReEnrollModalData({
+        certificationId: certInfo?.id || certId,
+        certificationName: examItem?.certificationName || examItem?.examName || certInfo?.name || 'AIICQB Certification',
+        certificationCode: certCode || certInfo?.code || '',
+        certificationLevel: lvl,
+        amount: Number(certInfo?.examFee || certInfo?.examFeeINR || 1),
+        amountUSD: Number(certInfo?.examFeeUSD || 1),
+        examDuration: Number(examItem?.durationMinutes || certInfo?.duration || 90),
+      });
+    } finally {
+      setReEnrollLoadingId(null);
+    }
+  };
 
   const renderLevelBadge = (levelName?: string) => {
     const lvl = levelName || 'Professional Level';
@@ -605,7 +640,12 @@ export const CandidateExams: React.FC = () => {
                             </div>
 
                             <div>
-                              {exam.isRetake ? (
+                              {exam.attemptsRemaining === 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-50 text-rose-700 font-extrabold text-[10px] rounded-full border border-rose-200">
+                                  <AlertTriangle className="w-2.5 h-2.5 flex-shrink-0" />
+                                  <span>Failed – Maximum Attempts Reached</span>
+                                </span>
+                              ) : exam.isRetake ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 font-extrabold text-[10px] rounded-full border border-amber-300">
                                   <RotateCcw className="w-2.5 h-2.5 flex-shrink-0" />
                                   <span>
@@ -655,12 +695,21 @@ export const CandidateExams: React.FC = () => {
                     {/* Glossy Action Button + Guidelines */}
                     <div className="space-y-1.5">
                       {exam.attemptsRemaining === 0 ? (
-                        <button
-                          onClick={() => navigate('/portal/certifications')}
-                          className="w-full py-2.5 px-4 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <span>Attempts Exhausted • Re-Enroll</span>
-                        </button>
+                        <div className="w-full flex justify-center pt-1">
+                          <button
+                            type="button"
+                            disabled={reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll')}
+                            onClick={() => handleOpenReEnrollPayment(exam)}
+                            className="w-full min-h-[42px] py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] text-white text-[13px] font-black shadow-[0_6px_14px_rgba(244,119,22,0.28)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-65"
+                          >
+                            {reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll') ? (
+                              <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+                            ) : (
+                              <CreditCard className="w-4 h-4 flex-shrink-0" />
+                            )}
+                            <span>Re-Enroll Now</span>
+                          </button>
+                        </div>
                       ) : (
                         <button
                           onClick={() => {
@@ -835,20 +884,25 @@ export const CandidateExams: React.FC = () => {
                         </button>
                       ) : !isCompPassed ? (
                         <button
+                          type="button"
                           onClick={() => {
                             const retake = upcoming.find(
-                              (u) => u.isRetake && u.certificationCode === comp.certificationCode
+                              (u) => u.certificationCode === comp.certificationCode && u.attemptsRemaining > 0
                             );
                             if (retake) {
                               handleJoinExam(retake.id);
                             } else {
-                              setActiveTab('upcoming');
+                              handleOpenReEnrollPayment(comp);
                             }
                           }}
-                          className="py-2 px-3 bg-gradient-to-r from-[#FF9A1F] to-[#DE5400] text-white text-[11.5px] font-extrabold rounded-full flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="py-2 px-3 bg-gradient-to-r from-[#FF9A1F] to-[#DE5400] text-white text-[11.5px] font-extrabold rounded-full flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                         >
-                          <RotateCcw className="w-3.5 h-3.5 flex-shrink-0" />
-                          <span>Retake</span>
+                          <CreditCard className="w-3.5 h-3.5 flex-shrink-0" />
+                          <span>
+                            {upcoming.some((u) => u.certificationCode === comp.certificationCode && u.attemptsRemaining > 0)
+                              ? 'Retake'
+                              : 'Re-Enroll Now'}
+                          </span>
                         </button>
                       ) : null}
                     </div>
@@ -958,7 +1012,11 @@ export const CandidateExams: React.FC = () => {
                       <span className="px-2.5 py-0.5 bg-blue-50 text-[#10264B] font-bold text-[10px] rounded-full border border-blue-200">
                         Enrollment status: {exam.enrollmentStatus || 'ACTIVE'}
                       </span>
-                      {exam.isRetake ? (
+                      {exam.attemptsRemaining === 0 ? (
+                        <span className="px-2.5 py-0.5 bg-rose-50 text-rose-700 font-extrabold text-[10px] rounded-full border border-rose-200">
+                          Failed – Maximum Attempts Reached
+                        </span>
+                      ) : exam.isRetake ? (
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-extrabold text-[10px] rounded-full border border-amber-300 shadow-xs">
                           Free Retake • Attempt {exam.retakeAttemptNumber || ((exam.attemptsCompleted || 1) + 1)} of {exam.totalAttemptsAllowed || 3}
                         </span>
@@ -999,11 +1057,18 @@ export const CandidateExams: React.FC = () => {
                   </button>
                   {exam.attemptsRemaining === 0 ? (
                     <button
-                      onClick={() => navigate('/portal/certifications')}
-                      className="w-full sm:w-auto min-h-[40px] px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl cursor-pointer text-center justify-center flex items-center whitespace-nowrap transition-colors"
+                      type="button"
+                      disabled={reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll')}
+                      onClick={() => handleOpenReEnrollPayment(exam)}
+                      className="w-full sm:w-auto min-h-[42px] px-6 py-2.5 bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 text-white text-xs sm:text-[13px] font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-65"
                       title={`All ${exam.totalAttemptsAllowed || 3} attempts used — click to re-enroll`}
                     >
-                      Attempts Exhausted • Re-Enroll
+                      {reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll') ? (
+                        <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+                      ) : (
+                        <CreditCard className="w-4 h-4 flex-shrink-0" />
+                      )}
+                      <span>Re-Enroll Now</span>
                     </button>
                   ) : (
                     <button
@@ -1166,20 +1231,25 @@ export const CandidateExams: React.FC = () => {
                       </button>
                     ) : !isCompPassed ? (
                       <button
+                        type="button"
                         onClick={() => {
                           const retake = upcoming.find(
-                            (u) => u.isRetake && u.certificationCode === comp.certificationCode
+                            (u) => u.certificationCode === comp.certificationCode && u.attemptsRemaining > 0
                           );
                           if (retake) {
                             handleJoinExam(retake.id);
                           } else {
-                            setActiveTab('upcoming');
+                            handleOpenReEnrollPayment(comp);
                           }
                         }}
-                        className="w-full sm:w-auto px-5 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-1.5 cursor-pointer text-center"
+                        className="w-full sm:w-auto min-h-[42px] px-6 py-2.5 bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 text-white text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer text-center"
                       >
-                        <RotateCcw className="w-3.5 h-3.5 text-white" />
-                        <span>Retake Exam (Chance 2 of 2)</span>
+                        <CreditCard className="w-3.5 h-3.5 text-white flex-shrink-0" />
+                        <span>
+                          {upcoming.some((u) => u.certificationCode === comp.certificationCode && u.attemptsRemaining > 0)
+                            ? 'Retake Exam'
+                            : 'Re-Enroll Now'}
+                        </span>
                       </button>
                     ) : null}
                   </div>
@@ -1480,24 +1550,35 @@ export const CandidateExams: React.FC = () => {
                     </button>
                   );
                 } else if (!isModalPassed) {
-                  // If failed: DO NOT DISPLAY CERTIFICATE BUTTON! Show Retake Button
+                  // If failed: DO NOT DISPLAY CERTIFICATE BUTTON! Show Retake or Re-Enroll Now
+                  const retakeSched = upcoming.find(
+                    (u) => u.certificationCode === showScoreModal.certificationCode && u.attemptsRemaining > 0
+                  );
                   return (
                     <button
+                      type="button"
                       onClick={() => {
+                        const targetItem = showScoreModal;
                         setShowScoreModal(null);
-                        const retake = upcoming.find(
-                          (u) => u.isRetake && u.certificationCode === showScoreModal.certificationCode
-                        );
-                        if (retake) {
-                          handleJoinExam(retake.id);
+                        if (retakeSched) {
+                          handleJoinExam(retakeSched.id);
                         } else {
-                          setActiveTab('upcoming');
+                          handleOpenReEnrollPayment(targetItem);
                         }
                       }}
-                      className="w-full sm:flex-1 min-h-[40px] py-2.5 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      className="w-full sm:flex-1 min-h-[42px] py-2.5 px-6 bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                     >
-                      <RotateCcw className="w-3.5 h-3.5 text-white flex-shrink-0" />
-                      <span>Retake Examination (Free)</span>
+                      {retakeSched ? (
+                        <>
+                          <RotateCcw className="w-4 h-4 text-white flex-shrink-0" />
+                          <span>Retake Examination (Free)</span>
+                        </>
+                      ) : (
+                        <>
+                          <CreditCard className="w-4 h-4 text-white flex-shrink-0" />
+                          <span>Re-Enroll Now</span>
+                        </>
+                      )}
                     </button>
                   );
                 }
@@ -1538,6 +1619,25 @@ export const CandidateExams: React.FC = () => {
             setActiveExamSession(null);
             loadSchedules();
           }}
+        />
+      )}
+      {/* ========================================================================= */}
+      {/* 7. RE-ENROLLMENT RAZORPAY MODAL (AFTER 3 FAILED ATTEMPTS) */}
+      {/* ========================================================================= */}
+      {reEnrollModalData && (
+        <RazorpayModal
+          certificationId={reEnrollModalData.certificationId}
+          certificationName={reEnrollModalData.certificationName}
+          certificationCode={reEnrollModalData.certificationCode}
+          certificationLevel={reEnrollModalData.certificationLevel}
+          amount={reEnrollModalData.amount}
+          amountUSD={reEnrollModalData.amountUSD}
+          examDuration={reEnrollModalData.examDuration}
+          onSuccess={() => {
+            setReEnrollModalData(null);
+            loadSchedules();
+          }}
+          onClose={() => setReEnrollModalData(null)}
         />
       )}
     </div>

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
@@ -13,13 +14,22 @@ function getJwtSecret() {
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function generateSessionId() {
-  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  return `sess_${Date.now()}_${crypto.randomBytes(10).toString('hex')}`;
 }
+
+function isAccountDisabledOrDeleted(user) {
+  if (!user) return false;
+  const st = String(user.status || '').toLowerCase();
+  const ast = String(user.accountStatus || '').toLowerCase();
+  return ['deleted', 'suspended', 'deactivated', 'inactive', 'disabled'].includes(st) || ['deleted', 'suspended', 'deactivated'].includes(ast);
+}
+
+const ACCOUNT_DEACTIVATED_MSG =
+  'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.';
 
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
 
-async function syncIfServerless(promises, timeoutMs = 600) {
-  if (!IS_SERVERLESS) return;
+async function syncIfServerless(promises, timeoutMs = 1000) {
   await Promise.race([
     Promise.allSettled(promises),
     new Promise((resolve) => setTimeout(resolve, timeoutMs)),
@@ -124,10 +134,10 @@ export async function register(req, res) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    await db.hydrateCollections(['users', 'candidates']);
-    const existingUser = db.findOne('users', u => u.email.toLowerCase() === cleanEmail);
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
+    const existingUser = db.findOne('users', u => u.email?.toLowerCase() === cleanEmail);
 
-    if (existingUser) {
+    if (existingUser && !isAccountDisabledOrDeleted(existingUser)) {
       if (req.body.uid && existingUser.uid === req.body.uid) {
         return res.status(200).json({
           success: true,
@@ -136,6 +146,13 @@ export async function register(req, res) {
         });
       }
       return res.status(400).json({ success: false, message: 'An account with this email already exists. Please log in.' });
+    }
+    if (existingUser && isAccountDisabledOrDeleted(existingUser)) {
+      if (String(existingUser.status || '').toLowerCase() === 'deleted') {
+        db.deleteDoc('users', existingUser.id || existingUser.uid);
+      } else {
+        return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
+      }
     }
 
     let uid = req.body.uid || req.body.id;
@@ -188,11 +205,13 @@ export async function register(req, res) {
       role: 'Candidate',
       candidateId,
       status: 'Active',
+      accountStatus: 'active',
       emailVerified: true,
       activeSessionId: sessionId,
       activeDeviceId: deviceId,
       activeDeviceInfo: deviceInfo,
       activeSessionAt: sessionAt,
+      lastLoginAt: sessionAt,
       createdAt: sessionAt,
     };
 
@@ -315,25 +334,26 @@ export async function login(req, res) {
       user.password = upgradedHash;
     }
 
-    if (user.status === 'Suspended') {
-      return res.status(403).json({ success: false, message: 'Your account has been suspended. Please contact AIICQB Support.' });
+    if (isAccountDisabledOrDeleted(user)) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
 
     const incomingDeviceId = req.body.deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = req.body.deviceInfo || 'Web Browser';
 
     const sessionId = generateSessionId();
+    const nowLoginIso = new Date().toISOString();
     const sessionFields = {
+      status: 'Active',
+      accountStatus: 'active',
+      sessionRevokedAt: null,
       activeSessionId: sessionId,
       activeDeviceId: incomingDeviceId || sessionId,
       activeDeviceInfo: incomingDeviceInfo,
-      activeSessionAt: new Date().toISOString(),
-      lastLoginAt: new Date().toISOString(),
+      activeSessionAt: nowLoginIso,
+      lastLoginAt: nowLoginIso,
     };
-    db.updateDoc('users', user.id || user.uid, sessionFields);
-    await syncIfServerless([
-      syncDocToFirestore('users', user.uid || user.id, { ...user, ...sessionFields }),
-    ]);
+    user = db.updateDoc('users', user.id || user.uid, sessionFields) || { ...user, ...sessionFields };
 
     await db.hydrateCollection('candidates');
     let candidateProfile = db.findOne(
@@ -347,15 +367,23 @@ export async function login(req, res) {
     });
     if (user.candidateId !== canonicalCandId) {
       user = db.updateDoc('users', user.id || user.uid, { candidateId: canonicalCandId }) || { ...user, candidateId: canonicalCandId };
-      await syncIfServerless([syncDocToFirestore('users', user.uid || user.id, user)]);
     }
-    if (candidateProfile && candidateProfile.candidateId !== canonicalCandId) {
-      candidateProfile = db.updateDoc('candidates', candidateProfile.id || candidateProfile.uid, { candidateId: canonicalCandId }) || {
+    if (candidateProfile) {
+      candidateProfile = db.updateDoc('candidates', candidateProfile.id || candidateProfile.uid, {
+        ...(candidateProfile.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
+        lastLoginAt: nowLoginIso,
+        activeDeviceInfo: incomingDeviceInfo,
+        activeSessionAt: nowLoginIso,
+      }) || {
         ...candidateProfile,
         candidateId: canonicalCandId,
+        lastLoginAt: nowLoginIso,
       };
-      await syncIfServerless([syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)]);
     }
+    await syncIfServerless([
+      syncDocToFirestore('users', user.uid || user.id, user),
+      ...(candidateProfile ? [syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)] : []),
+    ]);
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
     const token = jwt.sign(
@@ -445,14 +473,19 @@ export async function syncFirebaseSession(req, res) {
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
 
-    await db.hydrateCollections(['users', 'candidates']);
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
+    const deletedRecord = db.findOne('deletedAccounts', d => d && uid && (d.uid === uid || d.id === uid));
+    if (deletedRecord) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
+    }
+
     let user = db.findOne(
       'users',
       u => (uid && (u.uid === uid || u.id === uid)) || (cleanEmail && u.email?.toLowerCase() === cleanEmail)
     );
 
-    if (user && user.status === 'Suspended') {
-      return res.status(403).json({ success: false, message: 'Your account has been suspended. Please contact AIICQB Support.' });
+    if (isAccountDisabledOrDeleted(user)) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
 
     const sessionId = clientSessionId || generateSessionId();
@@ -473,6 +506,7 @@ export async function syncFirebaseSession(req, res) {
         role: 'Candidate',
         candidateId: canonicalCandId,
         status: 'Active',
+        accountStatus: 'active',
         emailVerified: Boolean(fbClaims.email_verified),
         activeSessionId: sessionId,
         activeDeviceId: incomingDeviceId || sessionId,
@@ -485,6 +519,9 @@ export async function syncFirebaseSession(req, res) {
     } else {
       const sessionFields = {
         ...(user.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
+        status: 'Active',
+        accountStatus: 'active',
+        sessionRevokedAt: null,
         activeSessionId: sessionId,
         activeDeviceId: incomingDeviceId || sessionId,
         activeDeviceInfo: incomingDeviceInfo,
@@ -520,14 +557,23 @@ export async function syncFirebaseSession(req, res) {
         upcomingExamsCount: 0,
         certificatesEarnedCount: 0,
         coursesInProgressCount: 0,
+        lastLoginAt: nowIso,
+        activeDeviceInfo: incomingDeviceInfo,
+        activeSessionAt: nowIso,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
       db.setDoc('candidates', candidate.uid, candidate);
-    } else if (candidate && candidate.candidateId !== canonicalCandId) {
-      candidate = db.updateDoc('candidates', candidate.id || candidate.uid, { candidateId: canonicalCandId }) || {
+    } else if (candidate) {
+      candidate = db.updateDoc('candidates', candidate.id || candidate.uid, {
+        ...(candidate.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
+        lastLoginAt: nowIso,
+        activeDeviceInfo: incomingDeviceInfo,
+        activeSessionAt: nowIso,
+      }) || {
         ...candidate,
         candidateId: canonicalCandId,
+        lastLoginAt: nowIso,
       };
     }
 
@@ -659,10 +705,27 @@ export async function refreshSession(req, res) {
     }
 
     if (!user) {
-      return res.status(401).json({ success: false, message: 'Account not found.' });
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
-    if (user.status === 'Suspended') {
-      return res.status(403).json({ success: false, message: 'Your account has been suspended. Please contact AIICQB Support.' });
+    if (isAccountDisabledOrDeleted(user)) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
+    }
+
+    const incomingSess = req.headers['x-session-id'] || claims.sessionId || null;
+    if (user.activeSessionId && (!incomingSess || incomingSess !== user.activeSessionId)) {
+      return res.status(401).json({
+        success: false,
+        code: 'SESSION_REPLACED',
+        activeDevice: user.activeDeviceInfo || 'Another Device',
+        message: 'Your account has been logged in on another device. For security reasons, this session has been logged out.',
+      });
+    }
+    if (!user.activeSessionId && user.sessionRevokedAt) {
+      return res.status(401).json({
+        success: false,
+        code: 'SESSION_REPLACED',
+        message: 'Your session has been logged out for security reasons. Please log in again.',
+      });
     }
 
     await db.hydrateCollection('candidates');
@@ -757,54 +820,31 @@ export async function getMe(req, res) {
       }
     }
 
-    // Auto-heal / provision valid user from verified token claims if user was registered in Firebase Auth
-    if (!user && uid) {
-      const email = reqEmail || (req.user?.email || '');
-      const fullName = req.user?.fullName || (email ? email.split('@')[0] : 'Candidate');
-      const candidateId = await resolveOrCreateCanonicalCandidateId({
-        uid,
-        email,
-        preferredCandidateId: req.user?.candidateId,
+    // Never resurrect deleted users
+    await db.hydrateCollections(['deletedAccounts']);
+    const isDeleted = db.findOne('deletedAccounts', d => d && uid && (d.uid === uid || d.id === uid));
+    if (isDeleted || !user || isAccountDisabledOrDeleted(user)) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_DEACTIVATED',
+        message: ACCOUNT_DEACTIVATED_MSG,
       });
-      const role = req.user?.role || 'Candidate';
-
-      user = {
-        uid,
-        id: uid,
-        email,
-        fullName,
-        role,
-        candidateId,
-        phoneNumber: req.user?.phoneNumber || '',
-        country: '',
-        status: 'Active',
-        emailVerified: req.user?.emailVerified || false,
-        activeSessionId: req.sessionId || null,
-        activeDeviceId: req.deviceId || null,
-        activeSessionAt: req.sessionId ? new Date().toISOString() : null,
-        createdAt: new Date().toISOString(),
-      };
-      db.setDoc('users', uid, user);
-    } else if (user) {
-      const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
-        uid: user.uid || uid,
-        email: user.email || reqEmail,
-        preferredCandidateId: user.candidateId || req.user?.candidateId,
-      });
-      const updates = {};
-      if (user.candidateId !== canonicalCandId) updates.candidateId = canonicalCandId;
-      if (!user.activeSessionId && req.sessionId) {
-        updates.activeSessionId = req.sessionId;
-        updates.activeDeviceId = req.deviceId || req.sessionId;
-        updates.activeSessionAt = new Date().toISOString();
-      }
-      if (Object.keys(updates).length > 0) {
-        user = db.updateDoc('users', user.id || user.uid, updates) || { ...user, ...updates };
-      }
     }
 
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+    const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
+      uid: user.uid || uid,
+      email: user.email || reqEmail,
+      preferredCandidateId: user.candidateId || req.user?.candidateId,
+    });
+    const updates = {};
+    if (user.candidateId !== canonicalCandId) updates.candidateId = canonicalCandId;
+    if (!user.activeSessionId && !user.sessionRevokedAt && req.sessionId) {
+      updates.activeSessionId = req.sessionId;
+      updates.activeDeviceId = req.deviceId || req.sessionId;
+      updates.activeSessionAt = new Date().toISOString();
+    }
+    if (Object.keys(updates).length > 0) {
+      user = db.updateDoc('users', user.id || user.uid, updates) || { ...user, ...updates };
     }
 
     let candidate = db.findOne(
@@ -977,8 +1017,20 @@ export async function googleLogin(req, res) {
     const cleanEmail = email.trim().toLowerCase();
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
-    await db.hydrateCollections(['users', 'candidates']);
-    let user = db.findOne('users', u => (firebaseUid && (u.uid === firebaseUid || u.id === firebaseUid)) || u.email.toLowerCase() === cleanEmail);
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
+    const deletedRecord = firebaseUid ? db.findOne('deletedAccounts', d => d && (d.uid === firebaseUid || d.id === firebaseUid)) : null;
+    if (deletedRecord) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
+    }
+    let user = db.findOne('users', u => (firebaseUid && (u.uid === firebaseUid || u.id === firebaseUid)) || u.email?.toLowerCase() === cleanEmail);
+    if (user && isAccountDisabledOrDeleted(user)) {
+      if (String(user.status || '').toLowerCase() === 'deleted') {
+        db.deleteDoc('users', user.id || user.uid);
+        user = null;
+      } else {
+        return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
+      }
+    }
     let candidate = null;
 
     const sessionId = generateSessionId();
@@ -997,6 +1049,7 @@ export async function googleLogin(req, res) {
         role: 'Candidate', // Default Candidate role strictly enforced
         candidateId,
         status: 'Active',
+        accountStatus: 'active',
         emailVerified: emailVerified ?? true,
         loginMethod: 'google',
         activeSessionId: sessionId,
@@ -1048,6 +1101,9 @@ export async function googleLogin(req, res) {
       // Existing user: update last login timestamp & active single-device session while keeping same candidateId
       const updateData = {
         ...(user.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
+        status: 'Active',
+        accountStatus: 'active',
+        sessionRevokedAt: null,
         lastLoginAt: nowIso,
         loginMethod: 'google',
         photoUrl: photoUrl || user.photoUrl || '',

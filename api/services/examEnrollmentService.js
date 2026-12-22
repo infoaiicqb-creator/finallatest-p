@@ -12,6 +12,8 @@ export const EXAM_STATUS_RANK = {
   FAILED: 0,
   PAYMENT_PENDING: 1,
   PAID: 2,
+  FAILED_MAX_ATTEMPTS: 2,
+  EXHAUSTED: 2,
   ENROLLED: 3,
   IN_PROGRESS: 4,
   COMPLETED: 5,
@@ -129,25 +131,28 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
   const existingExamStatus = String(existing?.examStatus || 'NOT_PURCHASED').toUpperCase();
   const existingPayStatus = String(existing?.paymentStatus || 'NOT_PURCHASED').toUpperCase();
 
-  // Never downgrade a captured/paid/enrolled/completed exam (unless explicit retake reset OR reset from pending/failed)
+  // Never downgrade a captured/paid/enrolled/completed exam (unless explicit retake/re-enroll reset OR reset from pending/failed)
   const isProtectedPaid =
     existingPayStatus === 'PAID' ||
     ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(existingExamStatus);
 
   const allowDowngrade =
     Boolean(payload.allowResetForRetake) ||
+    Boolean(payload.isReEnrollment) ||
     (Boolean(payload.allowResetFromPending) && !isProtectedPaid && ['PAYMENT_PENDING', 'PAYMENT_FAILED', 'NOT_PURCHASED', 'FAILED'].includes(existingExamStatus));
 
   const existingRank = EXAM_STATUS_RANK[existingExamStatus] ?? 0;
   const incomingRank = EXAM_STATUS_RANK[incomingExamStatus] ?? 0;
   const finalExamStatus =
-    !allowDowngrade && existingRank > incomingRank && existingExamStatus !== 'FAILED' && existingExamStatus !== 'PAYMENT_FAILED'
-      ? existingExamStatus
-      : incomingExamStatus;
+    allowDowngrade
+      ? incomingExamStatus
+      : existingRank > incomingRank && !['FAILED', 'PAYMENT_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(existingExamStatus)
+        ? existingExamStatus
+        : incomingExamStatus;
 
   const finalPaymentStatus =
     payload.paymentStatus ||
-    (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
+    (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamStatus)
       ? 'PAID'
       : finalExamStatus === 'PAYMENT_PENDING'
         ? 'PAYMENT_PENDING'
@@ -159,11 +164,13 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
     payload.enrollmentStatus ||
     (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
       ? 'ACTIVE'
-      : finalExamStatus === 'PAYMENT_PENDING'
-        ? 'PENDING'
-        : finalExamStatus === 'PAYMENT_FAILED'
-          ? 'FAILED'
-          : existing?.enrollmentStatus || 'NOT_ENROLLED');
+      : ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamStatus)
+        ? 'FAILED_MAX_ATTEMPTS'
+        : finalExamStatus === 'PAYMENT_PENDING'
+          ? 'PENDING'
+          : finalExamStatus === 'PAYMENT_FAILED'
+            ? 'FAILED'
+            : existing?.enrollmentStatus || 'NOT_ENROLLED');
 
   const nowIso = new Date().toISOString();
   const examCode = payload.examCode || getLevelExamCode(payload.certificationCode || existing?.certificationCode || rawBaseCertId, levelKey);
@@ -204,9 +211,15 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
     currency: payload.currency || existing?.currency || 'INR',
     purchasedAt: payload.purchasedAt || existing?.purchasedAt || (finalPaymentStatus === 'PAID' ? nowIso : null),
     paymentTimestamp: payload.paymentTimestamp || payload.purchasedAt || existing?.paymentTimestamp || (finalPaymentStatus === 'PAID' ? nowIso : null),
-    startedAt: payload.startedAt || existing?.startedAt || null,
-    completedAt: payload.completedAt || existing?.completedAt || null,
-    result: payload.result !== undefined ? payload.result : (existing?.result ?? null),
+    startedAt: payload.isReEnrollment ? null : (payload.startedAt || existing?.startedAt || null),
+    completedAt: payload.isReEnrollment ? null : (payload.completedAt || existing?.completedAt || null),
+    attemptCycle: Number(payload.attemptCycle ?? existing?.attemptCycle ?? 1),
+    cycleStartedAt: payload.cycleStartedAt || existing?.cycleStartedAt || existing?.purchasedAt || nowIso,
+    reEnrollmentCount: Number(payload.reEnrollmentCount ?? existing?.reEnrollmentCount ?? 0),
+    attemptsCompleted: Number(payload.attemptsCompleted ?? existing?.attemptsCompleted ?? 0),
+    attemptsRemaining: Number(payload.attemptsRemaining ?? existing?.attemptsRemaining ?? 3),
+    totalAttemptsAllowed: Number(payload.totalAttemptsAllowed ?? existing?.totalAttemptsAllowed ?? 3),
+    result: payload.isReEnrollment ? null : (payload.result !== undefined ? payload.result : (existing?.result ?? null)),
     createdAt: existing?.createdAt || payload.createdAt || nowIso,
     updatedAt: nowIso,
   };

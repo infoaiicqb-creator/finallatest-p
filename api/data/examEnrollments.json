@@ -72,6 +72,42 @@
     "updatedAt": "2026-12-22T05:22:34.077Z"
   },
   {
+    "id": "VWlAHt66KZPVg7c0hsKsuiuJKhM2__cert_aiicqb_st_cp_001__foundation",
+    "examCode": "AIICQB-ST-CF",
+    "startedAt": null,
+    "candidateUid": "VWlAHt66KZPVg7c0hsKsuiuJKhM2",
+    "levelKey": "foundation",
+    "examDuration": 60,
+    "examLevel": "Foundation Level",
+    "result": null,
+    "passingPercentage": 70,
+    "paymentId": "pay_1797920705508_uyu1lm",
+    "levelId": "lvl_fnd",
+    "razorpayPaymentId": "pay_UEzbqEhiqa3aA5",
+    "currency": "INR",
+    "paymentStatus": "PAID",
+    "razorpayOrderId": "order_UEzbUgw8Kh2CBe",
+    "enrollmentId": "ENR-AIICQB-2026-100005",
+    "amount": 1,
+    "completedAt": null,
+    "certificationId": "cert_aiicqb_st_cp_001",
+    "examName": "AIICQB-Playwright Automation Testing",
+    "examStatus": "ENROLLED",
+    "certificationCode": "AIICQB-ST-CP-001",
+    "candidateEmail": "anitpatil@gmail.com",
+    "candidateName": "Aniket Patil",
+    "enrollmentStatus": "ACTIVE",
+    "failureReason": null,
+    "examId": "cert_aiicqb_st_cp_001__foundation",
+    "candidateId": "AIICQB-1012949",
+    "createdAt": "2026-12-22T06:25:41.555Z",
+    "syncedByClientAt": "2026-12-22T06:25:42.868Z",
+    "purchasedAt": "2026-12-22T06:25:41.547Z",
+    "scheduleId": "SCH-AIICQB-741554",
+    "paymentTimestamp": "2026-12-22T06:25:41.547Z",
+    "updatedAt": "2026-12-22T06:25:41.555Z"
+  },
+  {
     "id": "bilT8Qp8TTMphM63wOZMZsyOsRh1__cert_aiicqb_st_cp_001__expert",
     "examCode": "AIICQB-ST-CE",
     "syncedByClientAt": "2026-12-21T16:54:52.247Z",
@@ -105,11 +141,7 @@
     "candidateId": "AICQB-1012896",
     "candidateEmail": "bhushan@gmail.com",
     "candidateUid": "bilT8Qp8TTMphM63wOZMZsyOsRh1",
-    "updatedAt": "2026-12-22T05:36:09.790Z",
-    "syncedToFirestoreAt": {
-      "_seconds": 1797917769,
-      "_nanoseconds": 247000000
-    }
+    "updatedAt": "2026-12-22T05:36:09.790Z"
   },
   {
     "id": "bilT8Qp8TTMphM63wOZMZsyOsRh1__cert_aiicqb_st_cp_001__foundation",
@@ -145,11 +177,7 @@
     "candidateId": "AICQB-1012896",
     "candidateEmail": "bhushan@gmail.com",
     "candidateUid": "bilT8Qp8TTMphM63wOZMZsyOsRh1",
-    "updatedAt": "2026-12-22T05:36:09.793Z",
-    "syncedToFirestoreAt": {
-      "_seconds": 1797917769,
-      "_nanoseconds": 372000000
-    }
+    "updatedAt": "2026-12-22T05:36:09.793Z"
   },
   {
     "id": "bilT8Qp8TTMphM63wOZMZsyOsRh1__cert_aiicqb_wd_cp_001__expert",
@@ -185,11 +213,7 @@
     "candidateId": "AICQB-1012896",
     "candidateEmail": "bhushan@gmail.com",
     "candidateUid": "bilT8Qp8TTMphM63wOZMZsyOsRh1",
-    "updatedAt": "2026-12-22T05:36:09.797Z",
-    "syncedToFirestoreAt": {
-      "_seconds": 1797917769,
-      "_nanoseconds": 381000000
-    }
+    "updatedAt": "2026-12-22T05:36:09.797Z"
   },
   {
     "id": "kI4BfFK762b9ZENuWF888ZrhVeu2__cert_aiicqb_st_cp_001__foundation",
@@ -297,5 +321,41 @@
     "purchasedAt": "2026-12-21T18:53:15.830Z",
     "paymentTimestamp": "2026-12-21T18:53:15.830Z",
     "updatedAt": "2026-12-22T04:53:19.447Z"
+  },
+  {
+    "id": "zJLw8Qk9EOePaumWkTAbAy5wbEE3__cert_aiicqb_st_cp_001__foundation",
+    "examCode": "AIICQB-ST-CF",
+    "startedAt": null,
+    "candidateUid": "zJLw8Qk9EOePaumWkTAbAy5wbEE3",
+    "levelKey": "foundation",
+    "examDuration": 60,
+    "examLevel": "Foundation Level",
+    "result": null,
+    "passingPercentage": 70,
+    "paymentId": "pay_1797927290355_nq51gh",
+    "levelId": "lvl_fnd",
+    "razorpayPaymentId": "pay_UF1U9a1v8U8jH0",
+    "currency": "INR",
+    "paymentStatus": "PAID",
+    "razorpayOrderId": "order_UF1TQM4PTJ4yr1",
+    "enrollmentId": "ENR-AIICQB-2026-100005",
+    "amount": 1,
+    "completedAt": null,
+    "certificationId": "cert_aiicqb_st_cp_001",
+    "examName": "AIICQB-Playwright Automation Testing",
+    "examStatus": "ENROLLED",
+    "certificationCode": "AIICQB-ST-CP-001",
+    "candidateEmail": "sachinkumar@gmail.com",
+    "candidateName": "Sachin Kumar",
+    "enrollmentStatus": "ACTIVE",
+    "failureReason": null,
+    "examId": "cert_aiicqb_st_cp_001__foundation",
+    "candidateId": "AIICQB-1012950",
+    "createdAt": "2026-12-22T08:15:48.421Z",
+    "syncedByClientAt": "2026-12-22T08:15:49.786Z",
+    "purchasedAt": "2026-12-22T08:15:48.413Z",
+    "scheduleId": "SCH-AIICQB-348419",
+    "paymentTimestamp": "2026-12-22T08:15:48.413Z",
+    "updatedAt": "2026-12-22T08:15:48.421Z"
   }
 ]

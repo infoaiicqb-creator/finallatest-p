@@ -206,21 +206,89 @@ export async function authenticate(req, res, next) {
     req.sessionId = incomingSessionId;
     req.deviceId = incomingDeviceId;
 
-    // Refresh user role, status & candidateId from local db or Firestore (critical on Vercel serverless)
-    const userDoc = await resolveUserFromDbOrFirestore(decoded);
-    if (userDoc) {
-      if (userDoc.status === 'Suspended') {
-        return res.status(403).json({ success: false, message: 'Your account has been suspended. Please contact AIICQB Support.' });
-      }
+    const uidForLookup = decoded.uid || decoded.id;
+    const emailLowerForLookup = (decoded.email || '').toLowerCase().trim();
 
-      req.user.uid = userDoc.uid || req.user.uid;
-      req.user.id = userDoc.uid || userDoc.id || req.user.id;
-      req.user.fullName = userDoc.fullName || req.user.fullName;
-      req.user.role = userDoc.role || req.user.role;
-      req.user.status = userDoc.status || 'Active';
-      req.user.candidateId = userDoc.candidateId || req.user.candidateId;
-      req.user.email = userDoc.email || req.user.email;
+    // Check explicit deleted-account tombstones (local + Firestore) before resolving user
+    await db.hydrateCollections(['deletedAccounts']);
+    const deletedRecord = db.findOne(
+      'deletedAccounts',
+      d => d && ((uidForLookup && (d.uid === uidForLookup || d.id === uidForLookup)) || (emailLowerForLookup && d.email === emailLowerForLookup && d.uid === uidForLookup))
+    );
+    if (deletedRecord) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_DEACTIVATED',
+        message: 'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.',
+      });
     }
+
+    // Refresh user role, status & candidateId from local db or Firestore (always get latest activeSessionId & status on critical requests)
+    let userDoc = await resolveUserFromDbOrFirestore(decoded);
+    const fsDb = getFirestore();
+    if (fsDb && (uidForLookup || userDoc?.uid)) {
+      try {
+        const targetFsUid = String(userDoc?.uid || uidForLookup);
+        const snap = await Promise.race([
+          fsDb.collection('users').doc(targetFsUid).get(),
+          new Promise((resolve) => setTimeout(() => resolve(null), 500)),
+        ]);
+        if (snap && snap.exists) {
+          const fsData = snap.data() || {};
+          userDoc = { ...(userDoc || {}), id: snap.id, ...fsData };
+          db.hydrateDoc('users', userDoc.id || userDoc.uid || targetFsUid, userDoc);
+        }
+      } catch (_) {}
+    }
+
+    if (!userDoc) {
+      // If verified user record was completely deleted from DB & Firestore, deny access immediately
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_DEACTIVATED',
+        message: 'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.',
+      });
+    }
+
+    const userStatusLower = String(userDoc.status || userDoc.accountStatus || 'Active').toLowerCase();
+    const accountStatusLower = String(userDoc.accountStatus || userDoc.status || 'active').toLowerCase();
+    if (['suspended', 'deactivated', 'deleted', 'inactive', 'disabled'].includes(userStatusLower) || ['suspended', 'deactivated', 'deleted'].includes(accountStatusLower)) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_DEACTIVATED',
+        message: 'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.',
+      });
+    }
+
+    // Single-Active-Session Validation:
+    // If the account has a newer active session ID stored in DB/Firestore, immediately invalidate older device requests.
+    if (userDoc.activeSessionId) {
+      if (!incomingSessionId || incomingSessionId !== userDoc.activeSessionId) {
+        return res.status(401).json({
+          success: false,
+          code: 'SESSION_REPLACED',
+          activeDevice: userDoc.activeDeviceInfo || 'Another Device',
+          message: 'Your account has been logged in on another device. For security reasons, this session has been logged out.',
+        });
+      }
+    } else if (userDoc.sessionRevokedAt && incomingSessionId) {
+      return res.status(401).json({
+        success: false,
+        code: 'SESSION_REPLACED',
+        message: 'Your session has been logged out for security reasons. Please log in again.',
+      });
+    }
+
+    req.user.uid = userDoc.uid || req.user.uid;
+    req.user.id = userDoc.uid || userDoc.id || req.user.id;
+    req.user.fullName = userDoc.fullName || req.user.fullName;
+    req.user.role = userDoc.role || req.user.role;
+    req.user.status = userDoc.status || 'Active';
+    req.user.accountStatus = userDoc.accountStatus || 'active';
+    req.user.activeSessionId = userDoc.activeSessionId || null;
+    req.user.activeDeviceInfo = userDoc.activeDeviceInfo || null;
+    req.user.candidateId = userDoc.candidateId || req.user.candidateId;
+    req.user.email = userDoc.email || req.user.email;
 
     next();
   } catch (err) {

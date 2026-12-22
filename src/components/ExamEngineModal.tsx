@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { CertificateModal } from './CertificateModal';
+import { RazorpayModal } from './RazorpayModal';
 import { IdentityVerificationModal } from './ExamProctoring/IdentityVerificationModal';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
 import { syncCertificateToClientFirestore } from '../utils/firestoreEnrollmentSync';
@@ -23,6 +24,7 @@ import {
   Sparkles,
   X,
   RotateCcw,
+  CreditCard,
   HelpCircle,
   Target,
   ShieldCheck,
@@ -72,6 +74,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const [isExamStarted, setIsExamStarted] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [showCertificate, setShowCertificate] = useState(false);
+  const [reEnrollPaymentData, setReEnrollPaymentData] = useState<any>(null);
+  const [reEnrollLoading, setReEnrollLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
 
@@ -1321,10 +1325,12 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                       </div>
                       <div className="flex justify-between gap-2 pt-2 border-t border-slate-200">
                         <span className="text-slate-500 font-medium">Official Status</span>
-                        <span className={`font-black ${result.passed ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        <span className={`font-black text-right ${result.passed ? 'text-emerald-600' : 'text-rose-600'}`}>
                           {result.passed
-                            ? 'PASSED • Certificate Issued'
-                            : `FAILED (Min ${passingThreshold}% Required)`}
+                            ? 'Passed • Certificate Available'
+                            : attemptsLeft <= 0
+                              ? 'Failed – Maximum Attempts Reached'
+                              : `Failed (Min ${passingThreshold}% Required)`}
                         </span>
                       </div>
                     </div>
@@ -1339,8 +1345,10 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                     }`}
                   >
                     {result.passed
-                      ? `Score of ${pctClamped}% meets the ${passingThreshold}% threshold. Official AIICQB certificate has been generated.`
-                      : `Score of ${pctClamped}% is below the ${passingThreshold}% threshold. No certificate is issued for this attempt.`}
+                      ? 'Congratulations! Your certificate is available.'
+                      : attemptsLeft <= 0
+                        ? 'You have reached the maximum number of attempts. Please re-enroll to continue.'
+                        : 'You have not passed the examination. Your certificate cannot be generated.'}
                   </div>
                 </div>
 
@@ -1438,13 +1446,73 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                 </div>
               </div>
 
+              {/* CENTERED RE-ENROLLMENT CALLOUT WHEN 3 ATTEMPTS ARE EXHAUSTED */}
+              {!result.passed && (attemptsLeft <= 0 || result.retakeGranted === false || result.reEnrollRequired) && (
+                <div className="mx-5 sm:mx-6 mb-4 p-4 sm:p-5 rounded-2xl bg-rose-50/90 border border-rose-200 text-center space-y-3">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider">
+                      Failed – Maximum Attempts Reached
+                    </span>
+                    <p className="text-xs sm:text-sm font-bold text-[#10264B]">
+                      You have reached the maximum number of attempts. Please re-enroll to continue.
+                    </p>
+                  </div>
+
+                  <div className="w-full flex items-center justify-center px-2">
+                    <button
+                      type="button"
+                      disabled={reEnrollLoading}
+                      onClick={async () => {
+                        try {
+                          setReEnrollLoading(true);
+                          const cId = sessionData?.schedule?.certificationId || sessionData?.certificationId || certificationId || '';
+                          let certInfo: any = null;
+                          if (cId) {
+                            const certRes = await api.getCertificationById(cId).catch(() => null);
+                            certInfo = certRes?.certification || certRes;
+                          }
+                          if (!certInfo) {
+                            const listRes = await api.getCertifications().catch(() => null);
+                            const all = Array.isArray(listRes?.certifications) ? listRes.certifications : [];
+                            certInfo = all.find((c: any) => c.id === cId || c.code === certCode) || all[0];
+                          }
+                          setReEnrollPaymentData({
+                            certificationId: certInfo?.id || cId,
+                            certificationName: certName || certInfo?.name || 'AIICQB Certification',
+                            certificationCode: certCode || certInfo?.code || '',
+                            certificationLevel: activeLvl,
+                            amount: Number(certInfo?.examFee || certInfo?.examFeeINR || 1),
+                            amountUSD: Number(certInfo?.examFeeUSD || 1),
+                            examDuration: Number(sessionData?.durationMinutes || certInfo?.duration || 90),
+                          });
+                        } finally {
+                          setReEnrollLoading(false);
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-2 min-h-[42px] px-7 py-2.5 rounded-xl bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm shadow-[0_6px_16px_rgba(244,119,22,0.3)] transition-all whitespace-nowrap flex-shrink-0 cursor-pointer disabled:opacity-65"
+                    >
+                      {reEnrollLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+                      ) : (
+                        <CreditCard className="w-4 h-4 flex-shrink-0" />
+                      )}
+                      <span>Re-Enroll Now</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* BOTTOM COMPACT RESPONSIVE ACTION BAR */}
-              <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 border-t border-slate-200 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+              <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 border-t border-slate-200 flex flex-col md:flex-row items-center justify-between gap-3">
                 <p className="text-[11px] text-slate-500 text-center md:text-left">
                   {!result.passed && attemptsLeft > 0 && result.retakeGranted !== false ? (
                     <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
                       <span>No additional payment needed — {attemptsLeft} of {maxAttempts} retake attempt{attemptsLeft > 1 ? 's' : ''} remaining.</span>
+                    </span>
+                  ) : !result.passed ? (
+                    <span className="font-semibold text-rose-700">
+                      Previous exam history is preserved in your records.
                     </span>
                   ) : (
                     <>
@@ -1456,7 +1524,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   )}
                 </p>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center md:justify-end gap-2 sm:gap-2.5 w-full md:w-auto">
+                <div className="flex flex-col sm:flex-row items-center justify-center md:justify-end gap-2.5 w-full md:w-auto">
                   {result.passed ? (
                     <>
                       <button
@@ -1490,15 +1558,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                         </span>
                       </span>
                     </button>
-                  ) : (
-                    <span className="w-full sm:w-auto text-center px-3.5 py-2 bg-rose-50 border border-rose-200 rounded-xl text-[11px] sm:text-xs font-bold text-rose-700">
-                      All {maxAttempts} attempts used • Re-enroll or contact support
-                    </span>
-                  )}
+                  ) : null}
 
                   <button
                     onClick={handleExit}
-                    className="w-full sm:w-auto min-h-[40px] px-4 sm:px-5 py-2 sm:py-2.5 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-300 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer"
+                    className="w-full sm:w-auto min-h-[40px] px-5 py-2 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-300 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer"
                   >
                     <Home className="w-4 h-4 text-slate-500 flex-shrink-0" />
                     <span>Close &amp; Return</span>
@@ -2053,8 +2117,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         </div>
       )}
 
-      {/* Certificate Modal Viewer */}
-      {showCertificate && (
+      {/* Certificate Modal Viewer — Strictly Allowed ONLY When Passed */}
+      {showCertificate && result?.passed && result?.certificate && (
         <CertificateModal
           certificate={{
             ...(result?.certificate || {}),
@@ -2069,6 +2133,25 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
             directorName: result?.certificate?.issuer?.director || '',
           }}
           onClose={() => setShowCertificate(false)}
+        />
+      )}
+
+      {/* Re-Enrollment Razorpay Payment Modal after 3 Failed Attempts */}
+      {reEnrollPaymentData && (
+        <RazorpayModal
+          certificationId={reEnrollPaymentData.certificationId}
+          certificationName={reEnrollPaymentData.certificationName}
+          certificationCode={reEnrollPaymentData.certificationCode}
+          certificationLevel={reEnrollPaymentData.certificationLevel}
+          amount={reEnrollPaymentData.amount}
+          amountUSD={reEnrollPaymentData.amountUSD}
+          examDuration={reEnrollPaymentData.examDuration}
+          onSuccess={() => {
+            setReEnrollPaymentData(null);
+            onExamCompleted();
+            handleExit();
+          }}
+          onClose={() => setReEnrollPaymentData(null)}
         />
       )}
 

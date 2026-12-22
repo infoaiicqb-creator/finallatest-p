@@ -37,6 +37,7 @@ const inFlightHydrations = new Map();
 export const ALL_DB_COLLECTIONS = [
   'users',
   'candidates',
+  'deletedAccounts',
   'certifications',
   'certification_domains',
   'certification_levels',

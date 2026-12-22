@@ -24,7 +24,7 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, updateDoc, collection, query, where, limit, getDocs } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, onSnapshot, collection, query, where, limit, getDocs } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
 
 const resolveFirestoreIdentityByEmail = async (uid: string, cleanEmail: string) => {
@@ -56,6 +56,7 @@ const resolveFirestoreIdentityByEmail = async (uid: string, cleanEmail: string) 
 export interface SessionReplacedNotice {
   message: string;
   activeDevice?: string;
+  reason?: 'session_replaced' | 'account_deactivated';
 }
 
 interface AuthContextType {
@@ -179,26 +180,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSessionReplacedNotice(null);
   }, []);
 
-  const handleSessionReplacedLocally = useCallback((activeDevice?: string, message?: string) => {
-    sessionStartedAtRef.current = 0;
-    setAuthToken(null);
-    setSessionId(null);
-    localStorage.removeItem('aicqb_user');
-    localStorage.removeItem('aicqb_candidate');
-    localStorage.removeItem('aicqb_session_started_at');
-    clearCandidateStorage();
-    clearApiCache();
-    setUser(null);
-    setCandidate(null);
-    setLoading(false);
-    auth.signOut().catch(() => { });
-    setSessionReplacedNotice({
-      message:
-        message ||
-        'Another device logged in using your account details. For your security, you have been logged out on this device.',
-      activeDevice: activeDevice || undefined,
-    });
-  }, []);
+  const handleSessionReplacedLocally = useCallback(
+    (
+      activeDevice?: string,
+      message?: string,
+      reason: 'session_replaced' | 'account_deactivated' = 'session_replaced'
+    ) => {
+      sessionStartedAtRef.current = 0;
+      setAuthToken(null);
+      setSessionId(null);
+      localStorage.removeItem('aicqb_user');
+      localStorage.removeItem('aicqb_candidate');
+      localStorage.removeItem('aicqb_session_started_at');
+      clearCandidateStorage();
+      clearApiCache();
+      setUser(null);
+      setCandidate(null);
+      setLoading(false);
+      auth.signOut().catch(() => { });
+      const defaultMsg =
+        reason === 'account_deactivated'
+          ? 'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.'
+          : 'Your account has been logged in on another device. For security reasons, this session has been logged out.';
+      setSessionReplacedNotice({
+        message: message || defaultMsg,
+        activeDevice: reason === 'session_replaced' ? (activeDevice || undefined) : undefined,
+        reason,
+      });
+    },
+    []
+  );
 
   const performSilentTokenRefresh = useCallback(async (): Promise<string | null> => {
     const currentToken = getAuthToken();
@@ -294,6 +305,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
     } catch (err: any) {
+      if (err?.code === 'ACCOUNT_DEACTIVATED' || (err?.status === 403 && String(err?.message || '').toLowerCase().includes('deactivated'))) {
+        handleSessionReplacedLocally(undefined, err.message, 'account_deactivated');
+        return;
+      }
+      if (err?.code === 'SESSION_REPLACED') {
+        handleSessionReplacedLocally(err?.activeDevice, err.message, 'session_replaced');
+        return;
+      }
       // If server explicitly returned 401 Unauthorized, clear credentials
       if (err?.status === 401 || err?.message?.includes('401') || err?.message?.includes('Unauthorized') || err?.message?.includes('Session expired')) {
         setAuthToken(null);
@@ -352,9 +371,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
+    const onSessionInvalidated = (evt: any) => {
+      const detail = evt?.detail || {};
+      const reason: 'session_replaced' | 'account_deactivated' =
+        detail.code === 'ACCOUNT_DEACTIVATED' ? 'account_deactivated' : 'session_replaced';
+      handleSessionReplacedLocally(detail.activeDevice, detail.message, reason);
+    };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('aicqb:exam-enrolled', onPortalSync);
     window.addEventListener('aicqb:exam-completed', onPortalSync);
+    window.addEventListener('aicqb:session-invalidated', onSessionInvalidated);
     maybeProactiveRefresh();
 
     // Fast session restoration via Firebase authStateReady ONLY when active token is a matching Firebase token
@@ -413,15 +440,91 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     initialRefreshFired = true;
 
+    // Periodic lightweight session validity check every 20 seconds when authenticated
+    const sessionHeartbeatTimer = window.setInterval(() => {
+      if (getAuthToken() && document.visibilityState === 'visible') {
+        refreshUser(true);
+      }
+    }, 20000);
+
     return () => {
       isMounted = false;
+      window.clearInterval(sessionHeartbeatTimer);
       registerTokenRefresher(null);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('aicqb:exam-enrolled', onPortalSync);
       window.removeEventListener('aicqb:exam-completed', onPortalSync);
+      window.removeEventListener('aicqb:session-invalidated', onSessionInvalidated);
       unsubscribe();
     };
-  }, [performSilentTokenRefresh]);
+  }, [performSilentTokenRefresh, handleSessionReplacedLocally]);
+
+  // Real-time Firestore listener for single-active-session enforcement & immediate admin deletion/deactivation logout
+  useEffect(() => {
+    const activeUid = user?.uid || user?.id;
+    if (!activeUid || !getAuthToken()) return;
+
+    const userDocRef = doc(db, 'users', String(activeUid));
+    const deletedDocRef = doc(db, 'deletedAccounts', String(activeUid));
+
+    const unsubUser = onSnapshot(
+      userDocRef,
+      (snap) => {
+        if (!getAuthToken()) return;
+        const sinceStartMs = Date.now() - (sessionStartedAtRef.current || 0);
+        if (!snap.exists()) {
+          // Only trigger immediate deletion logout if a pre-existing user doc disappears outside initial creation window
+          if (sinceStartMs > 5000 && sessionStartedAtRef.current > 0) {
+            handleSessionReplacedLocally(undefined, undefined, 'account_deactivated');
+          }
+          return;
+        }
+        const data = snap.data() as any;
+        const stLower = String(data?.status || data?.accountStatus || '').toLowerCase();
+        if (['deleted', 'suspended', 'deactivated', 'inactive', 'disabled'].includes(stLower)) {
+          handleSessionReplacedLocally(undefined, undefined, 'account_deactivated');
+          return;
+        }
+
+        // Single-device session check (allow 3s grace for own login Firestore write to propagate)
+        const currentLocalSess = getSessionId();
+        if (sinceStartMs > 3000 && currentLocalSess) {
+          if (data?.activeSessionId && data.activeSessionId !== currentLocalSess) {
+            handleSessionReplacedLocally(
+              data.activeDeviceInfo || 'Another Device',
+              'Your account has been logged in on another device. For security reasons, this session has been logged out.',
+              'session_replaced'
+            );
+          } else if (data?.activeSessionId === null && data?.sessionRevokedAt) {
+            handleSessionReplacedLocally(
+              undefined,
+              'Your session was revoked or logged out. For security reasons, please log in again.',
+              'session_replaced'
+            );
+          }
+        }
+      },
+      () => {}
+    );
+
+    const unsubDeleted = onSnapshot(
+      deletedDocRef,
+      (snap) => {
+        if (!getAuthToken() || !snap.exists()) return;
+        const dData = snap.data() as any;
+        const delTs = dData?.deletedAt ? new Date(dData.deletedAt).getTime() : Date.now();
+        if (!sessionStartedAtRef.current || delTs >= sessionStartedAtRef.current - 2000) {
+          handleSessionReplacedLocally(undefined, undefined, 'account_deactivated');
+        }
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubUser();
+      unsubDeleted();
+    };
+  }, [user?.uid, user?.id, handleSessionReplacedLocally]);
 
   const loginWithFirebase = async (credentials: any, originalErr?: any) => {
     try {

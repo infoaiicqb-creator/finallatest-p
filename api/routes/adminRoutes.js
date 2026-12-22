@@ -6,6 +6,9 @@ import {
   createCandidate,
   updateCandidate,
   deleteCandidate,
+  deactivateCandidate,
+  activateCandidate,
+  revokeCandidateSessions,
   getPartners,
   addPartner,
   updatePartner,
@@ -48,6 +51,9 @@ router.post('/candidates', createCandidate);
 router.get('/candidates/:candidateId', getCandidateDetails);
 router.put('/candidates/:candidateId', updateCandidate);
 router.delete('/candidates/:candidateId', deleteCandidate);
+router.post('/candidates/:candidateId/deactivate', deactivateCandidate);
+router.post('/candidates/:candidateId/activate', activateCandidate);
+router.post('/candidates/:candidateId/revoke-sessions', revokeCandidateSessions);
 
 // Training Partners CRUD
 router.get('/partners', getPartners);

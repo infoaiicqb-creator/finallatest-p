@@ -187,30 +187,95 @@ export async function generateCertificate({
   percentage,
   score,
   passingThreshold = 70,
+  examStatus,
+  passed,
+  attemptId,
   issueDate: customIssueDate,
   validUntil: customValidUntil,
   certificateNo: customCertNo,
   forceNew = false,
+  allowReissueFromCertId = null,
 }) {
-  // 1. Strict Minimum Passing Criteria Check
+  // 1. Strict Exam Status & Minimum Passing Criteria Check
+  if (passed === false) {
+    throw new Error('You have not passed the examination. Your certificate cannot be generated.');
+  }
+  if (examStatus !== undefined && examStatus !== null) {
+    const stNorm = String(examStatus).trim().toLowerCase();
+    if (stNorm !== 'passed' && stNorm !== 'completed') {
+      throw new Error(
+        `You have not passed the examination (${examStatus}). Your certificate cannot be generated.`
+      );
+    }
+  }
   if (score === undefined && percentage === undefined) {
-    throw new Error('Cannot generate certificate without an exam score.');
-  }
-  const effectiveScore = score !== undefined ? Number(score) : Number(percentage);
-  const minRequired = Math.max(0, Number(passingThreshold || 70));
-  if (percentage !== undefined && percentage !== null && Number(percentage) < minRequired) {
-    throw new Error(
-      `Cannot generate certificate: Candidate scored ${percentage}%, which is below the ${minRequired}% passing threshold.`
-    );
+    throw new Error('Cannot generate certificate without a verified passing exam score.');
   }
 
-  await db.hydrateCollections(['systemSettings', 'certificates']);
+  await db.hydrateCollections(['systemSettings', 'certificates', 'results', 'examAttempts', 'examLevels', 'certifications']);
 
-  // 2. Derive Standardized Codes & Levels
+  // 2. Derive Standardized Codes & Levels & Authoritative Pass Percentage
   const certCode = parseCertificationCode(certificationCode, certificationName, domainCode);
   const rawLevel = certificationLevel || credentialLevel || 'Professional Level';
   const levelCode = parseLevelCode(rawLevel, certificationCode, certificationName);
   const fullLevelName = getFullLevelName(levelCode);
+
+  const certCatalog = db.findOne(
+    'certifications',
+    c => (certificationId && c.id === certificationId) || (certificationCode && c.code === certificationCode)
+  );
+  const allLevels = db.getCollection('examLevels') || [];
+  const matchedLevelCfg = allLevels.find(l =>
+    ((certificationId && l.certificationId === certificationId) ||
+      (certCatalog && l.certificationId === certCatalog.id) ||
+      (certificationCode && l.certificationCode === certificationCode)) &&
+    parseLevelCode(l.levelName) === levelCode
+  );
+  const configuredPassPct = Number(matchedLevelCfg?.passingPercentage || certCatalog?.passingCriteria || 70);
+  const minRequired = Math.max(Number(passingThreshold || 70), configuredPassPct);
+  const effectiveScore = percentage !== undefined && percentage !== null ? Number(percentage) : Number(score);
+
+  if (Number.isNaN(effectiveScore) || effectiveScore < minRequired) {
+    throw new Error(
+      `You have not passed the examination. Candidate scored ${effectiveScore}%, which is below the ${minRequired}% passing threshold.`
+    );
+  }
+
+  // 3. Independent Backend Result Verification (Prevents direct API or DB bypass for Failed/Incomplete/Pending candidates)
+  if (!allowReissueFromCertId) {
+    const cleanEmail = (candidateEmail || '').toLowerCase().trim();
+    const matchingResults = db.find('results', r =>
+      matchesCandidateEnrollment(r, candidateUid, candidateId, cleanEmail) &&
+      ((certificationId && r.certificationId === certificationId) ||
+        (certificationCode && r.certificationCode === certificationCode) ||
+        (certificationName && r.certificationName?.toLowerCase().trim() === certificationName?.toLowerCase().trim())) &&
+      parseLevelCode(r.certificationLevel || r.examLevel || r.levelName || rawLevel) === levelCode
+    );
+    const matchingAttempts = db.find('examAttempts', a =>
+      matchesCandidateEnrollment(a, candidateUid, candidateId, cleanEmail) &&
+      ((attemptId && (a.id === attemptId || a.attemptId === attemptId)) ||
+        (certificationId && a.certificationId === certificationId) ||
+        (certificationCode && a.certificationCode === certificationCode)) &&
+      parseLevelCode(a.certificationLevel || a.examLevel || a.levelName || rawLevel) === levelCode
+    );
+
+    const hasVerifiedPassResult = matchingResults.some(r => {
+      const rPct = Number(r.percentage ?? r.score ?? 0);
+      const rStatus = String(r.examStatus || (r.passed ? 'Passed' : 'Failed')).toLowerCase();
+      return r.passed === true && rStatus === 'passed' && rPct >= minRequired;
+    });
+    const hasVerifiedPassAttempt = matchingAttempts.some(a => {
+      const aPct = Number(a.percentage ?? a.score ?? 0);
+      const aStatus = String(a.status || '').toLowerCase();
+      return a.passed === true && aStatus === 'completed' && a.submitted !== false && aPct >= minRequired;
+    });
+
+    if (!hasVerifiedPassResult && !hasVerifiedPassAttempt) {
+      throw new Error(
+        'You have not passed the examination. No verified passing exam result exists for this certification level.'
+      );
+    }
+  }
 
   // 3. Database Validation & One Certification + Level Idempotency Check
   if (!forceNew) {
@@ -367,28 +432,48 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
   // 1. Current certificates
   let certificates = db.find('certificates', c => matchesCandidateEnrollment(c, uid, candidateId, cleanEmail));
 
-  // 2. Passed results
+  // 2. Passed results ONLY (must meet passing percentage and must never be Failed/Incomplete/Pending)
+  const examLevelsList = db.getCollection('examLevels') || [];
+  const certCatalogList = db.getCollection('certifications') || [];
+  const isResultTrulyPassed = (r) => {
+    if (!r || r.passed !== true) return false;
+    const st = String(r.examStatus || r.status || 'Passed').toLowerCase();
+    if (['failed', 'incomplete', 'pending', 'in-progress', 'exhausted', 'failed_max_attempts'].includes(st)) {
+      return false;
+    }
+    const rScore = Number(r.percentage ?? r.score ?? -1);
+    const lvlCode = parseLevelCode(r.level || r.certificationLevel || r.examLevel || r.levelName || r.credentialLevel || 'Professional Level');
+    const cCat = certCatalogList.find(c => (r.certificationId && c.id === r.certificationId) || (r.certificationCode && c.code === r.certificationCode));
+    const lCfg = examLevelsList.find(l => ((r.certificationId && l.certificationId === r.certificationId) || (cCat && l.certificationId === cCat.id)) && parseLevelCode(l.levelName) === lvlCode);
+    const minPass = Math.max(Number(r.passingThreshold || 0), Number(lCfg?.passingPercentage || cCat?.passingCriteria || 70));
+    return rScore >= minPass;
+  };
+
   const passedResults = db.find('results', r =>
-    matchesCandidateEnrollment(r, uid, candidateId, cleanEmail) && r.passed
+    matchesCandidateEnrollment(r, uid, candidateId, cleanEmail) && isResultTrulyPassed(r)
   );
 
-  // 3. Completed / passed schedules
+  // 3. Completed / passed schedules (strictly must have passed === true and passing score)
   const completedSchedules = db.find('examSchedules', s =>
     matchesCandidateEnrollment(s, uid, candidateId, cleanEmail) &&
-    (s.passed || (s.status === 'completed' && s.certificateNo))
+    s.passed === true &&
+    s.status === 'completed' &&
+    Number(s.percentage ?? s.score ?? 0) >= Number(s.passingPercentage || 70)
   );
 
-  // 4. Completed enrollments
+  // 4. Completed & passed enrollments
   const completedEnrollments = db.find('enrollments', e =>
     matchesCandidateEnrollment(e, uid, candidateId, cleanEmail) &&
-    e.status === 'completed'
+    e.status === 'completed' &&
+    String(e.examStatus || '').toUpperCase() === 'PASSED'
   );
 
   // 5. Passed canonical examEnrollments
   const passedExamEnrollments = db.find('examEnrollments', ee =>
     matchesCandidateEnrollment(ee, uid, candidateId, cleanEmail) &&
     String(ee.examStatus || '').toUpperCase() === 'COMPLETED' &&
-    Boolean(ee.result?.passed)
+    Boolean(ee.result?.passed) &&
+    Number(ee.result?.percentage ?? ee.result?.score ?? 0) >= Number(ee.passingPercentage || 70)
   ).map(ee => ({
     ...ee,
     level: ee.examLevel || ee.certificationLevel,

@@ -175,6 +175,7 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
   if (sessionId) {
     headers['x-session-id'] = sessionId;
   }
+  headers['x-device-id'] = getOrCreateDeviceId();
 
   const fetchPromise = (async () => {
     const res = await fetch(`${API_BASE}${endpoint}`, {
@@ -195,6 +196,29 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (
+        (res.status === 401 && data.code === 'SESSION_REPLACED') ||
+        (res.status === 403 && data.code === 'ACCOUNT_DEACTIVATED')
+      ) {
+        if (typeof window !== 'undefined' && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
+          window.dispatchEvent(
+            new CustomEvent('aicqb:session-invalidated', {
+              detail: {
+                code: data.code,
+                message: data.message,
+                activeDevice: data.activeDevice,
+              },
+            })
+          );
+        }
+        const err: any = new Error(data.message || `Request failed with status ${res.status}`);
+        err.status = res.status;
+        err.code = data.code;
+        err.activeDevice = data.activeDevice;
+        err.data = data;
+        throw err;
+      }
+
       // Automatically refresh expired tokens once in the background without prompting the user to log in again
       const canSilentRefresh =
         !isRetry &&
@@ -412,7 +436,8 @@ export const api = {
   // Certificates
   getMyCertificates: () => request(`/certificates/my?_t=${Date.now()}`, { cache: 'no-store' }),
   getPublicRegistry: () => request('/certificates/public-registry'),
-  verifyCertificate: (certificateNo: string) => request(`/certificates/verify/${encodeURIComponent(certificateNo)}`),
+  verifyCertificate: (certificateNo: string) =>
+    request(`/certificates/verify/${encodeURIComponent(certificateNo)}?_t=${Date.now()}`, { cache: 'no-store' }),
 
   // Support
   createTicket: (body: { subject: string; category?: string; message: string; priority?: string }) =>
@@ -480,6 +505,9 @@ export const api = {
   createAdminCandidate: (body: any) => request('/admin/candidates', { method: 'POST', body: JSON.stringify(body) }),
   updateAdminCandidate: (id: string, body: any) => request(`/admin/candidates/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteAdminCandidate: (id: string) => request(`/admin/candidates/${id}`, { method: 'DELETE' }),
+  deactivateAdminCandidate: (id: string) => request(`/admin/candidates/${id}/deactivate`, { method: 'POST' }),
+  activateAdminCandidate: (id: string) => request(`/admin/candidates/${id}/activate`, { method: 'POST' }),
+  revokeCandidateSessions: (id: string) => request(`/admin/candidates/${id}/revoke-sessions`, { method: 'POST' }),
 
   // Admin Exam & Questions CRUD
   createAdminExam: (body: any) => request('/exams/admin/exams', { method: 'POST', body: JSON.stringify(body) }),

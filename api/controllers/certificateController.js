@@ -1,8 +1,126 @@
+import crypto from 'crypto';
 import QRCode from 'qrcode';
 import db from '../config/db.js';
+import { syncDocToFirestore } from '../config/firebase.js';
+import { matchesCandidateEnrollment } from '../services/examEnrollmentService.js';
 import { generateCertificate, ensureCandidateCertificates } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
+
+function extractVerificationQueryId(rawParam) {
+  let cleanNo = '';
+  try {
+    cleanNo = decodeURIComponent(String(rawParam || '')).trim();
+  } catch (_) {
+    cleanNo = String(rawParam || '').trim();
+  }
+
+  if (cleanNo.includes('id=')) {
+    const match = cleanNo.match(/[?&]id=([^&]+)/) || cleanNo.match(/id=([^&]+)/);
+    if (match) {
+      try {
+        cleanNo = decodeURIComponent(match[1]).trim();
+      } catch (_) {
+        cleanNo = match[1].trim();
+      }
+    }
+  }
+  if (cleanNo.startsWith('http://') || cleanNo.startsWith('https://')) {
+    try {
+      const u = new URL(cleanNo);
+      const qId = u.searchParams.get('id');
+      if (qId) {
+        cleanNo = qId.trim();
+      } else {
+        const segments = u.pathname.split('/').filter(Boolean);
+        if (segments.length > 0) {
+          cleanNo = decodeURIComponent(segments[segments.length - 1]).trim();
+        }
+      }
+    } catch (_) {}
+  }
+  return cleanNo;
+}
+
+function computeCertificateStanding(cert) {
+  const statusStr = String(cert?.status || cert?.certificateStatus || '').trim();
+  const isRevoked = statusStr === 'Revoked';
+  const rawExpiry = cert?.expiryDate || cert?.validUntil;
+  const expiryDateObj = rawExpiry ? new Date(rawExpiry) : null;
+  const isExpiredByDate = expiryDateObj && !Number.isNaN(expiryDateObj.getTime()) && expiryDateObj < new Date();
+  const isExpired = statusStr === 'Expired' || (!isRevoked && Boolean(isExpiredByDate));
+  const isIssued = !isRevoked && !isExpired && (statusStr === 'Issued' || !statusStr);
+  const effectiveStatus = isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Issued';
+
+  return { isIssued, isRevoked, isExpired, effectiveStatus };
+}
+
+function computeVerificationHash(cert, effectiveStatus) {
+  const certNo = cert?.certificateNo || cert?.certificateNumber || cert?.id || '';
+  const payload = [
+    certNo,
+    cert?.candidateId || '',
+    cert?.candidateName || '',
+    cert?.certificationCode || '',
+    cert?.issueDate || '',
+    effectiveStatus || '',
+  ].join('|');
+  return crypto.createHash('sha256').update(payload).digest('hex');
+}
+
+async function formatVerifiedCertificate(cert) {
+  const { isIssued, isRevoked, isExpired, effectiveStatus } = computeCertificateStanding(cert);
+  const certNo = cert.certificateNo || cert.certificateNumber || cert.id || cert.certificateId;
+  const verificationUrl =
+    cert.verificationUrl || `https://aiicqb.org/verify?id=${encodeURIComponent(certNo)}`;
+  let qrCodeDataUrl = cert.qrCodeDataUrl || null;
+  if (!qrCodeDataUrl) {
+    try {
+      qrCodeDataUrl = await QRCode.toDataURL(verificationUrl, {
+        width: 240,
+        margin: 1,
+        color: { dark: '#041E54', light: '#FFFFFF' },
+      });
+    } catch (_) {}
+  }
+
+  return {
+    id: cert.id || cert.certificateId,
+    certificateId: cert.certificateId || cert.id,
+    certificateNo: certNo,
+    certificateNumber: cert.certificateNumber || certNo,
+    candidateName: cert.candidateName,
+    candidateId: cert.candidateId,
+    candidateEmail: cert.candidateEmail,
+    certificationName: cert.certificationName,
+    certificationCode: cert.certificationCode,
+    certificationLevel: cert.certificationLevel || cert.credentialLevel || null,
+    credentialLevel: cert.credentialLevel || cert.certificationLevel || null,
+    grade: cert.grade || null,
+    examScore: cert.examScore !== undefined ? cert.examScore : (cert.score !== undefined ? cert.score : null),
+    score: cert.score !== undefined ? cert.score : (cert.examScore !== undefined ? cert.examScore : null),
+    issueDate: cert.issueDateFormatted || cert.issueDate,
+    expiryDate: cert.validUntilFormatted || cert.validUntil || cert.expiryDate,
+    validUntil: cert.validUntilFormatted || cert.validUntil || cert.expiryDate,
+    status: effectiveStatus,
+    certificateStatus: effectiveStatus,
+    isValid: isIssued,
+    isRevoked,
+    isExpired,
+    certificatePdfUrl:
+      cert.certificatePdfUrl || `/api/certificates/download/${encodeURIComponent(certNo)}`,
+    revocationReason:
+      cert.revocationReason ||
+      (isRevoked ? 'Credential revoked by AIICQB Academic & Certification Council.' : null),
+    revokedAt: cert.revokedAt || null,
+    qrCodeDataUrl,
+    verificationUrl,
+    verificationHash: computeVerificationHash(cert, effectiveStatus),
+    createdTimestamp: cert.createdTimestamp || cert.createdAt,
+    issuer: cert.issuer || 'AIICQB (AI International Certification & Qualification Board)',
+    disclaimer: cert.disclaimer || null,
+  };
+}
 
 export async function getCandidateCertificates(req, res) {
   try {
@@ -32,165 +150,306 @@ export async function getCandidateCertificates(req, res) {
 
 export async function verifyCertificate(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'certificateVerification', 'systemSettings']);
+    await db.hydrateCollections([
+      'certificates',
+      'certificateVerification',
+      'systemSettings',
+      'candidates',
+      'users',
+      'results',
+      'examSchedules',
+      'enrollments',
+      'examEnrollments',
+    ]);
     const { certificateNo } = req.params;
     if (!certificateNo) {
-      return res.status(400).json({ success: false, message: 'Certificate ID is required' });
+      return res.status(400).json({ success: false, message: 'Certificate ID or Candidate ID is required' });
     }
 
-    // Extract ID if URL or query parameter was provided
-    let cleanNo = decodeURIComponent(certificateNo).trim();
-    if (cleanNo.includes('id=')) {
-      const match = cleanNo.match(/[?&]id=([^&]+)/) || cleanNo.match(/id=([^&]+)/);
-      if (match) cleanNo = decodeURIComponent(match[1]).trim();
-    }
-    if (cleanNo.startsWith('http://') || cleanNo.startsWith('https://')) {
-      try {
-        const u = new URL(cleanNo);
-        const qId = u.searchParams.get('id');
-        if (qId) cleanNo = qId.trim();
-      } catch (_) {}
-    }
+    const cleanNo = extractVerificationQueryId(certificateNo);
+    const cleanLower = cleanNo.toLowerCase();
+    const cleanNorm = cleanLower.replace(/[^a-z0-9]/g, '');
 
-    const cleanNorm = cleanNo.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    let cert = db.findOne('certificates', c => {
-      if (!c) return false;
-      const certNo = (c.certificateNo || '').trim();
-      const certNoNorm = certNo.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const idNorm = (c.id || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const candId = (c.candidateId || '').trim();
-      const candIdNorm = candId.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const candEmail = (c.candidateEmail || '').toLowerCase().trim();
-
-      return (
-        certNo.toLowerCase() === cleanNo.toLowerCase() ||
-        certNoNorm === cleanNorm ||
-        idNorm === cleanNorm ||
-        candId.toLowerCase() === cleanNo.toLowerCase() ||
-        candIdNorm === cleanNorm ||
-        candEmail === cleanNo.toLowerCase() ||
-        (cleanNorm.length >= 6 && certNoNorm.includes(cleanNorm)) ||
-        (cleanNorm.length >= 6 && cleanNorm.includes(certNoNorm)) ||
-        (cleanNorm.length >= 5 && candIdNorm.includes(cleanNorm)) ||
-        (c.verificationUrl && c.verificationUrl.toLowerCase().includes(cleanNo.toLowerCase()))
-      );
-    });
-
-    // If not found in certificates, check if candidate has passed exams/results and auto-generate certificate
-    if (!cert && cleanNorm.length >= 3) {
-      const candidateUser = db.findOne('candidates', c =>
-        (c.candidateId && c.candidateId.toLowerCase() === cleanNo.toLowerCase()) ||
-        (c.candidateId && c.candidateId.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanNorm) ||
-        (c.email && c.email.toLowerCase() === cleanNo.toLowerCase())
-      ) || db.findOne('users', u =>
-        (u.candidateId && u.candidateId.toLowerCase() === cleanNo.toLowerCase()) ||
-        (u.candidateId && u.candidateId.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanNorm) ||
-        (u.email && u.email.toLowerCase() === cleanNo.toLowerCase())
-      );
-
-      if (candidateUser) {
-        const candidateCerts = await ensureCandidateCertificates({
-          uid: candidateUser.uid || candidateUser.id,
-          email: candidateUser.email,
-          candidateId: candidateUser.candidateId,
-          fullName: candidateUser.fullName,
-        });
-        if (candidateCerts && candidateCerts.length > 0) {
-          cert = candidateCerts[0];
-        }
-      }
+    if (!cleanNo) {
+      return res.status(400).json({ success: false, message: 'Certificate ID or Candidate ID is required' });
     }
 
     const forwardedFor = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     const ipAddress = forwardedFor || req.ip || req.connection?.remoteAddress || '';
     const userAgent = req.headers['user-agent'] || 'Unknown';
+    const verifiedAt = new Date().toISOString();
+    const verificationRefId = `VER-${Date.now().toString(36).toUpperCase()}-${crypto
+      .createHash('sha256')
+      .update(`${cleanNo}|${verifiedAt}`)
+      .digest('hex')
+      .slice(0, 6)
+      .toUpperCase()}`;
 
-    if (!cert) {
-      // Record verification attempt for invalid certificate
-      db.addDoc('certificateVerification', {
+    const allCerts = () => db.getCollection('certificates') || [];
+    const normStr = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    let matchedBy = 'certificateId';
+    let matchedCertificates = [];
+
+    // 1. Exact Certificate ID / Certificate Number / Document ID match
+    const exactCertMatches = allCerts().filter(c => {
+      if (!c) return false;
+      const certNo = String(c.certificateNo || c.certificateNumber || '').trim();
+      const idVal = String(c.id || c.certificateId || '').trim();
+      return (
+        certNo.toLowerCase() === cleanLower ||
+        normStr(certNo) === cleanNorm ||
+        idVal.toLowerCase() === cleanLower ||
+        (cleanNorm.length > 0 && normStr(idVal) === cleanNorm)
+      );
+    });
+
+    if (exactCertMatches.length > 0) {
+      matchedCertificates = exactCertMatches;
+      matchedBy = 'certificateId';
+    }
+
+    // 2. Check Candidate ID / Email / UID in candidates & users directory
+    let candidateUser =
+      db.findOne(
+        'candidates',
+        c =>
+          c &&
+          ((c.candidateId &&
+            (String(c.candidateId).toLowerCase() === cleanLower || normStr(c.candidateId) === cleanNorm)) ||
+            (c.email && String(c.email).toLowerCase() === cleanLower) ||
+            (c.uid && String(c.uid).toLowerCase() === cleanLower))
+      ) ||
+      db.findOne(
+        'users',
+        u =>
+          u &&
+          ((u.candidateId &&
+            (String(u.candidateId).toLowerCase() === cleanLower || normStr(u.candidateId) === cleanNorm)) ||
+            (u.email && String(u.email).toLowerCase() === cleanLower) ||
+            (u.uid && String(u.uid).toLowerCase() === cleanLower))
+      );
+
+    if (matchedCertificates.length === 0 && (candidateUser || cleanLower.startsWith('aiicqb-') || cleanLower.startsWith('aicqb-') || cleanLower.includes('@'))) {
+      if (candidateUser) {
+        await ensureCandidateCertificates({
+          uid: candidateUser.uid || candidateUser.id,
+          email: candidateUser.email,
+          candidateId: candidateUser.candidateId,
+          fullName: candidateUser.fullName,
+        });
+      }
+
+      const targetUid = candidateUser?.uid || candidateUser?.id || '';
+      const targetCid = candidateUser?.candidateId || (!cleanLower.includes('@') ? cleanNo : '');
+      const targetEmail = candidateUser?.email || (cleanLower.includes('@') ? cleanLower : '');
+
+      matchedCertificates = allCerts().filter(c => {
+        if (!c) return false;
+        if (candidateUser && matchesCandidateEnrollment(c, targetUid, targetCid, targetEmail)) {
+          return true;
+        }
+        const candId = String(c.candidateId || '').trim();
+        const candEmail = String(c.candidateEmail || '').toLowerCase().trim();
+        return (
+          (candId && (candId.toLowerCase() === cleanLower || normStr(candId) === cleanNorm)) ||
+          (candEmail && candEmail === cleanLower)
+        );
+      });
+
+      if (matchedCertificates.length > 0 || candidateUser) {
+        matchedBy = cleanLower.includes('@') ? 'email' : 'candidateId';
+      }
+    }
+
+    // 3. Fallback partial / verificationUrl match if still empty
+    if (matchedCertificates.length === 0 && cleanNorm.length >= 6) {
+      matchedCertificates = allCerts().filter(c => {
+        if (!c) return false;
+        const certNoNorm = normStr(c.certificateNo || c.certificateNumber);
+        const candIdNorm = normStr(c.candidateId);
+        return (
+          (certNoNorm && (certNoNorm.includes(cleanNorm) || cleanNorm.includes(certNoNorm))) ||
+          (candIdNorm && candIdNorm.includes(cleanNorm)) ||
+          (c.verificationUrl && c.verificationUrl.toLowerCase().includes(cleanLower))
+        );
+      });
+      if (matchedCertificates.length > 0) {
+        matchedBy = 'verificationUrl';
+      }
+    }
+
+    // Deduplicate and order matched certificates (Issued first, then latest issueDate)
+    const seenCertKeys = new Set();
+    const dedupedCerts = [];
+    for (const c of matchedCertificates) {
+      const key = String(c.certificateNo || c.certificateNumber || c.id || '').toUpperCase();
+      if (!key || seenCertKeys.has(key)) continue;
+      seenCertKeys.add(key);
+      dedupedCerts.push(c);
+    }
+
+    dedupedCerts.sort((a, b) => {
+      const sa = computeCertificateStanding(a);
+      const sb = computeCertificateStanding(b);
+      if (sa.isIssued !== sb.isIssued) return sa.isIssued ? -1 : 1;
+      const ta = new Date(a.issueDate || a.createdAt || 0).getTime();
+      const tb = new Date(b.issueDate || b.createdAt || 0).getTime();
+      return tb - ta;
+    });
+
+    // If Candidate ID exists in registry but has 0 issued certificates yet
+    if (dedupedCerts.length === 0 && candidateUser) {
+      const targetUid = candidateUser.uid || candidateUser.id || '';
+      const targetCid = candidateUser.candidateId || cleanNo;
+      const targetEmail = (candidateUser.email || '').toLowerCase();
+
+      const allEnr = [
+        ...(db.getCollection('enrollments') || []),
+        ...(db.getCollection('examEnrollments') || []),
+      ].filter(e => matchesCandidateEnrollment(e, targetUid, targetCid, targetEmail));
+
+      const activeEnrollmentsCount = allEnr.filter(e => {
+        const st = String(e.enrollmentStatus || e.status || '').toUpperCase();
+        return st === 'ACTIVE' || st === 'PAID' || st === 'ENROLLED' || st === 'IN_PROGRESS';
+      }).length;
+
+      const candidateSummary = {
+        candidateId: candidateUser.candidateId || cleanNo,
+        fullName: candidateUser.fullName || 'AIICQB Registered Candidate',
+        activeEnrollmentsCount,
+        totalCertificatesCount: 0,
+      };
+
+      const logDoc = db.addDoc('certificateVerification', {
+        certificateNo: cleanNo,
+        candidateId: candidateSummary.candidateId,
+        candidateName: candidateSummary.fullName,
+        certificationName: 'Candidate Standing Check (No Issued Credentials)',
+        verifiedAt,
+        verificationRefId,
+        matchedBy,
+        ipAddress,
+        userAgent,
+        isValid: false,
+        status: 'No Certificates Issued Yet',
+      });
+      await syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
+
+      return res.json({
+        success: true,
+        isValid: false,
+        isRevoked: false,
+        isExpired: false,
+        candidateFound: true,
+        hasIssuedCertificates: false,
+        status: 'No Certificates Issued Yet',
+        certificateStatus: 'No Certificates Issued Yet',
+        message: `Candidate ID ${candidateSummary.candidateId} is registered in the AIICQB directory, but has not earned any issued certificates yet.`,
+        candidateProfile: candidateSummary,
+        certificate: null,
+        certificates: [],
+        matchedCount: 0,
+        verificationMeta: {
+          verificationRefId,
+          matchedBy,
+          verifiedAt,
+          verificationHash: crypto
+            .createHash('sha256')
+            .update(`${candidateSummary.candidateId}|NO_CERTIFICATES`)
+            .digest('hex'),
+          registrySource: 'AIICQB Official Registry',
+        },
+      });
+    }
+
+    if (dedupedCerts.length === 0) {
+      const logDoc = db.addDoc('certificateVerification', {
         certificateNo: cleanNo,
         candidateName: 'Unknown',
         certificationName: 'Unregistered Record',
-        verifiedAt: new Date().toISOString(),
+        verifiedAt,
+        verificationRefId,
+        matchedBy,
         ipAddress,
         userAgent,
         isValid: false,
         status: 'Invalid / Not Found',
       });
+      await syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
 
       return res.status(404).json({
         success: false,
         isValid: false,
+        candidateFound: false,
         status: 'Invalid / Not Found',
-        message: 'No certificate found with ID: ' + cleanNo + '. Please verify the ID and try again.',
+        message: `No certificate or candidate credential found with ID: ${cleanNo}. Please verify the ID and try again.`,
+        verificationMeta: {
+          verificationRefId,
+          matchedBy,
+          verifiedAt,
+          registrySource: 'AIICQB Official Registry',
+        },
       });
     }
 
-    const isRevoked = cert.status === 'Revoked' || cert.certificateStatus === 'Revoked';
-    const isExpired = cert.status === 'Expired' || cert.certificateStatus === 'Expired' || (
-      cert.expiryDate && new Date(cert.expiryDate) < new Date()
-    ) || (
-      cert.validUntil && new Date(cert.validUntil) < new Date()
-    );
-    const isIssued = !isRevoked && !isExpired && (cert.status === 'Issued' || cert.certificateStatus === 'Issued');
+    const serializedCerts = await Promise.all(dedupedCerts.map(c => formatVerifiedCertificate(c)));
+    const primaryCert = serializedCerts[0];
+    const isRevoked = Boolean(primaryCert.isRevoked);
+    const isExpired = Boolean(primaryCert.isExpired);
+    const isIssued = Boolean(primaryCert.isValid);
+    const effectiveStatus = primaryCert.status;
 
-    const effectiveStatus = isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Issued';
+    const candidateProfile = {
+      candidateId: primaryCert.candidateId || candidateUser?.candidateId || null,
+      fullName: primaryCert.candidateName || candidateUser?.fullName || null,
+      totalCertificatesCount: serializedCerts.length,
+      activeCertificatesCount: serializedCerts.filter(c => c.isValid).length,
+    };
 
-    // Record verified lookup
-    db.addDoc('certificateVerification', {
-      certificateNo: cert.certificateNo,
-      candidateName: cert.candidateName,
-      certificationName: cert.certificationName,
-      verifiedAt: new Date().toISOString(),
+    const logDoc = db.addDoc('certificateVerification', {
+      certificateNo: primaryCert.certificateNo,
+      candidateId: primaryCert.candidateId || null,
+      candidateName: primaryCert.candidateName,
+      certificationName: primaryCert.certificationName,
+      verifiedAt,
+      verificationRefId,
+      matchedBy,
+      matchedCount: serializedCerts.length,
+      verificationHash: primaryCert.verificationHash,
       ipAddress,
       userAgent,
       isValid: isIssued,
-      status: isIssued ? 'Valid Record' : isRevoked ? 'Invalid / Revoked' : isExpired ? 'Invalid / Expired' : cert.status,
+      status: isIssued ? 'Valid Record' : isRevoked ? 'Invalid / Revoked' : isExpired ? 'Invalid / Expired' : effectiveStatus,
     });
+    await syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
 
     return res.json({
       success: true,
       isValid: isIssued,
-      isRevoked: isRevoked,
-      isExpired: isExpired,
+      isRevoked,
+      isExpired,
+      candidateFound: true,
+      hasIssuedCertificates: true,
       status: effectiveStatus,
       certificateStatus: effectiveStatus,
-      revocationReason: cert.revocationReason || (isRevoked ? 'Credential revoked by AICQB Academic & Certification Council.' : null),
-      revokedAt: cert.revokedAt,
+      revocationReason: primaryCert.revocationReason,
+      revokedAt: primaryCert.revokedAt,
       message: isIssued
-        ? 'Certificate is valid and officially verified in AICQB registry.'
+        ? 'Certificate is valid and officially verified in the AIICQB registry.'
         : isRevoked
-        ? `Certificate is Revoked. ${cert.revocationReason || ''}`
+        ? `Certificate is Revoked. ${primaryCert.revocationReason || ''}`
         : 'Certificate has expired.',
-      certificate: {
-        id: cert.id || cert.certificateId,
-        certificateId: cert.certificateId || cert.id,
-        certificateNo: cert.certificateNo || cert.certificateNumber,
-        certificateNumber: cert.certificateNumber || cert.certificateNo,
-        candidateName: cert.candidateName,
-        candidateId: cert.candidateId,
-        candidateEmail: cert.candidateEmail,
-        certificationName: cert.certificationName,
-        certificationCode: cert.certificationCode,
-        certificationLevel: cert.certificationLevel || cert.credentialLevel || null,
-        credentialLevel: cert.credentialLevel || cert.certificationLevel || null,
-        grade: cert.grade || null,
-        examScore: cert.examScore !== undefined ? cert.examScore : (cert.score !== undefined ? cert.score : null),
-        score: cert.score !== undefined ? cert.score : (cert.examScore !== undefined ? cert.examScore : null),
-        issueDate: cert.issueDateFormatted || cert.issueDate,
-        expiryDate: cert.validUntilFormatted || cert.validUntil || cert.expiryDate,
-        validUntil: cert.validUntilFormatted || cert.validUntil || cert.expiryDate,
-        status: effectiveStatus,
-        certificateStatus: effectiveStatus,
-        certificatePdfUrl: cert.certificatePdfUrl || `/api/certificates/download/${encodeURIComponent(cert.certificateNo || cert.id)}`,
-        revocationReason: cert.revocationReason,
-        revokedAt: cert.revokedAt,
-        qrCodeDataUrl: cert.qrCodeDataUrl,
-        verificationUrl: cert.verificationUrl,
-        createdTimestamp: cert.createdTimestamp || cert.createdAt,
-        issuer: cert.issuer,
-        disclaimer: cert.disclaimer,
+      candidateProfile,
+      certificate: primaryCert,
+      certificates: serializedCerts,
+      matchedCount: serializedCerts.length,
+      verificationMeta: {
+        verificationRefId,
+        matchedBy,
+        verifiedAt,
+        verificationHash: primaryCert.verificationHash,
+        registrySource: 'AIICQB Official Registry',
       },
     });
   } catch (err) {
@@ -256,40 +515,64 @@ export async function issueCertificateAdmin(req, res) {
       forceNew = true,
     } = req.body;
 
+    await db.hydrateCollections(['candidates', 'certifications', 'results', 'examAttempts', 'examLevels']);
     let candidate = candidateEmail
       ? db.findOne('candidates', c => c.email && c.email.toLowerCase() === candidateEmail.trim().toLowerCase())
-      : null;
-    let uid = candidate ? candidate.uid : `usr_${Date.now()}`;
-    let candId = candidateId || (candidate ? candidate.candidateId : await resolveOrCreateCanonicalCandidateId({ uid, email: candidateEmail }));
+      : (candidateId ? db.findOne('candidates', c => c.candidateId === candidateId) : null);
+    let uid = candidate ? candidate.uid : null;
+    let candId = candidateId || (candidate ? candidate.candidateId : null);
 
     const cert = db.findOne('certifications', c => c.id === certificationId || c.code === certificationId);
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certification not found' });
     }
 
+    const targetLevel = credentialLevel || cert.level || 'Professional Level';
+    const cleanEmail = (candidateEmail || candidate?.email || '').trim().toLowerCase();
+    const matchingResult = db.findOne('results', r =>
+      ((uid && r.candidateUid === uid) ||
+        (candId && r.candidateId === candId) ||
+        (cleanEmail && r.candidateEmail?.toLowerCase() === cleanEmail)) &&
+      (r.certificationId === cert.id || r.certificationCode === cert.code) &&
+      r.passed === true &&
+      String(r.examStatus || 'Passed').toLowerCase() === 'passed'
+    );
+
+    if (!matchingResult) {
+      return res.status(403).json({
+        success: false,
+        code: 'CERTIFICATE_BLOCKED_NOT_PASSED',
+        message: 'You have not passed the examination. Your certificate cannot be generated.',
+      });
+    }
+
     const certificate = await generateCertificate({
-      candidateUid: uid,
-      candidateName: candidateName || (candidate ? candidate.fullName : 'Certified Candidate'),
-      candidateId: candId,
-      candidateEmail: candidateEmail || (candidate ? candidate.email : 'candidate@aicqb.org'),
+      candidateUid: uid || matchingResult.candidateUid,
+      candidateName: candidateName || (candidate ? candidate.fullName : matchingResult.candidateName || 'Certified Candidate'),
+      candidateId: candId || matchingResult.candidateId,
+      candidateEmail: cleanEmail || matchingResult.candidateEmail,
       certificationId: cert.id,
       certificationName: cert.name,
       certificationCode: cert.code,
-      credentialLevel: credentialLevel || cert.level || 'Professional Level',
+      credentialLevel: matchingResult.certificationLevel || targetLevel,
       domainCode: cert.domainCode || 'AI',
       grade,
-      score: score !== undefined ? Number(score) : 85,
+      examStatus: 'Passed',
+      passed: true,
+      percentage: Number(matchingResult.percentage ?? score ?? 0),
+      score: Number(matchingResult.score ?? matchingResult.percentage ?? score ?? 0),
       issueDate,
       validUntil,
       certificateNo,
       forceNew,
     });
 
-    logAudit(req, 'ISSUE_CERTIFICATE_MANUAL', 'Certificate Management', `Issued ${certificate.certificateNo} to ${candidateName || candidateEmail}`);
+    logAudit(req, 'ISSUE_CERTIFICATE_MANUAL', 'Certificate Management', `Issued ${certificate.certificateNo} to ${candidateName || cleanEmail}`);
 
     return res.status(201).json({ success: true, message: 'Certificate issued successfully', certificate });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message || 'Failed to issue certificate' });
+    const status = err.message?.includes('not passed') || err.message?.includes('blocked') ? 403 : 500;
+    return res.status(status).json({ success: false, message: err.message || 'Failed to issue certificate' });
   }
 }
 
@@ -583,6 +866,10 @@ export async function reissueCertificateAdmin(req, res) {
       credentialLevel: oldCert.credentialLevel || oldCert.certificationLevel,
       grade: oldCert.grade,
       score: oldCert.examScore || oldCert.score,
+      percentage: oldCert.examScore || oldCert.score,
+      examStatus: 'Passed',
+      passed: true,
+      allowReissueFromCertId: oldCert.id,
       forceNew: true, // Forces brand new unique Certificate ID and Certificate Number
     });
 

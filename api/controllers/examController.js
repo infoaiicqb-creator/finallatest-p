@@ -17,6 +17,21 @@ import {
 } from '../services/examEnrollmentService.js';
 import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 
+function isAttemptInActiveCycle(attempt, scheduleOrEnrollment) {
+  if (!attempt) return false;
+  const activeCycle = Number(scheduleOrEnrollment?.attemptCycle || 1);
+  const cycleStartRaw = scheduleOrEnrollment?.cycleStartedAt;
+  const cycleStart = cycleStartRaw ? new Date(cycleStartRaw).getTime() : 0;
+  if (activeCycle > 1 || cycleStart > 0) {
+    if (attempt.attemptCycle !== undefined && attempt.attemptCycle !== null) {
+      return Number(attempt.attemptCycle) === activeCycle;
+    }
+    const attTs = new Date(attempt.submittedAt || attempt.startTime || attempt.createdAt || 0).getTime();
+    return cycleStart > 0 ? attTs >= cycleStart : true;
+  }
+  return true;
+}
+
 export async function getExams(req, res) {
   try {
     await db.hydrateCollection('exams');
@@ -453,7 +468,12 @@ export async function getCandidateSchedules(req, res) {
       );
     };
 
-    // STRICT RULE: Completed / passed level exams NEVER stay in Upcoming Exams; keep other unpaid/active levels independent.
+    // Deduplicate upcoming by (certification, level) & backfill from Firestore examEnrollments single source of truth
+    const candidateExamEnrollments = await getCandidateExamEnrollments(req.user.uid, req.user.candidateId, req.user.email, {
+      strictFirestore: Boolean(process.env.VERCEL),
+    });
+
+    // STRICT RULE: Completed / passed level exams NEVER stay in Upcoming Exams; keep other unpaid/active/exhausted levels independent.
     const seenUpcomingKeys = new Set();
     const pendingUpcoming = schedules.filter(s => {
       const normSCode = normCode(s.certificationCode);
@@ -469,13 +489,25 @@ export async function getCandidateSchedules(req, res) {
       const normSCode = normCode(s.certificationCode);
       const sLevel = canonicalLevelName(s.certificationLevel || s.level || s.examLevel || 'Professional Level');
       const sLvlKey = normalizeLevelKey(sLevel);
+      const matchedEeCycle = candidateExamEnrollments.find(
+        ee =>
+          ee.examId === getScopedExamId(s.certificationId, sLvlKey) ||
+          (((s.certificationId && ee.certificationId === s.certificationId) ||
+            (s.certificationCode && normCode(ee.certificationCode || ee.examCode) === normSCode)) &&
+            matchesRecordLevel(ee, sLvlKey))
+      );
+      const activeCycleRef = {
+        attemptCycle: Number(s.attemptCycle || matchedEeCycle?.attemptCycle || 1),
+        cycleStartedAt: s.cycleStartedAt || matchedEeCycle?.cycleStartedAt || null,
+      };
       const certAttempts = attempts.filter(a =>
+        isAttemptInActiveCycle(a, activeCycleRef) &&
         ((a.scheduleId === s.id || a.scheduleId === s.scheduleId) ||
           (((s.certificationId && a.certificationId === s.certificationId) ||
             (s.certificationCode && a.certificationCode && normCode(a.certificationCode) === normSCode)) &&
             matchesRecordLevel(a, sLevel)))
       );
-      // ONLY COMPLETED / SUBMITTED ATTEMPTS COUNT AGAINST THE ATTEMPT LIMIT FOR THIS LEVEL
+      // ONLY COMPLETED / SUBMITTED ATTEMPTS IN THE CURRENT CYCLE COUNT AGAINST THE ATTEMPT LIMIT FOR THIS LEVEL
       const completedCertAttempts = certAttempts.filter(a =>
         a.status === 'completed' || a.submitted === true || (a.percentage !== undefined && a.percentage !== null)
       );
@@ -486,7 +518,8 @@ export async function getCandidateSchedules(req, res) {
       const previousAttemptScore = lastAttempt?.score ?? lastAttempt?.percentage ?? s.lastAttemptScore ?? s.percentage ?? null;
       const previousAttemptResult = lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || 70)) ? 'Passed' : 'Failed') : (s.percentage !== undefined ? (s.percentage >= 70 ? 'Passed' : 'Failed') : null);
       const nextAttemptEligibility = attemptsRemaining > 0;
-      const isRetake = attemptsCompleted > 0;
+      const isRetake = attemptsCompleted > 0 && attemptsRemaining > 0;
+      const isMaxReached = attemptsRemaining === 0;
       let scheduledTime = s.scheduledTime;
       if (!scheduledTime || scheduledTime.includes('Retake Window Open')) {
         scheduledTime = '10:00 AM – 11:30 AM (IST)';
@@ -500,6 +533,11 @@ export async function getCandidateSchedules(req, res) {
         examId: s.examId || getScopedExamId(s.certificationId, sLvlKey),
         examCode: getLevelExamCode(s.certificationCode, sLvlKey),
         status: attemptsRemaining > 0 ? 'scheduled' : 'exhausted',
+        examStatus: isMaxReached ? 'Failed – Maximum Attempts Reached' : s.examStatus,
+        reEnrollRequired: isMaxReached,
+        attemptCycle: activeCycleRef.attemptCycle,
+        cycleStartedAt: activeCycleRef.cycleStartedAt,
+        reEnrollmentCount: Number(s.reEnrollmentCount || matchedEeCycle?.reEnrollmentCount || 0),
         scheduledTime,
         totalAttemptsAllowed,
         attemptsCompleted,
@@ -512,10 +550,6 @@ export async function getCandidateSchedules(req, res) {
       };
     });
 
-    // Deduplicate upcoming by (certification, level) & backfill from Firestore examEnrollments single source of truth
-    const candidateExamEnrollments = await getCandidateExamEnrollments(req.user.uid, req.user.candidateId, req.user.email, {
-      strictFirestore: Boolean(process.env.VERCEL),
-    });
     const uniqueUpcoming = [];
     const seenCertLevels = new Set();
     for (const u of pendingUpcoming) {
@@ -534,6 +568,7 @@ export async function getCandidateSchedules(req, res) {
         const inProgAttempt = attempts.find(
           a => a.status === 'in-progress' &&
             !a.submitted &&
+            isAttemptInActiveCycle(a, u) &&
             matchesRecordLevel(a, uLvlKey) &&
             ((u.id && (a.scheduleId === u.id || a.schedule_id === u.id)) ||
               (u.certificationId && a.certificationId === u.certificationId))
@@ -543,7 +578,7 @@ export async function getCandidateSchedules(req, res) {
           (inProgAttempt && ((inProgAttempt.answers && Object.keys(inProgAttempt.answers).length > 0) || inProgAttempt.startedAt))
         );
         const derivedExamStatus = u.attemptsRemaining === 0
-          ? 'COMPLETED'
+          ? 'Failed – Maximum Attempts Reached'
           : hasSavedProgress
             ? 'IN_PROGRESS'
             : 'ENROLLED';
@@ -551,8 +586,9 @@ export async function getCandidateSchedules(req, res) {
         uniqueUpcoming.push({
           ...u,
           paymentStatus: matchedEe?.paymentStatus || 'PAID',
-          enrollmentStatus: matchedEe?.enrollmentStatus || 'ACTIVE',
+          enrollmentStatus: u.attemptsRemaining === 0 ? 'FAILED_MAX_ATTEMPTS' : (matchedEe?.enrollmentStatus || 'ACTIVE'),
           examStatus: derivedExamStatus,
+          reEnrollRequired: u.attemptsRemaining === 0,
           purchasedAt: matchedEe?.purchasedAt || u.purchasedAt || u.createdAt,
           paymentTimestamp: matchedEe?.paymentTimestamp || matchedEe?.purchasedAt || u.purchasedAt || u.createdAt,
           startedAt: matchedEe?.startedAt || inProgAttempt?.startTime || null,
@@ -562,15 +598,16 @@ export async function getCandidateSchedules(req, res) {
       }
     }
 
-    // Also project any PAID/ACTIVE/ENROLLED/IN_PROGRESS Firestore examEnrollment directly into My Exams if schedule wasn't hydrated yet
+    // Also project any PAID/ACTIVE/ENROLLED/IN_PROGRESS/FAILED_MAX_ATTEMPTS Firestore examEnrollment directly into My Exams if schedule wasn't hydrated yet
     for (const ee of candidateExamEnrollments) {
       const paySt = String(ee.paymentStatus || '').toUpperCase();
       const enrSt = String(ee.enrollmentStatus || '').toUpperCase();
       const exSt = String(ee.examStatus || '').toUpperCase();
-      if (['COMPLETED', 'FAILED', 'PAYMENT_FAILED', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED'].includes(exSt)) continue;
+      const isExhaustedEe = exSt === 'FAILED_MAX_ATTEMPTS' || exSt === 'EXHAUSTED' || enrSt === 'FAILED_MAX_ATTEMPTS';
+      if (['COMPLETED', 'FAILED', 'PAYMENT_FAILED', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED'].includes(exSt)) continue;
       if (['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED'].includes(paySt)) continue;
       if (['CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'FAILED', 'PENDING'].includes(enrSt)) continue;
-      if (paySt !== 'PAID' && !['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(exSt)) continue;
+      if (paySt !== 'PAID' && !['PAID', 'ENROLLED', 'IN_PROGRESS', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(exSt)) continue;
 
       const eeCertId = ee.certificationId;
       const eeLevel = canonicalLevelName(ee.examLevel || 'Professional Level');
@@ -585,6 +622,9 @@ export async function getCandidateSchedules(req, res) {
       const day = String(examDate.getDate()).padStart(2, '0');
       const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
+      const eeMaxAtt = Number(ee.totalAttemptsAllowed || 3);
+      const eeCompletedAtt = Number(ee.attemptsCompleted || (isExhaustedEe ? eeMaxAtt : 0));
+      const eeRemainingAtt = isExhaustedEe ? 0 : Math.max(0, eeMaxAtt - eeCompletedAtt);
       const synthSched = {
         id: ee.scheduleId || `sch_${ee.id}`,
         scheduleId: ee.scheduleId || `sch_${ee.id}`,
@@ -612,17 +652,21 @@ export async function getCandidateSchedules(req, res) {
         mode: 'Online Proctored',
         durationMinutes: Number(ee.examDuration || 90),
         passingPercentage: Number(ee.passingPercentage || 70),
-        status: 'scheduled',
+        status: isExhaustedEe ? 'exhausted' : 'scheduled',
         paymentStatus: 'PAID',
-        enrollmentStatus: 'ACTIVE',
-        examStatus: exSt === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'ENROLLED',
+        enrollmentStatus: isExhaustedEe ? 'FAILED_MAX_ATTEMPTS' : 'ACTIVE',
+        examStatus: isExhaustedEe ? 'Failed – Maximum Attempts Reached' : (exSt === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'ENROLLED'),
+        reEnrollRequired: isExhaustedEe,
+        attemptCycle: Number(ee.attemptCycle || 1),
+        cycleStartedAt: ee.cycleStartedAt || ee.purchasedAt || null,
+        reEnrollmentCount: Number(ee.reEnrollmentCount || 0),
         purchasedAt: ee.purchasedAt || ee.updatedAt,
         paymentTimestamp: ee.paymentTimestamp || ee.purchasedAt || ee.updatedAt,
         startedAt: ee.startedAt || null,
-        totalAttemptsAllowed: 3,
-        attemptsCompleted: 0,
-        attemptsRemaining: 3,
-        isRetake: false,
+        totalAttemptsAllowed: eeMaxAtt,
+        attemptsCompleted: eeCompletedAtt,
+        attemptsRemaining: eeRemainingAtt,
+        isRetake: eeCompletedAtt > 0 && eeRemainingAtt > 0,
       };
       db.addDoc('examSchedules', synthSched);
       uniqueUpcoming.push(synthSched);
@@ -1071,9 +1115,15 @@ export async function startExam(req, res) {
     const negativeMarkingEnabled = Boolean(levelConfig?.negativeMarkingEnabled);
     const negativeMarkingValue = Number(levelConfig?.negativeMarkingValue || 0);
 
-    // Check attempt eligibility against configured maximum attempts for this exam level (atomic concurrency safe)
-    const attemptLockKey = `${uid || candidateId || candidateEmail}__${cert?.id || certId || certCode || 'cert'}__${targetExamLevelCode}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+    // Check attempt eligibility against configured maximum attempts for this exam level within active enrollment cycle (atomic concurrency safe)
+    const activeCycleNumber = Number(schedule?.attemptCycle || enrollment?.attemptCycle || 1);
+    const activeCycleRef = {
+      attemptCycle: activeCycleNumber,
+      cycleStartedAt: schedule?.cycleStartedAt || enrollment?.cycleStartedAt || null,
+    };
+    const attemptLockKey = `${uid || candidateId || candidateEmail}__${cert?.id || certId || certCode || 'cert'}__${targetExamLevelCode}_c${activeCycleNumber}`.replace(/[^a-zA-Z0-9_-]/g, '_');
     const allAttemptsForCert = db.find('examAttempts', a =>
+      isAttemptInActiveCycle(a, activeCycleRef) &&
       matchesCandidate(a) &&
       (a.certificationId === certId || (cert && a.certificationId === cert.id) || (certCode && a.certificationCode === certCode)) &&
       matchesRecordLevel(a, targetLevel)
@@ -1086,7 +1136,9 @@ export async function startExam(req, res) {
       return res.status(403).json({
         success: false,
         code: 'MAX_ATTEMPTS_REACHED',
-        message: `Maximum attempts reached (${allowedAttempts}/${allowedAttempts}) for ${targetLevel}. Please contact AIICQB Support.`,
+        examStatus: 'Failed – Maximum Attempts Reached',
+        reEnrollRequired: true,
+        message: 'You have reached the maximum number of attempts. Please re-enroll to continue.',
       });
     }
 
@@ -1324,6 +1376,7 @@ export async function startExam(req, res) {
           levelId: reg?.levelId || levelConfig?.levelId || null,
           levelName: targetLevel,
           examLevel: targetExamLevelCode,
+          attemptCycle: activeCycleNumber,
           attemptNumber: completedAttemptsForCert.length + 1,
           allowedAttempts,
           startTime: new Date().toISOString(),
@@ -1781,6 +1834,7 @@ export async function submitExam(req, res) {
       percentage,
       passingThreshold: effectivePassingPct,
       passed,
+      examStatus: passed ? 'Passed' : 'Failed',
       issueCertificateEligible: passed,
       publishedAt: submitTime,
     };
@@ -1894,10 +1948,15 @@ export async function submitExam(req, res) {
       // -------------------------------------------------------------------
       certificate = null;
 
-      // Check completed attempts for this candidate, certification AND level
+      // Check completed attempts in current active cycle for this candidate, certification AND level
+      const activeSubmitCycleRef = {
+        attemptCycle: Number(attempt.attemptCycle || schedule?.attemptCycle || 1),
+        cycleStartedAt: schedule?.cycleStartedAt || null,
+      };
       const completedPriorAttempts = db.find(
         'examAttempts',
         a =>
+          isAttemptInActiveCycle(a, activeSubmitCycleRef) &&
           (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
           (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
           matchesRecordLevel(a, resolvedCredentialLevel) &&
@@ -1911,6 +1970,8 @@ export async function submitExam(req, res) {
         passed: false,
         grade: 'Fail',
         attemptNumber: attemptCount,
+        attemptCycle: activeSubmitCycleRef.attemptCycle,
+        examStatus: attemptCount < maxAttemptsAllowed ? 'Failed' : 'Failed – Maximum Attempts Reached',
       };
 
       if (attemptCount < maxAttemptsAllowed) {
@@ -2032,6 +2093,8 @@ export async function submitExam(req, res) {
         if (schedule) {
           db.updateDoc('examSchedules', schedule.id, {
             status: 'exhausted',
+            examStatus: 'Failed – Maximum Attempts Reached',
+            reEnrollRequired: true,
             passed: false,
             retakeGranted: false,
             totalAttemptsAllowed: maxAttemptsAllowed,
@@ -2041,7 +2104,7 @@ export async function submitExam(req, res) {
             nextAttemptEligibility: false,
           });
         }
-        // Only once ALL attempts for this level are exhausted, mark level enrollment as exhausted
+        // Only once ALL attempts for this level are exhausted, mark level enrollment as Failed – Maximum Attempts Reached
         const normCodeExh = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
         const matchingEnrsExh = db.find(
           'enrollments',
@@ -2054,7 +2117,9 @@ export async function submitExam(req, res) {
         matchingEnrsExh.forEach((enr) => {
           db.updateDoc('enrollments', enr.id, {
             status: 'exhausted',
-            examStatus: 'EXHAUSTED',
+            enrollmentStatus: 'FAILED_MAX_ATTEMPTS',
+            examStatus: 'Failed – Maximum Attempts Reached',
+            reEnrollRequired: true,
             retakeEligible: false,
             attemptsCompleted: attemptCount,
             attemptsRemaining: 0,
@@ -2072,9 +2137,15 @@ export async function submitExam(req, res) {
           certificationCode: attempt.certificationCode,
           examName: attempt.certificationName,
           examLevel: resolvedCredentialLevel,
-          examStatus: 'COMPLETED',
+          examStatus: 'FAILED_MAX_ATTEMPTS',
           paymentStatus: 'PAID',
-          enrollmentStatus: 'ENROLLED',
+          enrollmentStatus: 'FAILED_MAX_ATTEMPTS',
+          attemptCycle: activeSubmitCycleRef.attemptCycle,
+          cycleStartedAt: activeSubmitCycleRef.cycleStartedAt,
+          attemptsCompleted: attemptCount,
+          attemptsRemaining: 0,
+          totalAttemptsAllowed: maxAttemptsAllowed,
+          allowResetForRetake: true,
           completedAt: submitTime,
           result: failResultObj,
         });
@@ -2091,11 +2162,16 @@ export async function submitExam(req, res) {
             ? 'Grade A (Merit)'
             : 'Grade B (Pass)');
 
+    const activeCountCycleRef = {
+      attemptCycle: Number(attempt.attemptCycle || schedule?.attemptCycle || 1),
+      cycleStartedAt: schedule?.cycleStartedAt || null,
+    };
     const completedCountAll = Math.max(
       1,
       db.find(
         'examAttempts',
         a =>
+          isAttemptInActiveCycle(a, activeCountCycleRef) &&
           (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
           (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
           matchesRecordLevel(a, resolvedCredentialLevel) &&
@@ -2125,13 +2201,16 @@ export async function submitExam(req, res) {
       `Exam submitted for ${attempt.certificationName} (${resolvedCredentialLevel}) by ${req.user.email} - Score: ${percentage}% (${correctCount}/${totalQuestionsCount} correct, pass >= ${effectivePassingPct}%) - ${calculatedGrade}`
     );
 
+    const remainingAfterSubmit = passed ? 0 : Math.max(0, maxAttemptsAllowed - completedCountAll);
+    const reEnrollRequiredAfterSubmit = !passed && remainingAfterSubmit === 0;
+
     return res.json({
       success: true,
       message: passed
-        ? 'Congratulations! You have passed your AIICQB certification examination.'
-        : retakeGranted
-          ? `Your score of ${percentage}% did not meet the ${effectivePassingPct}% passing threshold. You may retake this examination.`
-          : `You have used all ${maxAttemptsAllowed} examination attempts. Please contact AIICQB support for further assistance.`,
+        ? 'Congratulations! Your certificate is available.'
+        : reEnrollRequiredAfterSubmit
+          ? 'You have reached the maximum number of attempts. Please re-enroll to continue.'
+          : 'You have not passed the examination. Your certificate cannot be generated.',
       results: {
         score: totalScore,
         maxScore,
@@ -2145,6 +2224,18 @@ export async function submitExam(req, res) {
         negativePenaltyDeducted,
         grade: calculatedGrade,
         passed,
+        examStatus: passed
+          ? 'Passed'
+          : reEnrollRequiredAfterSubmit
+            ? 'Failed – Maximum Attempts Reached'
+            : 'Failed',
+        certificateAllowed: passed,
+        reEnrollRequired: reEnrollRequiredAfterSubmit,
+        statusMessage: passed
+          ? 'Congratulations! Your certificate is available.'
+          : reEnrollRequiredAfterSubmit
+            ? 'You have reached the maximum number of attempts. Please re-enroll to continue.'
+            : 'You have not passed the examination. Your certificate cannot be generated.',
         passingThreshold: effectivePassingPct,
         certificationLevel: resolvedCredentialLevel,
         candidateName,
@@ -2153,7 +2244,7 @@ export async function submitExam(req, res) {
         retakeGranted,
         totalAttemptsAllowed: maxAttemptsAllowed,
         attemptsCompleted: completedCountAll,
-        attemptsRemaining: passed ? 0 : Math.max(0, maxAttemptsAllowed - completedCountAll),
+        attemptsRemaining: remainingAfterSubmit,
         retakeScheduleId: retakeScheduleRecord?.id || null,
       },
     });

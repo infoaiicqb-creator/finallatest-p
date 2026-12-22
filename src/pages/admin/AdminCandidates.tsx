@@ -2,7 +2,26 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { CandidateProfile } from '../../types';
 import { AdminPagination } from '../../components/AdminPagination';
-import { Users, Plus, Search, Eye, Edit3, Trash2, Power, CheckCircle2, X, Loader2, Award, Calendar } from 'lucide-react';
+import {
+  Users,
+  Plus,
+  Search,
+  Eye,
+  Edit3,
+  Trash2,
+  Power,
+  CheckCircle2,
+  X,
+  Loader2,
+  Award,
+  CreditCard,
+  ShieldOff,
+  AlertTriangle,
+  Monitor,
+  Clock,
+  ClipboardList,
+  BookOpen,
+} from 'lucide-react';
 
 export const AdminCandidates: React.FC = () => {
   const [candidates, setCandidates] = useState<CandidateProfile[]>(() => {
@@ -18,15 +37,17 @@ export const AdminCandidates: React.FC = () => {
   const [selectedStatus, setSelectedStatus] = useState('All');
   const [selectedDomain, setSelectedDomain] = useState('All Domains');
   const [activeCandidateDetail, setActiveCandidateDetail] = useState<any>(null);
+  const [detailTab, setDetailTab] = useState<'overview' | 'exams' | 'payments' | 'enrollments'>('overview');
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  // CRUD Modals State
+  // CRUD & Confirmation Modals State
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingCandidate, setEditingCandidate] = useState<any>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<{ candidateId: string; fullName: string; email?: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -60,7 +81,9 @@ export const AdminCandidates: React.FC = () => {
       });
       if (res.success && Array.isArray(res.candidates)) {
         setCandidates(res.candidates);
-        try { localStorage.setItem('aicqb_admin_candidates', JSON.stringify(res.candidates)); } catch (_) { }
+        try {
+          localStorage.setItem('aicqb_admin_candidates', JSON.stringify(res.candidates));
+        } catch (_) {}
       }
     } catch (err) {
       console.error('Failed to load candidates:', err);
@@ -75,7 +98,7 @@ export const AdminCandidates: React.FC = () => {
       email: '',
       phoneNumber: '',
       country: '',
-      domain: '',
+      domain: 'Technology & IT',
       status: 'Active',
       rewardPoints: 0,
     });
@@ -130,26 +153,68 @@ export const AdminCandidates: React.FC = () => {
     }
   };
 
-  const handleDeleteCandidate = async (candidateId: string, name: string) => {
-    // Instant deletion without any confirmation popup (per user instruction: "do not give delete pop up")
-    // Optimistic UI update
-    setCandidates((prev) => prev.filter((c) => c.candidateId !== candidateId && c.id !== candidateId));
-    showToast(`Candidate ${name || candidateId} deleted successfully.`);
-
+  const handleConfirmDeleteCandidate = async () => {
+    if (!confirmDeleteTarget) return;
+    const target = confirmDeleteTarget;
     try {
-      await api.deleteAdminCandidate(candidateId);
+      setActionLoading(true);
+      await api.deleteAdminCandidate(target.candidateId);
+      setConfirmDeleteTarget(null);
+      setActiveCandidateDetail(null);
+      setCandidates((prev) => prev.filter((c) => c.candidateId !== target.candidateId && c.id !== target.candidateId));
+      showToast(`Candidate ${target.fullName || target.candidateId} deleted and sessions revoked.`);
       loadCandidates();
     } catch (err: any) {
       showToast(err.message || 'Failed to delete candidate', 'error');
-      loadCandidates();
+    } finally {
+      setActionLoading(false);
     }
   };
 
-  const displayCandidates = candidates;
+  const handleToggleAccountStatus = async (cand: any) => {
+    const id = cand.candidateId || cand.uid || cand.id;
+    const current = String(cand.accountStatus || cand.status || 'Active').toLowerCase();
+    try {
+      setActionLoading(true);
+      if (current === 'active') {
+        await api.deactivateAdminCandidate(id);
+        showToast(`Deactivated ${cand.fullName} and logged out all devices.`);
+      } else {
+        await api.activateAdminCandidate(id);
+        showToast(`Reactivated ${cand.fullName}.`);
+      }
+      await loadCandidates();
+      if (activeCandidateDetail?.candidate?.candidateId === cand.candidateId) {
+        handleViewCandidate(id);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update account status', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRevokeSessions = async (cand: any) => {
+    const id = cand.candidateId || cand.uid || cand.id;
+    try {
+      setActionLoading(true);
+      await api.revokeCandidateSessions(id);
+      showToast(`Revoked all active login sessions for ${cand.fullName}.`);
+      await loadCandidates();
+      if (activeCandidateDetail?.candidate?.candidateId === cand.candidateId) {
+        handleViewCandidate(id);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Failed to revoke sessions', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const handleViewCandidate = async (candidateId: string) => {
     try {
       setLoadingDetail(true);
+      setDetailTab('overview');
       const res = await api.getAdminCandidateDetails(candidateId);
       if (res.success) {
         setActiveCandidateDetail(res);
@@ -161,15 +226,29 @@ export const AdminCandidates: React.FC = () => {
     }
   };
 
+  const displayCandidates = candidates;
+  const formatDateTime = (iso?: string | null) => {
+    if (!iso) return 'Never';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   return (
     <div className="space-y-6">
-      {/* Toast Notification (Replaces Popups) */}
       {toast && (
         <div
-          className={`fixed bottom-6 right-6 z-[1000] px-5 py-3.5 rounded-2xl shadow-2xl border text-xs font-bold flex items-center space-x-2.5 animate-in slide-in-from-bottom duration-200 ${toast.type === 'success'
-            ? 'bg-emerald-950 text-emerald-100 border-emerald-500/50 shadow-emerald-950/40'
-            : 'bg-red-950 text-red-100 border-red-500/50 shadow-red-950/40'
-            }`}
+          className={`fixed bottom-6 right-6 z-[1000] px-5 py-3.5 rounded-2xl shadow-2xl border text-xs font-bold flex items-center space-x-2.5 animate-in slide-in-from-bottom duration-200 ${
+            toast.type === 'success'
+              ? 'bg-emerald-950 text-emerald-100 border-emerald-500/50 shadow-emerald-950/40'
+              : 'bg-red-950 text-red-100 border-red-500/50 shadow-red-950/40'
+          }`}
         >
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
@@ -190,19 +269,19 @@ export const AdminCandidates: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-gray-500 mt-0.5">
-            Manage candidate registrations, profiles, domains, and proctored examination enrollments.
+            Monitor exam attempts, re-enrollments, Razorpay payments, certificate eligibility, and active login sessions.
           </p>
         </div>
         <button
           onClick={handleOpenAdd}
-          className="px-4 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-lg shadow-sm transition-all flex items-center space-x-1.5 self-start sm:self-auto"
+          className="px-4 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-lg shadow-sm transition-all flex items-center space-x-1.5 self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Add Candidate</span>
         </button>
       </div>
 
-      {/* Filter Bar matching Image 5 #4 */}
+      {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex flex-col sm:flex-row gap-3 text-xs">
         <select
           value={selectedDomain}
@@ -210,12 +289,12 @@ export const AdminCandidates: React.FC = () => {
           className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-medium"
         >
           <option value="All Domains">All Domains</option>
-          <option value="Software Testing & Quality Engineering">Software Testing & Quality Engineering</option>
-          <option value="Artificial Intelligence & Machine Learning">Artificial Intelligence & Machine Learning</option>
+          <option value="Software Testing & Quality Engineering">Software Testing &amp; Quality Engineering</option>
+          <option value="Artificial Intelligence & Machine Learning">Artificial Intelligence &amp; Machine Learning</option>
           <option value="Playwright Automation Engineering">Playwright Automation Engineering</option>
-          <option value="Data Science & Machine Learning">Data Science & Machine Learning</option>
-          <option value="Cybersecurity & Governance">Cybersecurity & Governance</option>
-          <option value="Technology & IT">Technology & IT</option>
+          <option value="Data Science & Machine Learning">Data Science &amp; Machine Learning</option>
+          <option value="Cybersecurity & Governance">Cybersecurity &amp; Governance</option>
+          <option value="Technology & IT">Technology &amp; IT</option>
         </select>
 
         <select
@@ -234,74 +313,168 @@ export const AdminCandidates: React.FC = () => {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by name, email or ID..."
+            placeholder="Search by Candidate ID (AIICQB-...), name or email..."
             className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716]"
           />
         </div>
       </div>
 
-      {/* Candidates Table matching Image 5 #4 */}
+      {/* Candidates Table */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[11px] border-b border-gray-200">
+            <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
               <tr>
-                <th className="py-3.5 px-6">Candidate ID</th>
-                <th className="py-3.5 px-6">Name</th>
-                <th className="py-3.5 px-6">Email</th>
-                <th className="py-3.5 px-6">Domain / Country</th>
-                <th className="py-3.5 px-6">Status</th>
-                <th className="py-3.5 px-6 text-right">Actions</th>
+                <th className="py-3.5 px-4">Candidate</th>
+                <th className="py-3.5 px-4">Exam Attempts &amp; Re-Enroll</th>
+                <th className="py-3.5 px-4">Payments &amp; Enrollments</th>
+                <th className="py-3.5 px-4">Cert Eligibility</th>
+                <th className="py-3.5 px-4">Session &amp; Last Login</th>
+                <th className="py-3.5 px-4">Account Status</th>
+                <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {displayCandidates.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-gray-400">
-                    <Users className="w-8 h-8 mx-auto text-gray-300 mb-2" />
-                    <p className="font-semibold text-sm">No Candidate Records Found</p>
-                    <p className="text-[11px] mt-0.5">Click "Add Candidate" to register a candidate or wait for candidate signups.</p>
+                  <td colSpan={7} className="py-12 text-center text-gray-400">
+                    {loading ? (
+                      <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#F47716]" />
+                    ) : (
+                      <>
+                        <Users className="w-8 h-8 mx-auto text-gray-300 mb-2" />
+                        <p className="font-semibold text-sm">No Candidate Records Found</p>
+                        <p className="text-[11px] mt-0.5">
+                          Click &quot;Add Candidate&quot; to register a candidate or adjust search filters.
+                        </p>
+                      </>
+                    )}
                   </td>
                 </tr>
               ) : (
                 displayCandidates
                   .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                  .map((c: any) => (
-                <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="py-4 px-6 font-mono font-bold text-[#F47716]">{c.candidateId}</td>
-                  <td className="py-4 px-6 font-bold text-[#10264B]">{c.fullName}</td>
-                  <td className="py-4 px-6 text-gray-600">{c.email}</td>
-                  <td className="py-4 px-6 text-gray-600 font-medium">{c.domain || c.country || 'Technology & IT'}</td>
-                  <td className="py-4 px-6">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-700 border border-green-200">
-                      {c.status || 'Active'}
-                    </span>
-                  </td>
-                  <td className="py-4 px-6 text-right space-x-1.5 whitespace-nowrap">
-                    <button
-                      onClick={() => handleViewCandidate(c.candidateId)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-[#10264B] hover:bg-slate-100 transition-colors"
-                      title="View Profile Details"
-                    >
-                      <Eye className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleOpenEdit(c)}
-                      className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition-colors"
-                      title="Edit Candidate Information"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteCandidate(c.candidateId, c.fullName)}
-                      className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors"
-                      title="Delete Candidate Record"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </td>
-                </tr>
-              )))}
+                  .map((c: any) => {
+                    const acctSt = String(c.accountStatus || c.status || 'Active');
+                    const isActiveAcct = acctSt.toLowerCase() === 'active';
+                    return (
+                      <tr key={c.id || c.candidateId} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3.5 px-4 align-top">
+                          <span className="font-mono font-bold text-[#F47716] block">{c.candidateId}</span>
+                          <span className="font-bold text-[#10264B] block">{c.fullName}</span>
+                          <span className="text-[11px] text-gray-500 block">{c.email}</span>
+                        </td>
+                        <td className="py-3.5 px-4 align-top space-y-1">
+                          <div className="font-semibold text-slate-700">
+                            Total: <span className="text-[#10264B] font-bold">{c.totalAttempts ?? 0}</span> • Failed:{' '}
+                            <span className="text-rose-600 font-bold">{c.failedAttempts ?? 0}</span>
+                          </div>
+                          {c.maxAttemptsReached ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                              Max Reached • {c.reEnrollmentStatus || 'Re-Enroll Required'}
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
+                              {c.reEnrollmentStatus || 'Not Required'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 align-top space-y-1">
+                          <span className="block font-bold text-[#10264B]">{c.paymentStatusSummary || 'No Payments'}</span>
+                          <span className="text-[11px] text-slate-500 block">
+                            Active Enrollments: <strong>{c.activeEnrollmentsCount ?? 0}</strong>
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 align-top">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                              String(c.certificateEligibility || '').startsWith('Issued') || c.certificateEligibility === 'Eligible'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : String(c.certificateEligibility || '').startsWith('Blocked')
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            {c.certificateEligibility || 'Not Enrolled'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 align-top space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                                c.activeSession?.isActive ? 'bg-emerald-500' : 'bg-slate-300'
+                              }`}
+                            />
+                            <span className="font-semibold text-[11px] text-slate-700 truncate max-w-[140px]">
+                              {c.activeSession?.isActive ? c.activeSession.deviceInfo || 'Active Session' : 'Offline'}
+                            </span>
+                          </div>
+                          <span className="text-[10.5px] text-gray-400 block">
+                            Last Login: {formatDateTime(c.lastLoginAt)}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 align-top">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                              isActiveAcct
+                                ? 'bg-green-50 text-green-700 border-green-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }`}
+                          >
+                            {acctSt}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 align-top text-right space-x-1 whitespace-nowrap">
+                          <button
+                            onClick={() => handleViewCandidate(c.candidateId || c.uid)}
+                            className="p-1.5 rounded-lg text-slate-600 hover:text-[#10264B] hover:bg-slate-100 transition-colors cursor-pointer"
+                            title="View History & Details"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleOpenEdit(c)}
+                            className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition-colors cursor-pointer"
+                            title="Edit Candidate"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleRevokeSessions(c)}
+                            className="p-1.5 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer"
+                            title="Revoke Active Sessions"
+                          >
+                            <ShieldOff className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleToggleAccountStatus(c)}
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              isActiveAcct
+                                ? 'text-orange-600 hover:bg-orange-50'
+                                : 'text-emerald-600 hover:bg-emerald-50'
+                            }`}
+                            title={isActiveAcct ? 'Deactivate Candidate' : 'Reactivate Candidate'}
+                          >
+                            <Power className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() =>
+                              setConfirmDeleteTarget({
+                                candidateId: c.candidateId || c.uid || c.id,
+                                fullName: c.fullName,
+                                email: c.email,
+                              })
+                            }
+                            className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                            title="Delete Candidate Account"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+              )}
             </tbody>
           </table>
         </div>
@@ -319,66 +492,330 @@ export const AdminCandidates: React.FC = () => {
         />
       </div>
 
-      {/* Candidate Profile Details Drawer / Modal */}
-      {activeCandidateDetail && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-sm text-[#10264B] flex items-center space-x-2">
-                <Users className="w-4 h-4 text-[#F47716]" />
-                <span>Candidate Profile Dossier</span>
-              </h3>
-              <button onClick={() => setActiveCandidateDetail(null)} className="text-gray-400 hover:text-gray-600">
-                <X className="w-4 h-4" />
+      {/* Confirmation Popup before Deleting User */}
+      {confirmDeleteTarget && (
+        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-100">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-black text-[#10264B]">Confirm Delete User</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Are you sure you want to permanently delete{' '}
+                  <strong className="text-[#10264B]">{confirmDeleteTarget.fullName}</strong> (
+                  <span className="font-mono font-bold text-[#F47716]">{confirmDeleteTarget.candidateId}</span>)?
+                </p>
+                <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5 mt-2">
+                  This will immediately revoke all active login sessions, delete Firebase Authentication access, and log the candidate out across all devices.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => setConfirmDeleteTarget(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={handleConfirmDeleteCandidate}
+                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-65"
+              >
+                {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                <span>Delete User</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
 
-            <div className="space-y-4 text-xs">
-              <div className="flex items-center space-x-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <div className="w-12 h-12 rounded-full bg-[#10264B] text-white flex items-center justify-center font-bold text-base">
-                  {activeCandidateDetail.candidate.fullName?.charAt(0) || 'C'}
+      {/* Candidate Profile Details & History Modal */}
+      {(activeCandidateDetail || loadingDetail) && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 space-y-4 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
+            {loadingDetail && !activeCandidateDetail ? (
+              <div className="py-12 text-center space-y-2">
+                <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto" />
+                <p className="text-xs text-slate-500 font-semibold">Loading candidate history...</p>
+              </div>
+            ) : activeCandidateDetail ? (
+              <>
+                <div className="flex items-center justify-between border-b pb-3">
+                  <h3 className="font-bold text-sm text-[#10264B] flex items-center space-x-2">
+                    <Users className="w-4 h-4 text-[#F47716]" />
+                    <span>Candidate Dossier &amp; Complete History</span>
+                  </h3>
+                  <button onClick={() => setActiveCandidateDetail(null)} className="text-gray-400 hover:text-gray-600 cursor-pointer">
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <div>
-                  <h4 className="text-sm font-bold text-[#10264B]">{activeCandidateDetail.candidate.fullName}</h4>
-                  <p className="text-gray-500 font-mono">{activeCandidateDetail.candidate.candidateId}</p>
-                  <p className="text-gray-500">{activeCandidateDetail.candidate.email}</p>
+
+                {/* Top Summary Card */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+                  <div className="flex items-center space-x-3.5">
+                    <div className="w-12 h-12 rounded-full bg-[#10264B] text-white flex items-center justify-center font-bold text-base flex-shrink-0">
+                      {activeCandidateDetail.candidate.fullName?.charAt(0) || 'C'}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-black text-[#10264B]">{activeCandidateDetail.candidate.fullName}</h4>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            String(activeCandidateDetail.userSession?.accountStatus || 'Active').toLowerCase() === 'active'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {activeCandidateDetail.userSession?.accountStatus || 'Active'}
+                        </span>
+                      </div>
+                      <p className="text-[#F47716] font-mono font-bold">{activeCandidateDetail.candidate.candidateId}</p>
+                      <p className="text-gray-500">{activeCandidateDetail.candidate.email}</p>
+                    </div>
+                  </div>
+
+                  {/* Quick Admin Actions */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeSessions(activeCandidateDetail.candidate)}
+                      className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      <span>Revoke Sessions</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleAccountStatus(activeCandidateDetail.candidate)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#10264B] font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      <span>
+                        {String(activeCandidateDetail.userSession?.accountStatus || 'Active').toLowerCase() === 'active'
+                          ? 'Deactivate'
+                          : 'Activate'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmDeleteTarget({
+                          candidateId: activeCandidateDetail.candidate.candidateId,
+                          fullName: activeCandidateDetail.candidate.fullName,
+                          email: activeCandidateDetail.candidate.email,
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete User</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {/* Enrollments */}
-              <div>
-                <h5 className="font-bold text-[#10264B] mb-2">Enrollments ({activeCandidateDetail.enrollments?.length || 0})</h5>
-                {activeCandidateDetail.enrollments?.length > 0 ? (
-                  <div className="space-y-2">
-                    {activeCandidateDetail.enrollments.map((enr: any) => (
-                      <div key={enr.id} className="p-3 bg-slate-50 border rounded flex justify-between">
-                        <span>{enr.certificationName}</span>
-                        <span className="font-bold text-green-600">{enr.status}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-gray-400 italic">No certifications enrolled yet.</p>
-                )}
-              </div>
+                {/* History Navigation Tabs */}
+                <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('overview')}
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
+                      detailTab === 'overview' ? 'bg-[#10264B] text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                    <span>Session &amp; Certificates</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('exams')}
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
+                      detailTab === 'exams' ? 'bg-[#10264B] text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" />
+                    <span>Exam History ({activeCandidateDetail.examAttempts?.length || 0})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('payments')}
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
+                      detailTab === 'payments' ? 'bg-[#10264B] text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Payment History ({activeCandidateDetail.payments?.length || 0})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab('enrollments')}
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
+                      detailTab === 'enrollments' ? 'bg-[#10264B] text-white' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Enrollment History ({activeCandidateDetail.enrollments?.length || 0})</span>
+                  </button>
+                </div>
 
-              {/* Certificates */}
-              <div>
-                <h5 className="font-bold text-[#10264B] mb-2">Issued Certificates ({activeCandidateDetail.certificates?.length || 0})</h5>
-                {activeCandidateDetail.certificates?.length > 0 ? (
-                  <div className="space-y-2">
-                    {activeCandidateDetail.certificates.map((cert: any) => (
-                      <div key={cert.id} className="p-3 bg-slate-50 border rounded flex justify-between">
-                        <span className="font-mono text-[#F47716] font-bold">{cert.certificateNo}</span>
-                        <span>{cert.certificationName}</span>
+                {/* Tab Content */}
+                {detailTab === 'overview' && (
+                  <div className="space-y-4 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Active Login Session</span>
+                        <span className="font-bold text-[#10264B]">
+                          {activeCandidateDetail.userSession?.isActive
+                            ? activeCandidateDetail.userSession.activeDeviceInfo || 'Online'
+                            : 'No Active Session'}
+                        </span>
                       </div>
-                    ))}
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Last Login Timestamp</span>
+                        <span className="font-bold text-slate-700 flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          {formatDateTime(activeCandidateDetail.userSession?.lastLoginAt)}
+                        </span>
+                      </div>
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                        <span className="text-[10px] font-bold uppercase text-slate-400 block">Issued Certificates</span>
+                        <span className="font-bold text-emerald-700">
+                          {activeCandidateDetail.certificates?.length || 0} Certificate(s)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <h5 className="font-bold text-[#10264B] mb-2 flex items-center gap-1.5">
+                        <Award className="w-4 h-4 text-[#F47716]" />
+                        <span>Issued Certificates ({activeCandidateDetail.certificates?.length || 0})</span>
+                      </h5>
+                      {activeCandidateDetail.certificates?.length > 0 ? (
+                        <div className="space-y-2">
+                          {activeCandidateDetail.certificates.map((cert: any) => (
+                            <div key={cert.id} className="p-3 bg-slate-50 border rounded-xl flex justify-between items-center">
+                              <div>
+                                <span className="font-mono text-[#F47716] font-bold block">{cert.certificateNo}</span>
+                                <span className="font-semibold text-[#10264B]">{cert.certificationName}</span>
+                              </div>
+                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                                {cert.status || 'Issued'} • {cert.examScore ?? cert.score}%
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-gray-400 italic">No certificates issued yet.</p>
+                      )}
+                    </div>
                   </div>
-                ) : (
-                  <p className="text-gray-400 italic">No certificates issued yet.</p>
                 )}
-              </div>
-            </div>
+
+                {detailTab === 'exams' && (
+                  <div className="space-y-2 text-xs">
+                    {activeCandidateDetail.examAttempts?.length > 0 ? (
+                      activeCandidateDetail.examAttempts.map((att: any) => (
+                        <div key={att.id || att.attemptId} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap justify-between gap-2 items-center">
+                          <div>
+                            <span className="font-bold text-[#10264B] block">
+                              {att.certificationName} ({att.levelName || att.certificationLevel || 'Standard'})
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              Cycle {att.attemptCycle || 1} • Attempt {att.attemptNumber || 1} of {att.allowedAttempts || 3} •{' '}
+                              {formatDateTime(att.submittedAt || att.startTime || att.createdAt)}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                att.passed
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : att.status === 'in-progress'
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {att.passed ? `Passed (${att.percentage ?? att.score}%)` : att.status === 'in-progress' ? 'In Progress' : `Failed (${att.percentage ?? att.score ?? 0}%)`}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-gray-400 italic py-4 text-center">No exam attempt history recorded.</p>
+                    )}
+                  </div>
+                )}
+
+                {detailTab === 'payments' && (
+                  <div className="space-y-2 text-xs">
+                    {activeCandidateDetail.payments?.length > 0 ? (
+                      activeCandidateDetail.payments.map((pay: any) => (
+                        <div key={pay.id || pay.paymentId} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap justify-between gap-2 items-center">
+                          <div>
+                            <span className="font-bold text-[#10264B] block">
+                              {pay.certificationName} ({pay.certificationLevel || pay.levelName || 'Standard'})
+                              {pay.isReEnrollment && (
+                                <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-[9.5px] font-bold">
+                                  Re-Enrollment
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-500 block">
+                              Order: {pay.razorpayOrderId || 'N/A'} • Payment: {pay.razorpayPaymentId || pay.paymentId}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span className="font-bold text-[#10264B] block">
+                              {pay.currency || 'INR'} {pay.amount}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                ['success', 'successful', 'paid'].includes(String(pay.paymentStatus || pay.status || '').toLowerCase())
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {pay.paymentStatus || pay.status}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-gray-400 italic py-4 text-center">No payment transactions recorded.</p>
+                    )}
+                  </div>
+                )}
+
+                {detailTab === 'enrollments' && (
+                  <div className="space-y-2 text-xs">
+                    {activeCandidateDetail.enrollments?.length > 0 ? (
+                      activeCandidateDetail.enrollments.map((enr: any) => (
+                        <div key={enr.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap justify-between gap-2 items-center">
+                          <div>
+                            <span className="font-bold text-[#10264B] block">
+                              {enr.certificationName} ({enr.certificationLevel || enr.examLevel || 'Standard'})
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-500 block">
+                              {enr.enrollmentId || enr.id} • Cycle {enr.attemptCycle || 1} • Remaining Attempts: {enr.attemptsRemaining ?? 3}/{enr.totalAttemptsAllowed ?? 3}
+                            </span>
+                          </div>
+                          <span className="px-2.5 py-0.5 rounded-full font-bold bg-blue-50 text-[#10264B] border border-blue-200">
+                            {enr.examStatus || enr.enrollmentStatus || enr.status}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-gray-400 italic py-4 text-center">No enrollment records found.</p>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : null}
           </div>
         </div>
       )}
@@ -392,7 +829,7 @@ export const AdminCandidates: React.FC = () => {
                 <Plus className="w-5 h-5 text-[#F47716]" />
                 <span>Add New Candidate</span>
               </h3>
-              <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-gray-600">
+              <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-gray-600 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -438,9 +875,9 @@ export const AdminCandidates: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, domain: e.target.value })}
                     className="w-full p-2.5 border rounded-lg focus:ring-1 focus:ring-[#F47716] focus:outline-none bg-white"
                   >
-                    <option>Technology & IT</option>
-                    <option>Data & AI</option>
-                    <option>Business & Mgmt</option>
+                    <option>Technology &amp; IT</option>
+                    <option>Data &amp; AI</option>
+                    <option>Business &amp; Mgmt</option>
                     <option>Healthcare</option>
                     <option>Cloud Computing</option>
                     <option>Cybersecurity</option>
@@ -462,14 +899,14 @@ export const AdminCandidates: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 border rounded-lg hover:bg-slate-50 font-semibold"
+                  className="px-4 py-2 border rounded-lg hover:bg-slate-50 font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={actionLoading}
-                  className="px-5 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5"
+                  className="px-5 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5 cursor-pointer"
                 >
                   {actionLoading && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Save Candidate</span>
@@ -489,7 +926,7 @@ export const AdminCandidates: React.FC = () => {
                 <Edit3 className="w-5 h-5 text-blue-600" />
                 <span>Edit Candidate ({editingCandidate.candidateId})</span>
               </h3>
-              <button onClick={() => setEditingCandidate(null)} className="text-gray-400 hover:text-gray-600">
+              <button onClick={() => setEditingCandidate(null)} className="text-gray-400 hover:text-gray-600 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -571,14 +1008,14 @@ export const AdminCandidates: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setEditingCandidate(null)}
-                  className="px-4 py-2 border rounded-lg hover:bg-slate-50 font-semibold"
+                  className="px-4 py-2 border rounded-lg hover:bg-slate-50 font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={actionLoading}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-sm flex items-center space-x-1.5 cursor-pointer"
                 >
                   {actionLoading && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Save Changes</span>
@@ -591,4 +1028,3 @@ export const AdminCandidates: React.FC = () => {
     </div>
   );
 };
-

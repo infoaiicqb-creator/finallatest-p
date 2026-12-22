@@ -24,8 +24,17 @@ export const VerifyCertificate: React.FC = () => {
   const [result, setResult] = useState<{
     isValid: boolean;
     certificate?: any;
+    certificates?: any[];
+    candidateFound?: boolean;
+    hasIssuedCertificates?: boolean;
+    candidateProfile?: any;
+    verificationMeta?: any;
+    status?: string;
+    isRevoked?: boolean;
+    isExpired?: boolean;
     message?: string;
   } | null>(null);
+  const [selectedCertIndex, setSelectedCertIndex] = useState(0);
   const [showModal, setShowModal] = useState(false);
 
   useEffect(() => {
@@ -41,6 +50,7 @@ export const VerifyCertificate: React.FC = () => {
     try {
       setLoading(true);
       setResult(null);
+      setSelectedCertIndex(0);
       const res = await api.verifyCertificate(idToVerify.trim());
       setResult(res);
       if (searchParams.get('download') === 'true' && res?.isValid) {
@@ -187,10 +197,46 @@ export const VerifyCertificate: React.FC = () => {
         </div>
 
         {/* Live Verification Result Display */}
-        {result && (
+        {result && (() => {
+          const matchedCerts =
+            Array.isArray(result.certificates) && result.certificates.length > 0
+              ? result.certificates
+              : result.certificate
+              ? [result.certificate]
+              : [];
+          const activeCert = matchedCerts[selectedCertIndex] || result.certificate;
+          const activeRevoked = Boolean(activeCert?.isRevoked || activeCert?.status === 'Revoked' || result.isRevoked);
+          const activeExpired = Boolean(!activeRevoked && (activeCert?.isExpired || activeCert?.status === 'Expired' || result.isExpired));
+          const activeValid = Boolean(activeCert && !activeRevoked && !activeExpired && (activeCert.isValid ?? result.isValid));
+
+          const renderCertTabs = () =>
+            matchedCerts.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-2 pb-4 border-b border-slate-100">
+                <span className="text-[11px] font-bold text-[#10264B] mr-1">
+                  Candidate Credentials ({matchedCerts.length}):
+                </span>
+                {matchedCerts.map((c: any, idx: number) => (
+                  <button
+                    key={c.certificateNo || idx}
+                    type="button"
+                    onClick={() => setSelectedCertIndex(idx)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      idx === selectedCertIndex
+                        ? 'bg-[#10264B] text-white border-[#10264B]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-[#F47716]'
+                    }`}
+                  >
+                    {c.certificationLevel || c.credentialLevel || c.certificationCode} • {c.certificateNo}
+                  </button>
+                ))}
+              </div>
+            ) : null;
+
+          return (
           <div className="transition-all animate-fadeIn">
-            {result.isValid && result.certificate ? (
+            {activeValid && activeCert ? (
               <div className="bg-white rounded-2xl border-2 border-green-500/50 p-6 sm:p-8 shadow-xl space-y-6">
+                {renderCertTabs()}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-4">
                   <div className="flex items-center space-x-3">
                     <div className="w-12 h-12 rounded-full bg-green-100 text-green-600 flex items-center justify-center flex-shrink-0">
@@ -227,42 +273,42 @@ export const VerifyCertificate: React.FC = () => {
                   <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-gray-400 block font-medium">Candidate Name</span>
                     <span className="text-sm font-bold text-[#10264B]">
-                      {result.certificate.candidateName}
+                      {activeCert.candidateName}
                     </span>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-gray-400 block font-medium">Certification Title</span>
                     <span className="text-sm font-bold text-[#10264B]">
-                      {result.certificate.certificationName}
+                      {activeCert.certificationName}
                     </span>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-gray-400 block font-medium">Certificate ID</span>
                     <span className="text-sm font-mono font-bold text-[#F47716]">
-                      {result.certificate.certificateNo}
+                      {activeCert.certificateNo}
                     </span>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-gray-400 block font-medium">Candidate ID</span>
                     <span className="text-sm font-mono font-bold text-[#10264B]">
-                      {result.certificate.candidateId || 'N/A'}
+                      {activeCert.candidateId || 'N/A'}
                     </span>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-gray-400 block font-medium">Credential Level</span>
                     <span className="text-sm font-bold text-[#10264B]">
-                      {result.certificate.credentialLevel}
+                      {activeCert.credentialLevel || activeCert.certificationLevel}
                     </span>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-gray-400 block font-medium">Date of Issue</span>
                     <span className="text-sm font-bold text-gray-700">
-                      {result.certificate.issueDateFormatted || result.certificate.issueDate}
+                      {activeCert.issueDateFormatted || activeCert.issueDate}
                     </span>
                   </div>
 
@@ -270,8 +316,13 @@ export const VerifyCertificate: React.FC = () => {
                     <span className="text-gray-400 block font-medium">Validity Standing</span>
                     <span className="text-sm font-bold text-green-600">
                       Active • Valid until{' '}
-                      {result.certificate.validUntilFormatted || result.certificate.validUntil}
+                      {activeCert.validUntilFormatted || activeCert.validUntil || activeCert.expiryDate}
                     </span>
+                    {activeCert.verificationHash && (
+                      <p className="text-[11px] font-mono text-slate-500 mt-1 truncate">
+                        SHA-256 Registry Seal: {activeCert.verificationHash}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -280,8 +331,9 @@ export const VerifyCertificate: React.FC = () => {
                   its independent professional assessment framework.
                 </p>
               </div>
-            ) : (result as any)?.status === 'Revoked' || (result as any)?.isRevoked ? (
+            ) : activeRevoked ? (
               <div className="bg-white rounded-2xl border-2 border-red-500/50 p-6 sm:p-8 shadow-xl space-y-6">
+                {renderCertTabs()}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-red-100 gap-4">
                   <div className="flex items-center space-x-3">
                     <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
@@ -304,22 +356,47 @@ export const VerifyCertificate: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div className="p-3.5 bg-red-50/50 rounded-lg border border-red-200">
                     <span className="text-gray-400 block font-medium">Certificate ID</span>
-                    <span className="text-sm font-mono font-bold text-red-800">{certificateId}</span>
+                    <span className="text-sm font-mono font-bold text-red-800">{activeCert?.certificateNo || certificateId}</span>
                   </div>
                   <div className="p-3.5 bg-red-50/50 rounded-lg border border-red-200">
                     <span className="text-gray-400 block font-medium">Candidate Name</span>
                     <span className="text-sm font-bold text-gray-800">
-                      {result.certificate?.candidateName || 'Unknown / Expired'}
+                      {activeCert?.candidateName || 'Unknown'}
                     </span>
                   </div>
                   <div className="p-3.5 bg-red-50/50 rounded-lg border border-red-200 sm:col-span-2">
                     <span className="text-gray-400 block font-medium">Reason for Revocation</span>
                     <span className="text-sm text-red-700 font-medium">
-                      {(result as any).revocationReason ||
+                      {activeCert?.revocationReason ||
+                        (result as any).revocationReason ||
                         'This credential has been formally revoked by the AIICQB Ethics & Certification Standards Committee and is invalid.'}
                     </span>
                   </div>
                 </div>
+              </div>
+            ) : activeExpired && activeCert ? (
+              <div className="bg-white rounded-2xl border-2 border-amber-500/60 p-6 sm:p-8 shadow-xl space-y-4">
+                {renderCertTabs()}
+                <div className="flex items-center justify-between pb-3 border-b border-amber-100">
+                  <div>
+                    <span className="text-xs font-bold text-amber-700 uppercase tracking-wider">Validity Expired</span>
+                    <h3 className="text-xl font-black text-[#10264B]">Credential Term Expired</h3>
+                  </div>
+                  <span className="px-3 py-1 bg-amber-500 text-white text-xs font-bold rounded-full">Expired</span>
+                </div>
+                <p className="text-xs text-slate-600">
+                  Certificate <span className="font-mono font-bold">{activeCert.certificateNo}</span> for{' '}
+                  <span className="font-bold">{activeCert.candidateName}</span> expired on{' '}
+                  <span className="font-bold">{activeCert.expiryDate || activeCert.validUntil}</span>.
+                </p>
+              </div>
+            ) : result.candidateFound && !result.hasIssuedCertificates ? (
+              <div className="bg-white rounded-2xl border border-blue-200 p-8 text-center space-y-3 shadow-sm">
+                <span className="inline-block px-3 py-1 rounded-full bg-blue-50 text-[#10264B] text-xs font-bold">
+                  Registered Candidate Standing: {result.candidateProfile?.candidateId}
+                </span>
+                <h3 className="text-lg font-bold text-[#10264B]">{result.candidateProfile?.fullName}</h3>
+                <p className="text-xs text-gray-600 max-w-md mx-auto">{result.message}</p>
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-4 shadow-sm">
@@ -334,7 +411,8 @@ export const VerifyCertificate: React.FC = () => {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* --------------------------------------------------------------- */}
         {/* 3-COLUMN TRUST STRIP                                            */}
@@ -373,8 +451,11 @@ export const VerifyCertificate: React.FC = () => {
       </div>
 
       {/* Modal View */}
-      {showModal && result?.certificate && (
-        <CertificateModal certificate={result.certificate} onClose={() => setShowModal(false)} />
+      {showModal && (result?.certificates?.[selectedCertIndex] || result?.certificate) && (
+        <CertificateModal
+          certificate={result?.certificates?.[selectedCertIndex] || result.certificate}
+          onClose={() => setShowModal(false)}
+        />
       )}
     </div>
   );

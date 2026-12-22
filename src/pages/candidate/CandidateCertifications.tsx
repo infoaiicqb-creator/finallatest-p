@@ -310,6 +310,7 @@ export const CandidateCertifications: React.FC = () => {
     totalQuestions?: number;
     completed: boolean;
     enrolled: boolean;
+    isExhaustedMax: boolean;
     pendingPayment: boolean;
     failedPayment: boolean;
     matchedCertificate?: Certificate;
@@ -351,15 +352,28 @@ export const CandidateCertifications: React.FC = () => {
           (ee?.certificationId === cert.id && normalizeLevelKey(ee?.examLevel || ee?.certificationLevel) === lvlKey)
       );
 
+      const isExhaustedMax =
+        !Boolean(matchedCertificate) &&
+        (String(matchedEe?.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+          String(matchedEe?.examStatus || '').toUpperCase() === 'EXHAUSTED' ||
+          String(matchedEe?.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+          String(matchedEnrollment?.status || '').toLowerCase() === 'exhausted' ||
+          String(matchedEnrollment?.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+          Boolean(matchedEnrollment?.isExhausted) ||
+          Boolean(matchedEnrollment?.reEnrollRequired) ||
+          (matchedEe?.attemptsRemaining === 0 && Number(matchedEe?.attemptsCompleted || 0) > 0) ||
+          (matchedEnrollment?.attemptsRemaining === 0 && Number(matchedEnrollment?.attemptsCompleted || 0) > 0));
+
       const completed =
         Boolean(matchedCertificate) ||
-        String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' ||
+        (String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' && matchedEe?.result?.passed !== false) ||
         String(matchedEnrollment?.status || '').toLowerCase() === 'completed' ||
         String(matchedEnrollment?.examStatus || '').toUpperCase() === 'PASSED' ||
         completedCertIds.some((id) => id === examId || normalize(id) === normalize(examCode));
 
       const enrolled =
         !completed &&
+        !isExhaustedMax &&
         (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
           ['ACTIVE', 'ENROLLED'].includes(String(matchedEe?.enrollmentStatus || '').toUpperCase()) ||
           ['PAID', 'ENROLLED'].includes(String(matchedEe?.paymentStatus || '').toUpperCase()) ||
@@ -405,6 +419,7 @@ export const CandidateCertifications: React.FC = () => {
         totalQuestions: levelCfg.totalQuestions,
         completed,
         enrolled,
+        isExhaustedMax,
         pendingPayment,
         failedPayment,
         matchedCertificate,
@@ -774,6 +789,7 @@ export const CandidateCertifications: React.FC = () => {
                 totalQuestions: displayTotalQuestions,
                 completed,
                 enrolled,
+                isExhaustedMax,
                 pendingPayment,
                 failedPayment,
                 enrollment,
@@ -818,11 +834,13 @@ export const CandidateCertifications: React.FC = () => {
                     : isRetakeReady
                       ? `Retake (${enrAttemptsRemaining} Left)`
                       : 'Start Test'
-                  : failedPayment
-                    ? 'Retry Payment'
-                    : pendingPayment
-                      ? 'Complete Payment'
-                      : 'Enroll Now';
+                  : isExhaustedMax
+                    ? 'Re-Enroll Now'
+                    : failedPayment
+                      ? 'Retry Payment'
+                      : pendingPayment
+                        ? 'Complete Payment'
+                        : 'Enroll Now';
 
               return (
                 <div
@@ -1205,6 +1223,7 @@ export const CandidateCertifications: React.FC = () => {
               totalQuestions: displayTotalQuestions,
               completed,
               enrolled,
+              isExhaustedMax,
               pendingPayment,
               failedPayment,
               matchedCertificate,
@@ -1442,13 +1461,15 @@ export const CandidateCertifications: React.FC = () => {
                             duration: `${durationMinutes} Minutes`,
                           });
                         }}
-                        className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center cursor-pointer"
+                        className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center whitespace-nowrap cursor-pointer"
                       >
-                        {failedPayment
-                          ? 'Retry Payment >'
-                          : pendingPayment
-                            ? 'Payment Pending • Complete Payment >'
-                            : 'Enroll Now >'}
+                        {isExhaustedMax
+                          ? 'Re-Enroll Now'
+                          : failedPayment
+                            ? 'Retry Payment >'
+                            : pendingPayment
+                              ? 'Payment Pending • Complete Payment >'
+                              : 'Enroll Now >'}
                       </button>
                     )}
                   </div>

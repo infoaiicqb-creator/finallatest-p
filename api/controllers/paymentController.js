@@ -387,20 +387,74 @@ export async function createOrder(req, res) {
     );
     const existingEnrollment = matchingEnrollments[matchingEnrollments.length - 1];
 
+    const matchingScheduleForCycle = db.findOne(
+      'examSchedules',
+      s =>
+        matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
+        (s.certificationId === cert.id || (cert.code && normCodeVal(s.certificationCode) === normCodeVal(cert.code))) &&
+        matchesRecordLevel(s, requestedLevel)
+    );
+    const currentCycle = Number(
+      existingEnrollment?.attemptCycle || matchingExamEnrollment?.attemptCycle || matchingScheduleForCycle?.attemptCycle || 1
+    );
+    const cycleStartRaw =
+      existingEnrollment?.cycleStartedAt || matchingExamEnrollment?.cycleStartedAt || matchingScheduleForCycle?.cycleStartedAt || null;
+    const cycleStartMs = cycleStartRaw ? new Date(cycleStartRaw).getTime() : 0;
+
     const completedAttempts = db.find(
       'examAttempts',
       a =>
         matchCandidateRecord(a, uid, candidateId, candidateEmail) &&
         (a.certificationId === cert.id || (cert.code && normCodeVal(a.certificationCode) === normCodeVal(cert.code))) &&
         matchesRecordLevel(a, requestedLevel) &&
-        (a.status === 'completed' || a.submitted === true)
+        (a.status === 'completed' || a.submitted === true) &&
+        (currentCycle > 1 || cycleStartMs > 0
+          ? (a.attemptCycle !== undefined && a.attemptCycle !== null
+              ? Number(a.attemptCycle) === currentCycle
+              : new Date(a.submittedAt || a.startTime || a.createdAt || 0).getTime() >= cycleStartMs)
+          : true)
     );
+
+    const passedResultForLevel = db.findOne(
+      'results',
+      r =>
+        matchCandidateRecord(r, uid, candidateId, candidateEmail) &&
+        (r.certificationId === cert.id || (cert.code && normCodeVal(r.certificationCode) === normCodeVal(cert.code))) &&
+        matchesRecordLevel(r, requestedLevel) &&
+        r.passed === true
+    );
+    const issuedCertForLevel = db.findOne(
+      'certificates',
+      c =>
+        matchCandidateRecord(c, uid, candidateId, candidateEmail) &&
+        (c.certificationId === cert.id || (cert.code && normCodeVal(c.certificationCode) === normCodeVal(cert.code))) &&
+        matchesRecordLevel(c, requestedLevel) &&
+        String(c.status || 'Issued').toLowerCase() === 'issued'
+    );
+
+    if (passedResultForLevel || issuedCertForLevel) {
+      return res.status(400).json({
+        success: false,
+        alreadyCompleted: true,
+        examId: scopedExamId,
+        examLevel: requestedLevel,
+        message: `You have already passed and completed the ${requestedLevel} exam for ${cert.name}.`,
+      });
+    }
+
+    let isReEnrollmentOrder = false;
 
     if (matchingExamEnrollment) {
       const eeExamSt = String(matchingExamEnrollment.examStatus || '').toUpperCase();
       const eePaySt = String(matchingExamEnrollment.paymentStatus || '').toUpperCase();
       const eeEnrSt = String(matchingExamEnrollment.enrollmentStatus || '').toUpperCase();
-      if (eeExamSt === 'COMPLETED') {
+      const eeMaxAtts = Number(existingEnrollment?.totalAttemptsAllowed || matchingExamEnrollment.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
+      const eeAttemptsUsed = Math.max(completedAttempts.length, Number(matchingExamEnrollment.attemptsCompleted || 0));
+      const eeRemaining = ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eeExamSt) || eeEnrSt === 'FAILED_MAX_ATTEMPTS'
+        ? 0
+        : Math.max(0, eeMaxAtts - eeAttemptsUsed);
+
+      if (eeExamSt === 'COMPLETED' && matchingExamEnrollment.result?.passed !== false) {
         return res.status(400).json({
           success: false,
           alreadyCompleted: true,
@@ -409,41 +463,42 @@ export async function createOrder(req, res) {
           message: `You have already passed and completed the ${requestedLevel} exam for ${cert.name}.`,
         });
       }
-      if (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(eeExamSt) || (eePaySt === 'PAID' && ['ACTIVE', 'ENROLLED'].includes(eeEnrSt))) {
-        const maxAtts = Number(existingEnrollment?.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
-        const attRemaining = Math.max(0, maxAtts - completedAttempts.length);
-        if (attRemaining > 0) {
-          const existingSchedule = db.findOne(
-            'examSchedules',
-            s =>
-              matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
-              s.certificationId === cert.id &&
-              matchesRecordLevel(s, requestedLevel) &&
-              s.status !== 'completed'
-          );
-          return res.status(400).json({
-            success: false,
-            alreadyEnrolled: true,
-            examId: scopedExamId,
-            examLevel: requestedLevel,
-            retakeAvailable: completedAttempts.length > 0,
-            attemptsRemaining: attRemaining,
-            totalAttemptsAllowed: maxAtts,
-            scheduleId: existingSchedule?.id || existingSchedule?.scheduleId || matchingExamEnrollment.scheduleId || null,
-            message:
-              completedAttempts.length > 0
-                ? `No additional payment required — you still have ${attRemaining} of ${maxAtts} exam attempt(s) remaining for ${requestedLevel}. Go to My Exams to retake for free.`
-                : `You are already enrolled in ${cert.name} (${requestedLevel}). Go to My Exams to start your examination.`,
-          });
-        }
+      if (eeRemaining === 0 || ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eeExamSt) || eeEnrSt === 'FAILED_MAX_ATTEMPTS') {
+        isReEnrollmentOrder = true;
+      } else if (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(eeExamSt) || (eePaySt === 'PAID' && ['ACTIVE', 'ENROLLED'].includes(eeEnrSt))) {
+        const existingSchedule = db.findOne(
+          'examSchedules',
+          s =>
+            matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
+            s.certificationId === cert.id &&
+            matchesRecordLevel(s, requestedLevel) &&
+            s.status !== 'completed'
+        );
+        return res.status(400).json({
+          success: false,
+          alreadyEnrolled: true,
+          examId: scopedExamId,
+          examLevel: requestedLevel,
+          retakeAvailable: completedAttempts.length > 0,
+          attemptsRemaining: eeRemaining,
+          totalAttemptsAllowed: eeMaxAtts,
+          scheduleId: existingSchedule?.id || existingSchedule?.scheduleId || matchingExamEnrollment.scheduleId || null,
+          message:
+            completedAttempts.length > 0
+              ? `No additional payment required — you still have ${eeRemaining} of ${eeMaxAtts} exam attempt(s) remaining for ${requestedLevel}. Go to My Exams to retake for free.`
+              : `You are already enrolled in ${cert.name} (${requestedLevel}). Go to My Exams to start your examination.`,
+        });
       }
     }
 
-    if (existingEnrollment) {
+    if (existingEnrollment && !isReEnrollmentOrder) {
+      const enrStatusL = String(existingEnrollment.status || '').toLowerCase();
+      const enrExamStU = String(existingEnrollment.examStatus || '').toUpperCase();
       const isCompletedEnr =
-        String(existingEnrollment.status || '').toLowerCase() === 'completed' ||
-        String(existingEnrollment.examStatus || '').toUpperCase() === 'PASSED' ||
-        String(existingEnrollment.examStatus || '').toUpperCase() === 'COMPLETED';
+        (enrStatusL === 'completed' || enrExamStU === 'PASSED' || (enrExamStU === 'COMPLETED' && !existingEnrollment.reEnrollRequired)) &&
+        enrStatusL !== 'exhausted' &&
+        enrExamStU !== 'FAILED_MAX_ATTEMPTS' &&
+        enrExamStU !== 'EXHAUSTED';
       if (isCompletedEnr) {
         return res.status(400).json({
           success: false,
@@ -454,36 +509,36 @@ export async function createOrder(req, res) {
         });
       }
 
-      const isPaidActive = ['paid', 'enrolled', 'active', 'in-progress', 'success'].includes(
-        String(existingEnrollment.status || '').toLowerCase()
-      );
-      if (isPaidActive) {
-        const maxAtts = Number(existingEnrollment.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
-        const attRemaining = Math.max(0, maxAtts - completedAttempts.length);
-        if (attRemaining > 0) {
-          const existingSchedule = db.findOne(
-            'examSchedules',
-            s =>
-              matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
-              s.certificationId === cert.id &&
-              matchesRecordLevel(s, requestedLevel) &&
-              s.status !== 'completed'
-          );
-          return res.status(400).json({
-            success: false,
-            alreadyEnrolled: true,
-            examId: scopedExamId,
-            examLevel: requestedLevel,
-            retakeAvailable: completedAttempts.length > 0,
-            attemptsRemaining: attRemaining,
-            totalAttemptsAllowed: maxAtts,
-            scheduleId: existingSchedule?.id || existingSchedule?.scheduleId || null,
-            message:
-              completedAttempts.length > 0
-                ? `No additional payment required — you still have ${attRemaining} of ${maxAtts} exam attempt(s) remaining for ${requestedLevel}. Go to My Exams to retake for free.`
-                : `You are already enrolled in ${cert.name} (${requestedLevel}). Go to My Exams to start your examination.`,
-          });
-        }
+      const maxAtts = Number(existingEnrollment.totalAttemptsAllowed || levelConfig?.allowedAttempts || 3);
+      const attRemaining = ['exhausted', 'failed_max_attempts'].includes(enrStatusL) || ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(enrExamStU)
+        ? 0
+        : Math.max(0, maxAtts - completedAttempts.length);
+
+      if (attRemaining === 0) {
+        isReEnrollmentOrder = true;
+      } else if (['paid', 'enrolled', 'active', 'in-progress', 'success'].includes(enrStatusL)) {
+        const existingSchedule = db.findOne(
+          'examSchedules',
+          s =>
+            matchCandidateRecord(s, uid, candidateId, candidateEmail) &&
+            s.certificationId === cert.id &&
+            matchesRecordLevel(s, requestedLevel) &&
+            s.status !== 'completed'
+        );
+        return res.status(400).json({
+          success: false,
+          alreadyEnrolled: true,
+          examId: scopedExamId,
+          examLevel: requestedLevel,
+          retakeAvailable: completedAttempts.length > 0,
+          attemptsRemaining: attRemaining,
+          totalAttemptsAllowed: maxAtts,
+          scheduleId: existingSchedule?.id || existingSchedule?.scheduleId || null,
+          message:
+            completedAttempts.length > 0
+              ? `No additional payment required — you still have ${attRemaining} of ${maxAtts} exam attempt(s) remaining for ${requestedLevel}. Go to My Exams to retake for free.`
+              : `You are already enrolled in ${cert.name} (${requestedLevel}). Go to My Exams to start your examination.`,
+        });
       }
     }
 
@@ -601,6 +656,8 @@ export async function createOrder(req, res) {
       razorpayPaymentId: null,
       payment_status: 'pending',
       paymentStatus: 'pending',
+      isReEnrollment: isReEnrollmentOrder,
+      targetAttemptCycle: isReEnrollmentOrder ? currentCycle + 1 : currentCycle,
       paymentMethod: isIndia ? 'UPI / Cards / NetBanking' : 'International Card',
       signatureVerificationStatus: 'pending',
       invoiceId,
@@ -615,30 +672,32 @@ export async function createOrder(req, res) {
     db.addDoc('payments', paymentRecord);
     await syncDocToFirestore('payments', paymentRecord.id, paymentRecord).catch(() => {});
 
-    // Record PAYMENT_PENDING status in examEnrollments per (candidateId, examId) using atomic transaction
-    await upsertExamEnrollmentAtomic({
-      candidateId,
-      candidateUid: uid,
-      candidateEmail: email,
-      candidateName: fullName,
-      examId: scopedExamId,
-      certificationId: cert.id,
-      levelId: paymentRecord.levelId,
-      examCode: scopedExamCode,
-      certificationCode: cert.code,
-      examName: cert.name,
-      examLevel: requestedLevel,
-      examDuration,
-      passingPercentage,
-      razorpayOrderId,
-      paymentId,
-      paymentStatus: 'PAYMENT_PENDING',
-      enrollmentStatus: 'PENDING',
-      examStatus: 'PAYMENT_PENDING',
-      amount,
-      currency: finalCurrency,
-      allowResetFromPending: true,
-    });
+    // Record PAYMENT_PENDING status in examEnrollments per (candidateId, examId) using atomic transaction (preserve exhausted status while re-enroll order is unpaid)
+    if (!isReEnrollmentOrder) {
+      await upsertExamEnrollmentAtomic({
+        candidateId,
+        candidateUid: uid,
+        candidateEmail: email,
+        candidateName: fullName,
+        examId: scopedExamId,
+        certificationId: cert.id,
+        levelId: paymentRecord.levelId,
+        examCode: scopedExamCode,
+        certificationCode: cert.code,
+        examName: cert.name,
+        examLevel: requestedLevel,
+        examDuration,
+        passingPercentage,
+        razorpayOrderId,
+        paymentId,
+        paymentStatus: 'PAYMENT_PENDING',
+        enrollmentStatus: 'PENDING',
+        examStatus: 'PAYMENT_PENDING',
+        amount,
+        currency: finalCurrency,
+        allowResetFromPending: true,
+      });
+    }
 
     const isProduction = process.env.NODE_ENV === 'production' || process.env.VERCEL;
     const localIp = getLocalNetworkIp();
@@ -867,21 +926,52 @@ async function fulfillVerifiedPayment({
     l => (l.certificationId === cert.id || l.certificationCode === cert.code) && normalizeLevelKey(l.levelName) === normalizeLevelKey(targetCertLevel)
   ) || allLevelsForEnroll.find(l => normalizeLevelKey(l.levelName) === normalizeLevelKey(targetCertLevel));
 
-  let enrollment = db.findOne(
+  const existingEnrollmentsForLevel = db.find(
     'enrollments',
     e =>
       matchCandidateRecord(e, effectiveUid, effectiveCandidateId, effectiveEmail) &&
       (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
       matchesRecordLevel(e, targetCertLevel)
   );
+  let prevEnrollment = existingEnrollmentsForLevel[existingEnrollmentsForLevel.length - 1] || null;
+  const maxAllowedAttemptsForCycle = Number(matchedLevelForEnroll?.allowedAttempts || prevEnrollment?.totalAttemptsAllowed || 3);
+  const existingExhaustedEnrollment = prevEnrollment && (
+    String(prevEnrollment.status || '').toLowerCase() === 'exhausted' ||
+    String(prevEnrollment.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+    String(prevEnrollment.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+    Number(prevEnrollment.attemptsRemaining) === 0
+  );
+  const isReEnrollmentPayment = Boolean(payment.isReEnrollment || existingExhaustedEnrollment);
+  const prevCycleNumber = Number(prevEnrollment?.attemptCycle || 1);
+  const nextCycleNumber = isReEnrollmentPayment
+    ? Math.max(prevCycleNumber + 1, Number(payment.targetAttemptCycle || prevCycleNumber + 1))
+    : prevCycleNumber;
+  const nextReEnrollCount = isReEnrollmentPayment ? (Number(prevEnrollment?.reEnrollmentCount || 0) + 1) : Number(prevEnrollment?.reEnrollmentCount || 0);
+
+  let enrollment = isReEnrollmentPayment ? null : prevEnrollment;
   const enrollmentId = enrollment?.id || enrollment?.enrollmentId || await generateNextEnrollmentId();
   const isBrandNewEnrollment = !enrollment;
 
   if (!enrollment) {
+    if (isReEnrollmentPayment && prevEnrollment) {
+      db.updateDoc('enrollments', prevEnrollment.id, {
+        supersededByEnrollmentId: enrollmentId,
+        reEnrolledAt: paidAt,
+      });
+    }
     enrollment = {
       id: enrollmentId,
       enrollment_id: enrollmentId,
       enrollmentId,
+      previousEnrollmentId: isReEnrollmentPayment ? (prevEnrollment?.enrollmentId || prevEnrollment?.id || null) : null,
+      isReEnrollment: isReEnrollmentPayment,
+      attemptCycle: nextCycleNumber,
+      cycleStartedAt: paidAt,
+      reEnrollmentCount: nextReEnrollCount,
+      attemptsCompleted: 0,
+      attemptsRemaining: maxAllowedAttemptsForCycle,
+      totalAttemptsAllowed: maxAllowedAttemptsForCycle,
+      reEnrollRequired: false,
       candidate_id: effectiveCandidateId,
       candidateId: effectiveCandidateId,
       candidateUid: effectiveUid,
@@ -941,6 +1031,13 @@ async function fulfillVerifiedPayment({
       enrollmentStatus: 'ACTIVE',
       examStatus: 'ENROLLED',
       status: 'PAID',
+      attemptCycle: nextCycleNumber,
+      cycleStartedAt: enrollment.cycleStartedAt || paidAt,
+      reEnrollmentCount: nextReEnrollCount,
+      attemptsCompleted: 0,
+      attemptsRemaining: maxAllowedAttemptsForCycle,
+      totalAttemptsAllowed: maxAllowedAttemptsForCycle,
+      reEnrollRequired: false,
       payment_id: payment.paymentId || payment.id,
       paymentId: payment.paymentId || payment.id,
       amount: payment.amount,
@@ -1072,6 +1169,22 @@ async function fulfillVerifiedPayment({
       paymentStatus: 'PAID',
       enrollmentStatus: 'ACTIVE',
       examStatus: 'ENROLLED',
+      examName: cert.name,
+      isRetake: false,
+      retakeGranted: false,
+      retakeAttemptNumber: 1,
+      reEnrollRequired: false,
+      reEnrolled: isReEnrollmentPayment,
+      reEnrolledAt: isReEnrollmentPayment ? paidAt : (existingSchedule.reEnrolledAt || null),
+      reEnrollmentCount: nextReEnrollCount,
+      attemptCycle: nextCycleNumber,
+      cycleStartedAt: isReEnrollmentPayment ? paidAt : (existingSchedule.cycleStartedAt || paidAt),
+      totalAttemptsAllowed: maxAllowedAttemptsForCycle,
+      allowedAttempts: maxAllowedAttemptsForCycle,
+      attemptsCompleted: 0,
+      attemptsRemaining: maxAllowedAttemptsForCycle,
+      nextAttemptEligibility: true,
+      passed: false,
       payment_id: payment.paymentId || payment.id,
       paymentId: payment.paymentId || payment.id,
       enrollment_id: enrollmentId,
@@ -1119,6 +1232,15 @@ async function fulfillVerifiedPayment({
       paymentId: payment.paymentId || payment.id,
       enrollment_id: enrollmentId,
       enrollmentId,
+      reEnrolled: isReEnrollmentPayment,
+      reEnrollmentCount: nextReEnrollCount,
+      attemptCycle: nextCycleNumber,
+      cycleStartedAt: paidAt,
+      totalAttemptsAllowed: maxAllowedAttemptsForCycle,
+      allowedAttempts: maxAllowedAttemptsForCycle,
+      attemptsCompleted: 0,
+      attemptsRemaining: maxAllowedAttemptsForCycle,
+      reEnrollRequired: false,
       purchasedAt: paidAt,
       instructions: [
         'Ensure a stable high-speed internet connection.',
@@ -1161,6 +1283,13 @@ async function fulfillVerifiedPayment({
       currency: payment.currency || 'INR',
       purchasedAt: resolvedPaidAt,
       paymentTimestamp: resolvedPaidAt,
+      isReEnrollment: isReEnrollmentPayment,
+      attemptCycle: nextCycleNumber,
+      cycleStartedAt: isReEnrollmentPayment ? resolvedPaidAt : undefined,
+      reEnrollmentCount: nextReEnrollCount,
+      attemptsCompleted: 0,
+      attemptsRemaining: maxAllowedAttemptsForCycle,
+      totalAttemptsAllowed: maxAllowedAttemptsForCycle,
       allowResetForRetake: true,
     },
     { strict: Boolean(req?.enforceStrictFirestore) }

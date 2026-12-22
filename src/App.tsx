@@ -216,39 +216,62 @@ const SessionReplacedOverlay: React.FC = () => {
 
   if (!sessionReplacedNotice) return null;
 
+  const isAccountRemoved = sessionReplacedNotice.reason === 'account_deactivated';
+
   return (
-    <div className="fixed inset-0 z-[9999] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[9999] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl p-7 sm:p-8 max-w-md w-full shadow-2xl border border-gray-100 text-center space-y-4">
-        <div className="w-16 h-16 bg-orange-100 text-[#F47716] rounded-2xl flex items-center justify-center mx-auto">
+        <div
+          className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto ${
+            isAccountRemoved ? 'bg-red-100 text-red-600' : 'bg-orange-100 text-[#F47716]'
+          }`}
+        >
           <ShieldAlert className="w-8 h-8" />
         </div>
         <div className="space-y-1.5">
-          <h2 className="text-xl font-bold text-[#10264B]">Application Notice</h2>
-          <p className="text-xs font-semibold text-[#F47716]">
-            Logged In on Another Device
+          <h2 className="text-xl font-bold text-[#10264B]">
+            {isAccountRemoved ? 'Account Deactivated or Removed' : 'Session Logged Out'}
+          </h2>
+          <p className={`text-xs font-semibold ${isAccountRemoved ? 'text-red-600' : 'text-[#F47716]'}`}>
+            {isAccountRemoved ? 'Administrator Action' : 'Logged In on Another Device'}
           </p>
           <p className="text-xs text-gray-600 leading-relaxed pt-1">
             {sessionReplacedNotice.message}
           </p>
-          {sessionReplacedNotice.activeDevice && (
+          {!isAccountRemoved && sessionReplacedNotice.activeDevice && (
             <p className="text-[11px] font-semibold text-[#10264B] bg-slate-50 border border-slate-200 rounded-lg py-1.5 px-3 inline-block mt-1">
-              New Login Device: {sessionReplacedNotice.activeDevice}
+              Active Login Device: {sessionReplacedNotice.activeDevice}
             </p>
           )}
         </div>
         <div className="pt-2 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              clearSessionReplacedNotice();
-              navigate('/login', { replace: true });
-            }}
-            className="w-full py-3 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
-          >
-            Sign In Again
-          </button>
+          {isAccountRemoved ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                clearSessionReplacedNotice();
+                navigate('/contact', { replace: true });
+              }}
+              className="w-full py-3 bg-[#10264B] hover:bg-[#1E3A6E] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
+            >
+              Contact Support
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                clearSessionReplacedNotice();
+                navigate('/login', { replace: true });
+              }}
+              className="w-full py-3 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
+            >
+              Login Again
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {

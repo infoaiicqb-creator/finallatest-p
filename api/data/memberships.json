@@ -1,1 +1,22 @@
-[]
+[
+  {
+    "id": "mem_associate",
+    "benefits": [
+      "Community Portal Access",
+      "Quarterly Standards Digest"
+    ],
+    "annualFeeUSD": 99,
+    "tier": "Associate Member",
+    "status": "Active"
+  },
+  {
+    "id": "mem_fellow",
+    "benefits": [
+      "Standards Committee Voting",
+      "Executive Directory Listing"
+    ],
+    "annualFeeUSD": 249,
+    "tier": "Senior Fellow",
+    "status": "Active"
+  }
+]

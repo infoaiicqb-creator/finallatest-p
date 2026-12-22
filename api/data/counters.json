@@ -1,52 +1,64 @@
 [
   {
+    "id": "attempt_lock_PEObFLlMpLXta3XIvGcMIWG01Y13__cert_aiicqb_st_cp_001__FOUNDATION_c1",
+    "allowedAttempts": 3,
+    "candidateUid": "PEObFLlMpLXta3XIvGcMIWG01Y13",
+    "candidateId": "AIICQB-1012952",
+    "usedAttempts": 3,
+    "updatedAt": "2026-12-22T09:18:11.246Z"
+  },
+  {
+    "id": "attempt_lock_PEObFLlMpLXta3XIvGcMIWG01Y13__cert_aiicqb_st_cp_001__FOUNDATION_c2",
+    "usedAttempts": 1,
+    "allowedAttempts": 3,
+    "candidateUid": "PEObFLlMpLXta3XIvGcMIWG01Y13",
+    "candidateId": "AIICQB-1012952",
+    "updatedAt": "2026-12-22T09:18:19.199Z"
+  },
+  {
+    "id": "attempt_lock_uYHHypwVR0VBHggo6bLYoZN5iDH2__cert_aiicqb_st_cp_001__FOUNDATION_c1",
+    "allowedAttempts": 3,
+    "candidateUid": "uYHHypwVR0VBHggo6bLYoZN5iDH2",
+    "candidateId": "AIICQB-1012953",
+    "usedAttempts": 3,
+    "updatedAt": "2026-12-22T09:19:00.862Z"
+  },
+  {
+    "id": "attempt_lock_uYHHypwVR0VBHggo6bLYoZN5iDH2__cert_aiicqb_st_cp_001__FOUNDATION_c2",
+    "usedAttempts": 1,
+    "allowedAttempts": 3,
+    "candidateUid": "uYHHypwVR0VBHggo6bLYoZN5iDH2",
+    "candidateId": "AIICQB-1012953",
+    "updatedAt": "2026-12-22T09:19:08.940Z"
+  },
+  {
     "id": "candidate_serial",
     "name": "candidate_serial",
-    "syncedToFirestoreAt": {
-      "_seconds": 1797915407,
-      "_nanoseconds": 500000000
-    },
     "currentVal": 1012948,
-    "updatedAt": "2026-12-22T05:18:28.250Z"
+    "updatedAt": "2026-12-22T09:20:39.382Z"
   },
   {
     "id": "certificate_serial",
     "name": "certificate_serial",
-    "currentVal": 73,
-    "syncedToFirestoreAt": {
-      "_seconds": 1797855970,
-      "_nanoseconds": 730000000
-    },
-    "updatedAt": "2026-12-21T12:26:10.475Z"
+    "currentVal": 75,
+    "updatedAt": "2026-12-22T09:20:39.384Z"
   },
   {
     "id": "enrollment_serial",
     "name": "enrollment_serial",
     "currentVal": 100004,
-    "syncedToFirestoreAt": {
-      "_seconds": 1797876642,
-      "_nanoseconds": 80000000
-    },
-    "updatedAt": "2026-12-21T18:10:38.859Z"
+    "updatedAt": "2026-12-22T09:20:39.386Z"
   },
   {
     "id": "invoice_serial",
     "name": "invoice_serial",
     "currentVal": 1003,
-    "syncedToFirestoreAt": {
-      "_seconds": 1797855966,
-      "_nanoseconds": 579000000
-    },
-    "updatedAt": "2026-12-21T12:26:06.297Z"
+    "updatedAt": "2026-12-22T09:20:39.389Z"
   },
   {
     "id": "registration_serial",
     "name": "registration_serial",
     "currentVal": 285542,
-    "syncedToFirestoreAt": {
-      "_seconds": 1797876642,
-      "_nanoseconds": 402000000
-    },
-    "updatedAt": "2026-12-21T18:10:39.159Z"
+    "updatedAt": "2026-12-22T09:20:39.391Z"
   }
 ]

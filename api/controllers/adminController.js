@@ -1,7 +1,16 @@
 import db from '../config/db.js';
 import { logAudit } from '../middleware/auth.js';
-import { getFirebaseStatus, testFirebaseConnection, initFirebase, fetchCollectionFromFirestore } from '../config/firebase.js';
+import {
+  getFirebaseStatus,
+  testFirebaseConnection,
+  initFirebase,
+  fetchCollectionFromFirestore,
+  getAuth,
+  syncDocToFirestore,
+  deleteDocFromFirestore,
+} from '../config/firebase.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
+import { matchesCandidateEnrollment } from '../services/examEnrollmentService.js';
 
 export async function getDashboardStats(req, res) {
   try {
@@ -376,26 +385,153 @@ export async function getDashboardStats(req, res) {
 
 export async function getCandidates(req, res) {
   try {
-    await db.hydrateCollections(['candidates', 'users']);
+    await db.hydrateCollections([
+      'candidates',
+      'users',
+      'enrollments',
+      'examEnrollments',
+      'examAttempts',
+      'examSchedules',
+      'results',
+      'payments',
+      'certificates',
+    ]);
     const { search, status, domain } = req.query;
-    let list = db.getCollection('candidates') || [];
+    const users = db.getCollection('users') || [];
+    const enrollments = db.getCollection('enrollments') || [];
+    const examEnrollments = db.getCollection('examEnrollments') || [];
+    const examAttempts = db.getCollection('examAttempts') || [];
+    const examSchedules = db.getCollection('examSchedules') || [];
+    const results = db.getCollection('results') || [];
+    const payments = db.getCollection('payments') || [];
+    const certificates = db.getCollection('certificates') || [];
 
-    if (status && status !== 'All') {
-      const users = db.getCollection('users') || [];
-      list = list.filter(c => {
-        const u = users.find(usr => usr.uid === c.uid || (usr.email && c.email && usr.email.toLowerCase() === c.email.toLowerCase()));
-        const candStatus = (c.status || (u && u.status) || 'Active').toLowerCase();
-        return candStatus === status.toLowerCase();
+    const findMatchingUser = (c) =>
+      users.find(
+        usr =>
+          usr &&
+          ((c.uid && (usr.uid === c.uid || usr.id === c.uid)) ||
+            (c.email && usr.email && usr.email.toLowerCase() === c.email.toLowerCase()))
+      );
+
+    // Exclude deleted accounts from active roster
+    let list = (db.getCollection('candidates') || []).filter(c => {
+      if (!c) return false;
+      const u = findMatchingUser(c);
+      const st = String(c.status || u?.status || 'Active').toLowerCase();
+      const ast = String(u?.accountStatus || '').toLowerCase();
+      return st !== 'deleted' && ast !== 'deleted';
+    });
+
+    const enrichedList = list.map(c => {
+      const u = findMatchingUser(c);
+      const uid = c.uid || u?.uid || c.id;
+      const cid = c.candidateId || u?.candidateId;
+      const email = (c.email || u?.email || '').toLowerCase();
+      const belongs = (rec) => matchesCandidateEnrollment(rec, uid, cid, email);
+
+      const candAttempts = examAttempts.filter(a => belongs(a) && (a.status === 'completed' || a.submitted === true));
+      const candResults = results.filter(belongs);
+      const candEnrollments = enrollments.filter(belongs);
+      const candEe = examEnrollments.filter(belongs);
+      const candSchedules = examSchedules.filter(belongs);
+      const candPayments = payments.filter(belongs);
+      const candCerts = certificates.filter(cert => belongs(cert) && String(cert.status || 'Issued').toLowerCase() === 'issued');
+
+      const totalAttempts = candAttempts.length;
+      const passedAttempts = candAttempts.filter(a => a.passed === true || Number(a.percentage ?? 0) >= Number(a.passingPercentage || 70)).length;
+      const failedAttempts = Math.max(0, totalAttempts - passedAttempts);
+
+      const maxAttemptsReached =
+        candSchedules.some(s => s.status === 'exhausted' || Number(s.attemptsRemaining) === 0 || s.reEnrollRequired === true) ||
+        candEnrollments.some(e => String(e.status || '').toLowerCase() === 'exhausted' || String(e.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS') ||
+        candEe.some(ee => ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(ee.examStatus || '').toUpperCase()));
+
+      const reEnrollmentCount = Math.max(
+        0,
+        ...candEnrollments.map(e => Number(e.reEnrollmentCount || 0)),
+        ...candEe.map(ee => Number(ee.reEnrollmentCount || 0)),
+        ...candSchedules.map(s => Number(s.reEnrollmentCount || 0))
+      );
+
+      let reEnrollmentStatus = 'Not Required';
+      if (maxAttemptsReached) {
+        reEnrollmentStatus = 'Re-Enrollment Required';
+      } else if (reEnrollmentCount > 0) {
+        reEnrollmentStatus = `Re-Enrolled (Cycle ${reEnrollmentCount + 1})`;
+      }
+
+      const paidPayments = candPayments.filter(p => {
+        const ps = String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
+        return ps === 'success' || ps === 'successful' || ps === 'paid' || ps === 'captured';
       });
+      const pendingPayments = candPayments.filter(p => String(p.paymentStatus || p.status || '').toLowerCase() === 'pending');
+      const failedPayments = candPayments.filter(p => String(p.paymentStatus || p.status || '').toLowerCase() === 'failed');
+
+      let paymentStatusSummary = 'No Payments';
+      if (paidPayments.length > 0) paymentStatusSummary = `Paid (${paidPayments.length})`;
+      else if (pendingPayments.length > 0) paymentStatusSummary = `Pending (${pendingPayments.length})`;
+      else if (failedPayments.length > 0) paymentStatusSummary = `Failed (${failedPayments.length})`;
+
+      const activeEnrollments = candEe.length > 0
+        ? candEe.filter(ee => ['ACTIVE', 'ENROLLED', 'PAID', 'IN_PROGRESS', 'COMPLETED'].includes(String(ee.enrollmentStatus || ee.examStatus || '').toUpperCase()))
+        : candEnrollments.filter(e => ['paid', 'enrolled', 'active', 'in-progress', 'completed'].includes(String(e.status || '').toLowerCase()));
+
+      const hasPassedAny = passedAttempts > 0 || candResults.some(r => r.passed === true);
+      let certificateEligibility = 'Not Enrolled';
+      if (candCerts.length > 0) {
+        certificateEligibility = `Issued (${candCerts.length})`;
+      } else if (hasPassedAny) {
+        certificateEligibility = 'Eligible';
+      } else if (maxAttemptsReached) {
+        certificateEligibility = 'Blocked (Max Attempts)';
+      } else if (failedAttempts > 0) {
+        certificateEligibility = 'Blocked (Failed)';
+      } else if (activeEnrollments.length > 0) {
+        certificateEligibility = 'In Progress';
+      }
+
+      const accountStatus = u?.status || c.status || 'Active';
+      const activeSession = {
+        isActive: Boolean(u?.activeSessionId),
+        sessionId: u?.activeSessionId || null,
+        deviceInfo: u?.activeDeviceInfo || c.activeDeviceInfo || null,
+        sessionAt: u?.activeSessionAt || c.activeSessionAt || null,
+      };
+      const lastLoginAt = u?.lastLoginAt || c.lastLoginAt || u?.activeSessionAt || null;
+
+      return {
+        ...c,
+        status: accountStatus,
+        accountStatus,
+        totalAttempts,
+        failedAttempts,
+        passedAttempts,
+        maxAttemptsReached,
+        reEnrollmentStatus,
+        reEnrollmentCount,
+        paymentStatusSummary,
+        paidPaymentsCount: paidPayments.length,
+        activeEnrollmentsCount: activeEnrollments.length,
+        certificatesIssuedCount: candCerts.length,
+        certificateEligibility,
+        activeSession,
+        lastLoginAt,
+      };
+    });
+
+    let filtered = enrichedList;
+    if (status && status !== 'All') {
+      filtered = filtered.filter(c => String(c.accountStatus || c.status || 'Active').toLowerCase() === status.toLowerCase());
     }
 
     if (domain && domain !== 'All' && domain !== 'All Domains' && domain !== 'undefined') {
-      list = list.filter(c => c.domain && c.domain.toLowerCase().includes(domain.toLowerCase()));
+      filtered = filtered.filter(c => c.domain && c.domain.toLowerCase().includes(domain.toLowerCase()));
     }
 
     if (search) {
       const q = search.toLowerCase();
-      list = list.filter(
+      filtered = filtered.filter(
         c =>
           (c.fullName && c.fullName.toLowerCase().includes(q)) ||
           (c.email && c.email.toLowerCase().includes(q)) ||
@@ -403,8 +539,9 @@ export async function getCandidates(req, res) {
       );
     }
 
-    return res.json({ success: true, count: list.length, candidates: list });
+    return res.json({ success: true, count: filtered.length, candidates: filtered });
   } catch (err) {
+    console.error('[Admin] getCandidates error:', err);
     return res.status(500).json({ success: false, message: 'Failed to fetch candidates' });
   }
 }
@@ -492,71 +629,276 @@ export async function updateCandidate(req, res) {
 
 export async function deleteCandidate(req, res) {
   try {
+    await db.hydrateCollections(['candidates', 'users', 'enrollments', 'examEnrollments', 'examSchedules', 'examAttempts', 'results', 'certificates', 'payments', 'deletedAccounts']);
     const { candidateId } = req.params;
     const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.id === candidateId || c.uid === candidateId);
     if (!candidate) {
       return res.status(404).json({ success: false, message: 'Candidate not found' });
     }
 
-    db.deleteDoc('candidates', candidate.id);
-    const user = db.findOne('users', u => u.uid === candidate.uid || (u.email && candidate.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
-    if (user) {
-      db.deleteDoc('users', user.id || user.uid);
-    }
-
-    // Cascade delete related records for data integrity
-    const candidateUid = candidate.uid;
+    const candidateUid = candidate.uid || candidate.id;
     const candId = candidate.candidateId;
     const candEmail = (candidate.email || '').toLowerCase();
-    const isThisCandidate = (item) => {
-      const em = (item.candidateEmail || item.candidate_email || item.email || '').toLowerCase();
-      return (candidateUid && item.candidateUid === candidateUid) ||
-        (candId && (item.candidateId === candId || item.candidate_id === candId)) ||
-        (candEmail && em === candEmail);
+    const nowIso = new Date().toISOString();
+
+    const user = db.findOne('users', u => (candidateUid && (u.uid === candidateUid || u.id === candidateUid)) || (u.email && candEmail && u.email.toLowerCase() === candEmail));
+    const targetUid = user?.uid || user?.id || candidateUid;
+
+    // 1. Revoke Firebase Auth refresh tokens and delete Firebase Auth user via Admin SDK
+    const fbAuth = getAuth();
+    if (fbAuth && targetUid) {
+      await fbAuth.revokeRefreshTokens(String(targetUid)).catch((e) => console.warn('[DeleteCandidate] revokeRefreshTokens notice:', e.message));
+      await fbAuth.deleteUser(String(targetUid)).catch((e) => console.warn('[DeleteCandidate] deleteUser notice:', e.message));
+    }
+
+    // 2. Persist deletion tombstone & update users/{uid} with Deleted status (immediately triggers real-time logout via Firestore listener + API checks)
+    const tombstone = {
+      id: String(targetUid),
+      uid: String(targetUid),
+      candidateId: candId || null,
+      email: candEmail,
+      deletedAt: nowIso,
+      deletedBy: req.user?.email || 'admin@aiicqb.org',
+      reason: 'Deleted by Administrator',
     };
+    db.setDoc('deletedAccounts', String(targetUid), tombstone);
+    await syncDocToFirestore('deletedAccounts', String(targetUid), tombstone).catch(() => {});
 
-    const allEnrollments = db.getCollection('enrollments') || [];
-    allEnrollments.filter(isThisCandidate).forEach(e => db.deleteDoc('enrollments', e.id));
+    if (user) {
+      const deletedUserPayload = {
+        ...user,
+        status: 'Deleted',
+        accountStatus: 'deleted',
+        activeSessionId: null,
+        activeDeviceId: null,
+        activeDeviceInfo: null,
+        sessionRevokedAt: nowIso,
+        deletedAt: nowIso,
+        deletedBy: req.user?.email || 'admin@aiicqb.org',
+      };
+      db.setDoc('users', user.id || user.uid, deletedUserPayload);
+      await syncDocToFirestore('users', String(user.uid || user.id), deletedUserPayload).catch(() => {});
+    } else if (targetUid) {
+      await syncDocToFirestore('users', String(targetUid), {
+        uid: String(targetUid),
+        status: 'Deleted',
+        accountStatus: 'deleted',
+        activeSessionId: null,
+        sessionRevokedAt: nowIso,
+        deletedAt: nowIso,
+      }).catch(() => {});
+    }
 
-    const allAttempts = db.getCollection('examAttempts') || [];
-    allAttempts.filter(isThisCandidate).forEach(a => db.deleteDoc('examAttempts', a.id || a.attemptId));
+    // 3. Delete candidate profile & cascade remove records from local DB and Firestore
+    db.deleteDoc('candidates', candidate.id || candidate.uid);
+    await deleteDocFromFirestore('candidates', String(candidate.id || candidate.uid)).catch(() => {});
+    if (targetUid && targetUid !== (candidate.id || candidate.uid)) {
+      await deleteDocFromFirestore('candidates', String(targetUid)).catch(() => {});
+    }
 
-    const allResults = db.getCollection('results') || [];
-    allResults.filter(isThisCandidate).forEach(r => db.deleteDoc('results', r.id));
+    const isThisCandidate = (item) => matchesCandidateEnrollment(item, targetUid, candId, candEmail);
 
-    const allCerts = db.getCollection('certificates') || [];
-    allCerts.filter(isThisCandidate).forEach(c => db.deleteDoc('certificates', c.id || c.certificateId));
+    const cascadeCollections = ['enrollments', 'examEnrollments', 'examSchedules', 'examAttempts', 'results', 'certificates', 'payments'];
+    const fsDeletes = [];
+    for (const col of cascadeCollections) {
+      const items = (db.getCollection(col) || []).filter(isThisCandidate);
+      for (const item of items) {
+        const docId = item.id || item.attemptId || item.certificateId || item.paymentId || item.scheduleId;
+        if (docId) {
+          db.deleteDoc(col, docId);
+          fsDeletes.push(deleteDocFromFirestore(col, String(docId)));
+        }
+      }
+    }
+    await Promise.allSettled(fsDeletes);
 
-    const allPayments = db.getCollection('payments') || [];
-    allPayments.filter(isThisCandidate).forEach(p => db.deleteDoc('payments', p.id || p.paymentId));
-
-    logAudit(req, 'DELETE_CANDIDATE', 'Candidate Management', `Deleted candidate ${candidate.candidateId} (${candidate.fullName})`);
-    return res.json({ success: true, message: 'Candidate deleted successfully' });
+    logAudit(req, 'DELETE_CANDIDATE', 'Candidate Management', `Deleted candidate ${candidate.candidateId} (${candidate.fullName}) and revoked all active sessions`);
+    return res.json({ success: true, message: 'Candidate account deleted and all active sessions revoked immediately.' });
   } catch (err) {
+    console.error('[Admin] deleteCandidate error:', err);
     return res.status(500).json({ success: false, message: 'Failed to delete candidate' });
+  }
+}
+
+export async function deactivateCandidate(req, res) {
+  try {
+    await db.hydrateCollections(['candidates', 'users']);
+    const { candidateId } = req.params;
+    const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.id === candidateId || c.uid === candidateId);
+    if (!candidate) {
+      return res.status(404).json({ success: false, message: 'Candidate not found' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const user = db.findOne('users', u => u.uid === candidate.uid || (u.email && candidate.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
+    const targetUid = user?.uid || candidate.uid;
+
+    const fbAuth = getAuth();
+    if (fbAuth && targetUid) {
+      await fbAuth.revokeRefreshTokens(String(targetUid)).catch(() => {});
+      await fbAuth.updateUser(String(targetUid), { disabled: true }).catch(() => {});
+    }
+
+    const updatedCand = db.updateDoc('candidates', candidate.id || candidate.uid, {
+      status: 'Suspended',
+      accountStatus: 'suspended',
+      updatedAt: nowIso,
+    });
+    if (updatedCand) await syncDocToFirestore('candidates', String(updatedCand.id || updatedCand.uid), updatedCand).catch(() => {});
+
+    if (user) {
+      const updatedUser = db.updateDoc('users', user.id || user.uid, {
+        status: 'Suspended',
+        accountStatus: 'suspended',
+        activeSessionId: null,
+        activeDeviceId: null,
+        activeDeviceInfo: null,
+        sessionRevokedAt: nowIso,
+        deactivatedAt: nowIso,
+        updatedAt: nowIso,
+      });
+      if (updatedUser) await syncDocToFirestore('users', String(updatedUser.uid || updatedUser.id), updatedUser).catch(() => {});
+    }
+
+    logAudit(req, 'DEACTIVATE_CANDIDATE', 'Candidate Management', `Deactivated candidate ${candidate.candidateId} and revoked sessions`);
+    return res.json({ success: true, message: 'Candidate deactivated and logged out from all devices.', candidate: updatedCand });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to deactivate candidate' });
+  }
+}
+
+export async function activateCandidate(req, res) {
+  try {
+    await db.hydrateCollections(['candidates', 'users']);
+    const { candidateId } = req.params;
+    const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.id === candidateId || c.uid === candidateId);
+    if (!candidate) {
+      return res.status(404).json({ success: false, message: 'Candidate not found' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const user = db.findOne('users', u => u.uid === candidate.uid || (u.email && candidate.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
+    const targetUid = user?.uid || candidate.uid;
+
+    const fbAuth = getAuth();
+    if (fbAuth && targetUid) {
+      await fbAuth.updateUser(String(targetUid), { disabled: false }).catch(() => {});
+    }
+
+    const updatedCand = db.updateDoc('candidates', candidate.id || candidate.uid, {
+      status: 'Active',
+      accountStatus: 'active',
+      updatedAt: nowIso,
+    });
+    if (updatedCand) await syncDocToFirestore('candidates', String(updatedCand.id || updatedCand.uid), updatedCand).catch(() => {});
+
+    if (user) {
+      const updatedUser = db.updateDoc('users', user.id || user.uid, {
+        status: 'Active',
+        accountStatus: 'active',
+        deactivatedAt: null,
+        updatedAt: nowIso,
+      });
+      if (updatedUser) await syncDocToFirestore('users', String(updatedUser.uid || updatedUser.id), updatedUser).catch(() => {});
+    }
+
+    logAudit(req, 'ACTIVATE_CANDIDATE', 'Candidate Management', `Reactivated candidate ${candidate.candidateId}`);
+    return res.json({ success: true, message: 'Candidate account reactivated.', candidate: updatedCand });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to reactivate candidate' });
+  }
+}
+
+export async function revokeCandidateSessions(req, res) {
+  try {
+    await db.hydrateCollections(['candidates', 'users']);
+    const { candidateId } = req.params;
+    const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.id === candidateId || c.uid === candidateId);
+    if (!candidate) {
+      return res.status(404).json({ success: false, message: 'Candidate not found' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const user = db.findOne('users', u => u.uid === candidate.uid || (u.email && candidate.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
+    const targetUid = user?.uid || candidate.uid;
+
+    const fbAuth = getAuth();
+    if (fbAuth && targetUid) {
+      await fbAuth.revokeRefreshTokens(String(targetUid)).catch(() => {});
+    }
+
+    if (user) {
+      const updatedUser = db.updateDoc('users', user.id || user.uid, {
+        activeSessionId: null,
+        activeDeviceId: null,
+        activeDeviceInfo: null,
+        sessionRevokedAt: nowIso,
+        updatedAt: nowIso,
+      });
+      if (updatedUser) await syncDocToFirestore('users', String(updatedUser.uid || updatedUser.id), updatedUser).catch(() => {});
+    }
+
+    logAudit(req, 'REVOKE_CANDIDATE_SESSIONS', 'Candidate Management', `Revoked active sessions for ${candidate.candidateId}`);
+    return res.json({ success: true, message: 'All active sessions revoked for candidate.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to revoke candidate sessions' });
   }
 }
 
 export async function getCandidateDetails(req, res) {
   try {
-    await db.hydrateCollections(['candidates', 'enrollments', 'payments', 'examAttempts', 'certificates']);
+    await db.hydrateCollections([
+      'candidates',
+      'users',
+      'enrollments',
+      'examEnrollments',
+      'examSchedules',
+      'payments',
+      'invoices',
+      'examAttempts',
+      'results',
+      'certificates',
+    ]);
     const { candidateId } = req.params;
-    const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.uid === candidateId);
+    const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.uid === candidateId || c.id === candidateId);
     if (!candidate) {
       return res.status(404).json({ success: false, message: 'Candidate not found' });
     }
 
-    const enrollments = db.find('enrollments', e => e.candidateUid === candidate.uid || e.candidateId === candidate.candidateId);
-    const payments = db.find('payments', p => p.candidateUid === candidate.uid || p.candidateId === candidate.candidateId);
-    const examAttempts = db.find('examAttempts', a => a.candidateUid === candidate.uid || a.candidateId === candidate.candidateId);
-    const certificates = db.find('certificates', c => c.candidateUid === candidate.uid || c.candidateId === candidate.candidateId);
+    const user = db.findOne('users', u => u.uid === candidate.uid || (u.email && candidate.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
+    const belongs = (rec) => matchesCandidateEnrollment(rec, candidate.uid || user?.uid, candidate.candidateId, candidate.email);
+
+    const enrollments = (db.getCollection('enrollments') || []).filter(belongs);
+    const examEnrollments = (db.getCollection('examEnrollments') || []).filter(belongs);
+    const examSchedules = (db.getCollection('examSchedules') || []).filter(belongs);
+    const payments = (db.getCollection('payments') || []).filter(belongs);
+    const invoices = (db.getCollection('invoices') || []).filter(belongs);
+    const examAttempts = (db.getCollection('examAttempts') || []).filter(belongs);
+    const results = (db.getCollection('results') || []).filter(belongs);
+    const certificates = (db.getCollection('certificates') || []).filter(belongs);
 
     return res.json({
       success: true,
-      candidate,
+      candidate: {
+        ...candidate,
+        accountStatus: user?.status || candidate.status || 'Active',
+        lastLoginAt: user?.lastLoginAt || candidate.lastLoginAt || null,
+      },
+      userSession: {
+        isActive: Boolean(user?.activeSessionId),
+        activeSessionId: user?.activeSessionId || null,
+        activeDeviceInfo: user?.activeDeviceInfo || null,
+        activeSessionAt: user?.activeSessionAt || null,
+        lastLoginAt: user?.lastLoginAt || null,
+        accountStatus: user?.status || candidate.status || 'Active',
+      },
       enrollments,
+      examEnrollments,
+      examSchedules,
       payments,
+      invoices,
       examAttempts,
+      results,
       certificates,
     });
   } catch (err) {
