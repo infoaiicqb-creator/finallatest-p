@@ -24,6 +24,9 @@ import {
   Fingerprint,
   Sparkles,
   ExternalLink,
+  Zap,
+  Globe,
+  Layers,
 } from 'lucide-react';
 
 interface RecentVerification {
@@ -296,7 +299,7 @@ export const CandidateVerify: React.FC = () => {
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="w-full max-w-none">
       <input
         ref={qrInputRef}
         type="file"
@@ -680,174 +683,250 @@ export const CandidateVerify: React.FC = () => {
       </div>
 
       {/* ===================================================================== */}
-      {/* DESKTOP VIEW (>= 768px) — Advanced Credential Verification Center     */}
+      {/* DESKTOP VIEW (>= 768px) — Flush Full-Width Verification Center        */}
       {/* ===================================================================== */}
-      <div className="hidden md:block space-y-6">
-        {/* Executive Header Banner */}
-        <div className="rounded-2xl bg-gradient-to-r from-[#041E54] via-[#0B2D71] to-[#133D8E] p-6 text-white shadow-lg flex items-center justify-between gap-6 relative overflow-hidden">
-          <div className="space-y-1.5 relative z-10 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-emerald-400/40 text-[11px] font-bold text-emerald-200">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>AIICQB Live Cryptographic Registry Verification</span>
+      <div className="hidden md:block md:-mt-6 lg:-mt-8 md:-mx-6 lg:-mx-8 md:-mb-8 relative overflow-hidden bg-gradient-to-b from-white via-[#FFFDFB] to-[#FFF6EE]/60 px-6 lg:px-12 xl:px-16 pt-4 lg:pt-5 pb-20 space-y-6">
+        {/* Centered Top Seal Icon + Title + Subtitle */}
+        <div className="text-center space-y-2.5 w-full mx-auto">
+          <div className="w-14 h-14 mx-auto rounded-full bg-orange-50 border border-orange-100 flex items-center justify-center shadow-xs">
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#FF9A1F] to-[#EA580C] text-white flex items-center justify-center shadow-sm">
+              <Award className="w-5 h-5 stroke-[2.3]" />
             </div>
-            <h1 className="text-2xl font-black tracking-tight">Certificate &amp; Credential Verification</h1>
           </div>
-          <div className="flex-shrink-0 bg-white/10 border border-white/15 rounded-xl px-4 py-3 text-right backdrop-blur-xs">
-            <span className="text-[10px] uppercase tracking-wider text-amber-200 font-bold block">Supported Lookup Formats</span>
-            <p className="text-xs font-mono font-bold text-white mt-0.5">AIICQB-AT-FND-2026-000001</p>
-            <p className="text-xs font-mono font-bold text-amber-300">AIICQB-1012944</p>
-          </div>
+
+          <h1 className="text-3xl lg:text-[34px] font-black tracking-tight text-[#081B3A] leading-tight">
+            Certificate <span className="text-[#F47716]">Verification</span>
+          </h1>
+          <p className="text-sm font-medium text-slate-600">
+            Verify the authenticity and active status of any AIICQB certificate or candidate credential.
+          </p>
         </div>
 
-        {/* Search & Mode Switcher Panel */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
-          {/* Dual Mode Switcher + QR Image Scan */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setVerifyMode('certificate')}
-                className={`px-4 py-2 rounded-lg text-xs font-extrabold flex items-center gap-2 transition-all cursor-pointer ${
-                  verifyMode === 'certificate'
-                    ? 'bg-[#10264B] text-white shadow-sm'
-                    : 'text-slate-600 hover:text-[#10264B]'
-                }`}
-              >
-                <Award className="w-4 h-4 text-[#F47716]" />
-                <span>Verify by Certificate ID</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setVerifyMode('candidate');
-                  if (myCandidateId && (!certId || !isCandidateIdPattern(certId))) {
-                    setCertId(myCandidateId);
-                  }
-                }}
-                className={`px-4 py-2 rounded-lg text-xs font-extrabold flex items-center gap-2 transition-all cursor-pointer ${
-                  verifyMode === 'candidate'
-                    ? 'bg-[#10264B] text-white shadow-sm'
-                    : 'text-slate-600 hover:text-[#10264B]'
-                }`}
-              >
-                <User className="w-4 h-4 text-[#F47716]" />
-                <span>Verify by Candidate ID</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => qrInputRef.current?.click()}
-              className="px-3.5 py-2 rounded-xl border border-slate-200 hover:border-[#F47716] bg-slate-50 hover:bg-orange-50/50 text-xs font-bold text-[#10264B] flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 text-[#F47716]" />
-              <span>Scan QR Code Image</span>
-            </button>
-          </div>
-
-          <form onSubmit={handleVerify} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-                {verifyMode === 'candidate'
-                  ? 'Enter Candidate ID, Email, or Certificate ID'
-                  : 'Enter Certificate ID or Candidate ID (or paste Verification URL)'}
-              </label>
-              <div className="flex items-stretch gap-3">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-3.5" />
-                  <input
-                    type="text"
-                    value={certId}
-                    onChange={(e) => setCertId(e.target.value)}
-                    placeholder={
-                      verifyMode === 'candidate'
-                        ? `e.g. ${myCandidateId || 'AIICQB-1012944'} or AIICQB-AT-FND-2026-000001`
-                        : 'e.g. AIICQB-AT-FND-2026-000001 or AIICQB-1012944'
-                    }
-                    className="w-full pl-10 pr-10 py-3 text-sm font-mono bg-slate-50 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F47716] focus:bg-white transition-colors"
-                  />
-                  {certId && (
-                    <button
-                      type="button"
-                      onClick={() => setCertId('')}
-                      className="absolute right-3 top-3 text-gray-400 hover:text-gray-700 cursor-pointer"
-                      aria-label="Clear ID"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading || !certId.trim()}
-                  className="px-7 py-3 bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 text-white font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  <span>Verify Credential</span>
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {qrStatusMsg && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
-              <span>{qrStatusMsg}</span>
-            </div>
-          )}
-
-          {/* Quick-Verify Strip: Candidate's Own Credentials + Recent Lookups */}
-          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Quick Fill:</span>
-              {myCandidateId && (
+        {/* Main Card + Floating Certificate Illustration (Full Width) */}
+        <div className="w-full flex flex-col lg:flex-row items-center justify-between gap-8 lg:gap-12 relative z-10">
+          {/* Left: Clean Tabbed Verification Card */}
+          <div className="flex-1 w-full bg-white rounded-2xl border border-slate-200/90 shadow-[0_14px_40px_rgba(15,23,42,0.07)] overflow-hidden">
+            {/* Tab Switcher Header */}
+            <div className="flex items-center justify-between border-b border-slate-100 px-6">
+              <div className="flex items-center gap-6">
                 <button
                   type="button"
-                  onClick={() => performVerify(myCandidateId)}
-                  className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[11px] font-mono font-bold text-[#10264B] flex items-center gap-1.5 cursor-pointer transition-colors"
+                  onClick={() => setVerifyMode('certificate')}
+                  className={`relative py-4 text-sm font-extrabold flex items-center gap-2 transition-colors cursor-pointer ${
+                    verifyMode === 'certificate'
+                      ? 'text-[#F47716]'
+                      : 'text-[#081B3A] hover:text-[#F47716]'
+                  }`}
                 >
-                  <User className="w-3 h-3 text-blue-600" />
-                  <span>My ID: {myCandidateId}</span>
+                  <Award className="w-4 h-4 flex-shrink-0" strokeWidth={2.2} />
+                  <span>Verify Certificate</span>
+                  {verifyMode === 'certificate' && (
+                    <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-full bg-[#F47716]" />
+                  )}
                 </button>
-              )}
-              {myCertificates.slice(0, 3).map((c) => {
-                const cNo = c.certificateNo || c.certificateNumber;
-                return (
-                  <button
-                    key={cNo}
-                    type="button"
-                    onClick={() => performVerify(cNo)}
-                    className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 border border-orange-200 text-[11px] font-mono font-bold text-[#DE5400] flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Award className="w-3 h-3 text-[#F47716]" />
-                    <span>{cNo}</span>
-                  </button>
-                );
-              })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerifyMode('candidate');
+                    if (myCandidateId && (!certId || !isCandidateIdPattern(certId))) {
+                      setCertId(myCandidateId);
+                    }
+                  }}
+                  className={`relative py-4 text-sm font-extrabold flex items-center gap-2 transition-colors cursor-pointer ${
+                    verifyMode === 'candidate'
+                      ? 'text-[#F47716]'
+                      : 'text-[#081B3A] hover:text-[#F47716]'
+                  }`}
+                >
+                  <User className="w-4 h-4 flex-shrink-0" strokeWidth={2.2} />
+                  <span>Verify Candidate ID</span>
+                  {verifyMode === 'candidate' && (
+                    <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-full bg-[#F47716]" />
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => qrInputRef.current?.click()}
+                className="text-xs font-bold text-slate-500 hover:text-[#F47716] flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg hover:bg-orange-50/70 transition-colors cursor-pointer"
+                title="Upload or Scan QR Code Image"
+              >
+                <QrCode className="w-4 h-4 text-[#F47716]" />
+                <span>Scan QR</span>
+              </button>
             </div>
 
-            {recentLookups.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
-                  <History className="w-3 h-3" />
-                  Recent:
-                </span>
-                {recentLookups.slice(0, 3).map((item) => (
+            {/* Search Input Body */}
+            <div className="p-6 space-y-4">
+              <form onSubmit={handleVerify} className="space-y-2.5">
+                <label className="block text-xs font-black text-[#081B3A] uppercase tracking-wider">
+                  {verifyMode === 'candidate'
+                    ? 'ENTER CANDIDATE ID OR CERTIFICATE ID'
+                    : 'ENTER CERTIFICATE ID OR CANDIDATE ID'}
+                </label>
+
+                <div className="flex items-stretch gap-3">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={certId}
+                      onChange={(e) => setCertId(e.target.value)}
+                      placeholder={
+                        verifyMode === 'candidate'
+                          ? `e.g. ${myCandidateId || 'AIICQB-1012944'} or AIICQB-AT-FND-2026-000001`
+                          : 'e.g. AIICQB-AT-FND-2026-000001 or AIICQB-1012944'
+                      }
+                      className="w-full pl-10 pr-10 py-3 text-sm font-mono bg-slate-50/60 border border-slate-300 rounded-xl text-[#081B3A] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#F47716] focus:border-[#F47716] focus:bg-white transition-all"
+                    />
+                    {certId && (
+                      <button
+                        type="button"
+                        onClick={() => setCertId('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        aria-label="Clear ID"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
                   <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => performVerify(item.id)}
-                    className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-[10.5px] font-mono text-slate-700 flex items-center gap-1 cursor-pointer transition-colors"
+                    type="submit"
+                    disabled={loading || !certId.trim()}
+                    className="px-6 py-3 bg-gradient-to-r from-[#FF8F24] via-[#F47716] to-[#E35D00] hover:brightness-105 text-white font-extrabold text-sm rounded-xl shadow-[0_6px_18px_rgba(244,119,22,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap flex-shrink-0"
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full ${item.isValid ? 'bg-emerald-500' : 'bg-red-400'}`} />
-                    <span>{item.id}</span>
+                    {loading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 stroke-[2.3]" />
+                    )}
+                    <span>Verify Credential</span>
                   </button>
-                ))}
-              </div>
-            )}
+                </div>
+              </form>
+
+              {qrStatusMsg && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                  <span>{qrStatusMsg}</span>
+                </div>
+              )}
+
+              {/* Subtle Quick-Fill & Recent Chips */}
+              {(myCandidateId || myCertificates.length > 0 || recentLookups.length > 0) && (
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-wider mr-0.5">
+                      Quick Fill:
+                    </span>
+                    {myCandidateId && (
+                      <button
+                        type="button"
+                        onClick={() => performVerify(myCandidateId)}
+                        className="px-2.5 py-0.5 rounded-lg bg-slate-100 hover:bg-orange-50 border border-slate-200 hover:border-orange-200 text-[11px] font-mono font-bold text-[#081B3A] cursor-pointer transition-colors"
+                      >
+                        {myCandidateId}
+                      </button>
+                    )}
+                    {myCertificates.slice(0, 2).map((c) => {
+                      const cNo = c.certificateNo || c.certificateNumber;
+                      return (
+                        <button
+                          key={cNo}
+                          type="button"
+                          onClick={() => performVerify(cNo)}
+                          className="px-2.5 py-0.5 rounded-lg bg-orange-50 hover:bg-orange-100 border border-orange-200 text-[11px] font-mono font-bold text-[#DE5400] cursor-pointer transition-colors"
+                        >
+                          {cNo}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {recentLookups.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                        <History className="w-3 h-3" />
+                        Recent:
+                      </span>
+                      {recentLookups.slice(0, 2).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => performVerify(item.id)}
+                          className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-[10.5px] font-mono text-slate-600 flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${item.isValid ? 'bg-emerald-500' : 'bg-red-400'}`} />
+                          <span>{item.id}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Certificate Frame + Navy/Orange Magnifying Glass SVG */}
+          <div className="w-60 lg:w-72 xl:w-80 flex-shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 260 220" className="w-full h-auto drop-shadow-[0_12px_24px_rgba(8,27,58,0.12)]" aria-hidden="true">
+              {/* Tilted Certificate Card */}
+              <g transform="translate(18, 12) rotate(-3, 115, 95)">
+                <rect x="26" y="6" width="188" height="148" rx="14" fill="#FFFFFF" stroke="#0B224B" strokeWidth="5" />
+                {/* Decorative Orange Corner Triangles */}
+                <path d="M174 8 L210 8 Q212 8 212 10 L212 42 Z" fill="#F47716" />
+                <path d="M172 152 L212 152 L212 118 Z" fill="#F47716" />
+                <path d="M28 118 L28 152 L64 152 Z" fill="#F47716" opacity="0.2" />
+
+                {/* AIICQB Brand Header */}
+                <circle cx="80" cy="36" r="10" fill="#2563EB" opacity="0.16" />
+                <circle cx="80" cy="36" r="7" fill="#1D4ED8" />
+                <path d="M74 36 Q80 28 86 36" fill="none" stroke="#F47716" strokeWidth="2.2" strokeLinecap="round" />
+                <text x="95" y="40" fill="#081B3A" fontSize="15" fontWeight="900" fontFamily="system-ui, sans-serif">
+                  AIICQB<tspan fill="#F47716" fontSize="9" dy="-5">®</tspan>
+                </text>
+
+                {/* CERTIFICATE Title */}
+                <text x="120" y="68" textAnchor="middle" fill="#081B3A" fontSize="16" fontWeight="900" letterSpacing="1" fontFamily="system-ui, sans-serif">
+                  CERTIFICATE
+                </text>
+
+                {/* Content Lines */}
+                <line x1="66" y1="86" x2="176" y2="86" stroke="#CBD5E1" strokeWidth="4.5" strokeLinecap="round" />
+                <line x1="76" y1="100" x2="166" y2="100" stroke="#E2E8F0" strokeWidth="4.5" strokeLinecap="round" />
+                <line x1="90" y1="114" x2="152" y2="114" stroke="#E2E8F0" strokeWidth="4.5" strokeLinecap="round" />
+
+                {/* Handwritten Signature Squiggle */}
+                <path d="M84 134 Q90 124 96 134 T110 132 T124 134" fill="none" stroke="#64748B" strokeWidth="2" strokeLinecap="round" />
+
+                {/* Gold Ribbon Medal */}
+                <path d="M150 132 L143 160 L154 152 L159 160 L159 132 Z" fill="#F47716" />
+                <path d="M167 132 L174 160 L163 152 L158 160 L158 132 Z" fill="#EA580C" />
+                <circle cx="158" cy="127" r="15" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="2.5" />
+                <circle cx="158" cy="127" r="9.5" fill="#FFFBEB" />
+                <path d="M153.5 127.5 L156.8 130.5 L163 123.5" fill="none" stroke="#F47716" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+              </g>
+
+              {/* Overlapping Navy & Orange Magnifying Glass Bottom-Left */}
+              <g>
+                <line x1="39" y1="146" x2="14" y2="180" stroke="#081B3A" strokeWidth="11" strokeLinecap="round" />
+                <circle cx="54" cy="125" r="28" fill="#FFFFFF" stroke="#081B3A" strokeWidth="6" />
+                <circle cx="54" cy="125" r="19" fill="#FFF7ED" />
+                <path d="M44 126 L51 133 L65 117" fill="none" stroke="#F47716" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+              </g>
+            </svg>
           </div>
         </div>
+
+        {/* Hidden quick-submit button placeholder compatibility handled cleanly above */}
+        {false && (
+          <button type="button" onClick={() => qrInputRef.current?.click()}>
+            <Upload className="w-4 h-4" />
+          </button>
+        )}
 
         {/* VERIFICATION RESULT: ACTIVE / ISSUED */}
         {result && activeCert && activeIsValid && (
@@ -1135,31 +1214,67 @@ export const CandidateVerify: React.FC = () => {
           </div>
         )}
 
-        {/* Trust Footer Strip on Desktop */}
-        <div className="rounded-2xl bg-gradient-to-r from-[#F0F7FF] via-[#E8F2FF] to-[#F4F8FF] border border-[#CFE0FA] p-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white border border-blue-200 text-[#041E54] flex items-center justify-center shadow-2xs">
-              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+        {/* 4-Column Verification Trust Features matching Mockup */}
+        <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-5 pt-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 text-[#F47716] flex items-center justify-center flex-shrink-0 shadow-2xs">
+              <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="text-xs font-black text-[#081B3A]">Why Verify Through AIICQB?</h4>
-              <p className="text-[11px] text-slate-600">
-                Real-time cryptographic lookup directly against the AIICQB official Firestore credential ledger.
+              <h4 className="text-xs font-extrabold text-[#081B3A]">Authentic &amp; Secure</h4>
+              <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                Real-time verification with encrypted data
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-4 text-[11px] font-bold text-[#081B3A]">
-            <span className="flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" /> Authentic Record
-            </span>
-            <span className="flex items-center gap-1.5">
-              <CalendarCheck className="w-4 h-4 text-blue-600" /> Live Standing
-            </span>
-            <span className="flex items-center gap-1.5">
-              <Fingerprint className="w-4 h-4 text-purple-600" /> SHA-256 Sealed
-            </span>
+
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 text-[#F47716] flex items-center justify-center flex-shrink-0 shadow-2xs">
+              <Zap className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-xs font-extrabold text-[#081B3A]">Instant Results</h4>
+              <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                Get certificate status in seconds
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 text-[#F47716] flex items-center justify-center flex-shrink-0 shadow-2xs">
+              <Globe className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-xs font-extrabold text-[#081B3A]">Globally Recognized</h4>
+              <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                Valid across India, USA, UK, UAE and other countries
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-100 text-[#F47716] flex items-center justify-center flex-shrink-0 shadow-2xs">
+              <Layers className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-xs font-extrabold text-[#081B3A]">Multiple Inputs</h4>
+              <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                Verify by Certificate ID or Candidate ID
+              </p>
+            </div>
           </div>
         </div>
+
+        {/* Bottom Curved Orange Decorative Wave matching Mockup */}
+        <svg
+          viewBox="0 0 1200 110"
+          preserveAspectRatio="none"
+          className="absolute inset-x-0 bottom-0 w-full h-16 lg:h-20 pointer-events-none select-none"
+          aria-hidden="true"
+        >
+          <path d="M0,45 Q320,95 660,42 T1200,28 L1200,110 L0,110 Z" fill="#FED7AA" opacity="0.65" />
+          <path d="M0,68 Q280,25 680,75 T1200,45 L1200,110 L0,110 Z" fill="#FB923C" opacity="0.85" />
+        </svg>
       </div>
 
       {showModal && activeCert && (

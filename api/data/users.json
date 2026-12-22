@@ -14,6 +14,20 @@
     "activeSessionId": "sess_1797932898531_joen5ove"
   },
   {
+    "id": "6EwMSVZxQqaBBhCP4ZvWMSgYcwl2",
+    "createdAt": "2026-12-22T10:17:43.772Z",
+    "emailVerified": true,
+    "uid": "6EwMSVZxQqaBBhCP4ZvWMSgYcwl2",
+    "role": "Candidate",
+    "activeDeviceId": "dev_1797843741648_4t8x07d8",
+    "activeSessionAt": "2026-12-22T10:17:43.772Z",
+    "fullName": "Sonam Kapoor",
+    "candidateId": "AIICQB-1012951",
+    "email": "sonamkapoor@gamail.com",
+    "activeDeviceInfo": "Chrome on Windows",
+    "activeSessionId": "sess_1797934663776_8mi56089"
+  },
+  {
     "id": "VWlAHt66KZPVg7c0hsKsuiuJKhM2",
     "createdAt": "2026-12-22T06:24:41.816Z",
     "emailVerified": true,
@@ -39,21 +53,21 @@
     "password": "$2b$10$Rsk02/KfGSo10gTWeAKvbuz/nFozBISFrt9BR9anUNVFR1o1fj3IC",
     "phoneNumber": "+91 9000033001",
     "organization": "",
-    "candidateId": "AIICQB-1012944",
     "email": "kabir.more@gmail.com",
     "status": "Active",
-    "lastLogoutAt": "2026-12-22T08:16:14.131Z",
     "accountStatus": "active",
-    "lastLoginAt": "2026-12-22T09:48:42.644Z",
     "sessionRevokedAt": null,
+    "candidateId": "AIICQB-1012950",
+    "lastLogoutAt": "2026-12-22T10:18:32.555Z",
+    "lastLoginAt": "2026-12-22T10:18:38.623Z",
     "activeDeviceId": "dev_1796217803213_3gc2dy1f",
-    "activeSessionAt": "2026-12-22T09:48:42.644Z",
+    "activeSessionAt": "2026-12-22T10:18:38.623Z",
     "activeDeviceInfo": "Edge on Windows",
-    "activeSessionId": "sess_1797932922643_09185239f13840d05349",
-    "updatedAt": "2026-12-22T09:48:42.645Z",
+    "activeSessionId": "sess_1797934718622_1c978b631225c68134d0",
+    "updatedAt": "2026-12-22T10:18:38.623Z",
     "syncedToFirestoreAt": {
-      "_seconds": 1797932922,
-      "_nanoseconds": 914000000
+      "_seconds": 1797934718,
+      "_nanoseconds": 858000000
     }
   },
   {
