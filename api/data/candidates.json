@@ -140,7 +140,10 @@
     "upcomingExamsCount": 0,
     "createdAt": "2026-12-22T04:56:46.702Z",
     "candidateId": "AIICQB-1012944",
-    "updatedAt": "2026-12-22T05:18:28.717Z"
+    "lastLoginAt": "2026-12-22T09:48:42.644Z",
+    "activeSessionAt": "2026-12-22T09:48:42.644Z",
+    "activeDeviceInfo": "Edge on Windows",
+    "updatedAt": "2026-12-22T09:48:42.658Z"
   },
   {
     "id": "zJLw8Qk9EOePaumWkTAbAy5wbEE3",

@@ -1,5 +1,19 @@
 [
   {
+    "id": "1k3KI4hvtMhylcXEELheXNLO5Qt2",
+    "emailVerified": false,
+    "uid": "1k3KI4hvtMhylcXEELheXNLO5Qt2",
+    "lastLoginAt": "2026-12-22T09:48:18.532Z",
+    "role": "Candidate",
+    "activeDeviceId": "dev_1797915498774_0ftlobfw",
+    "activeSessionAt": "2026-12-22T09:48:18.532Z",
+    "fullName": "Riya sen",
+    "candidateId": "AIICQB-1012945",
+    "email": "riya.sen@gmail.com",
+    "activeDeviceInfo": "Edge on Windows",
+    "activeSessionId": "sess_1797932898531_joen5ove"
+  },
+  {
     "id": "VWlAHt66KZPVg7c0hsKsuiuJKhM2",
     "createdAt": "2026-12-22T06:24:41.816Z",
     "emailVerified": true,
@@ -23,18 +37,24 @@
     "emailVerified": false,
     "uid": "mnUdCjWevKUxcFJns7caeiyzOdy2",
     "password": "$2b$10$Rsk02/KfGSo10gTWeAKvbuz/nFozBISFrt9BR9anUNVFR1o1fj3IC",
-    "lastLoginAt": "2026-12-22T08:13:23.906Z",
     "phoneNumber": "+91 9000033001",
     "organization": "",
     "candidateId": "AIICQB-1012944",
     "email": "kabir.more@gmail.com",
     "status": "Active",
-    "activeDeviceId": null,
-    "activeSessionAt": null,
     "lastLogoutAt": "2026-12-22T08:16:14.131Z",
-    "activeDeviceInfo": null,
-    "activeSessionId": null,
-    "updatedAt": "2026-12-22T05:18:28.640Z"
+    "accountStatus": "active",
+    "lastLoginAt": "2026-12-22T09:48:42.644Z",
+    "sessionRevokedAt": null,
+    "activeDeviceId": "dev_1796217803213_3gc2dy1f",
+    "activeSessionAt": "2026-12-22T09:48:42.644Z",
+    "activeDeviceInfo": "Edge on Windows",
+    "activeSessionId": "sess_1797932922643_09185239f13840d05349",
+    "updatedAt": "2026-12-22T09:48:42.645Z",
+    "syncedToFirestoreAt": {
+      "_seconds": 1797932922,
+      "_nanoseconds": 914000000
+    }
   },
   {
     "id": "usr_super_admin_001",
@@ -48,12 +68,12 @@
     "status": "Active",
     "email": "admin@aiicqb.org",
     "candidateId": "AICQB-1012937",
-    "lastLogoutAt": "2026-12-22T08:18:55.637Z",
     "lastLoginAt": "2026-12-22T08:21:42.580Z",
-    "activeDeviceId": "dev_1796217803213_3gc2dy1f",
-    "activeSessionAt": "2026-12-22T08:21:42.580Z",
-    "activeDeviceInfo": "Edge on Windows",
-    "activeSessionId": "sess_1797927702579_1kpozitc",
+    "activeDeviceId": null,
+    "activeSessionAt": null,
+    "lastLogoutAt": "2026-12-22T09:48:35.373Z",
+    "activeDeviceInfo": null,
+    "activeSessionId": null,
     "updatedAt": "2026-12-22T08:18:55.637Z"
   },
   {

@@ -336,5 +336,31 @@
     "userId": "usr_super_admin_001",
     "timestamp": "2026-12-22T09:20:37.844Z",
     "updatedAt": "2026-12-22T09:20:37.844Z"
+  },
+  {
+    "userId": "usr_super_admin_001",
+    "userEmail": "admin@aiicqb.org",
+    "userRole": "Super Admin",
+    "action": "LOGOUT",
+    "module": "Authentication",
+    "details": "User logged out: admin@aiicqb.org",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T09:48:35.501Z",
+    "id": "auditLogs_1797932915503_ftq8n",
+    "createdAt": "2026-12-22T09:48:35.503Z",
+    "updatedAt": "2026-12-22T09:48:35.503Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: kabir.more@gmail.com (Candidate) on Edge on Windows",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T09:48:42.843Z",
+    "id": "auditLogs_1797932922844_nxcuh",
+    "createdAt": "2026-12-22T09:48:42.844Z",
+    "updatedAt": "2026-12-22T09:48:42.844Z"
   }
 ]
