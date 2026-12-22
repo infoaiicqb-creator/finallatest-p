@@ -159,8 +159,9 @@ const ProtectedCandidateRoute: React.FC<{ children: React.ReactNode }> = ({ chil
 };
 
 const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading, login } = useAuth();
+  const { user, loading, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   if (loading && !user) {
     return (
@@ -192,7 +193,8 @@ const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children
           </p>
           <button
             onClick={() => {
-              window.location.href = '/login?role=admin&redirect=%2Fadmin%2Fdashboard';
+              logout();
+              navigate('/login?role=admin&redirect=%2Fadmin%2Fdashboard', { replace: true });
             }}
             className="w-full py-3.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-extrabold text-xs rounded-xl shadow-lg hover:shadow-orange-500/25 transition-all cursor-pointer"
           >

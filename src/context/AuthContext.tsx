@@ -486,16 +486,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
 
-        // Single-device session check (allow 3s grace for own login Firestore write to propagate)
+        // Single-device session check (allow 5s grace for own login Firestore write to propagate; ignore older snapshots)
         const currentLocalSess = getSessionId();
-        if (sinceStartMs > 3000 && currentLocalSess) {
-          if (data?.activeSessionId && data.activeSessionId !== currentLocalSess) {
+        if (sinceStartMs > 5000 && currentLocalSess) {
+          const remoteSessAtMs = data?.activeSessionAt ? new Date(data.activeSessionAt).getTime() : 0;
+          const isNewerThanOwnLogin = !remoteSessAtMs || remoteSessAtMs >= (sessionStartedAtRef.current || 0) - 2000;
+          if (isNewerThanOwnLogin && data?.activeSessionId && data.activeSessionId !== currentLocalSess) {
             handleSessionReplacedLocally(
               data.activeDeviceInfo || 'Another Device',
               'Your account has been logged in on another device. For security reasons, this session has been logged out.',
               'session_replaced'
             );
-          } else if (data?.activeSessionId === null && data?.sessionRevokedAt) {
+          } else if (isNewerThanOwnLogin && data?.activeSessionId === null && data?.sessionRevokedAt) {
             handleSessionReplacedLocally(
               undefined,
               'Your session was revoked or logged out. For security reasons, please log in again.',
@@ -694,7 +696,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           data.user?.email &&
           auth.currentUser.email.toLowerCase() !== data.user.email.toLowerCase()
         ) {
-          auth.signOut().catch(() => { });
+          await auth.signOut().catch(() => { });
         }
         clearCandidateStorage();
         clearApiCache();
@@ -710,6 +712,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return data;
     } catch (apiErr: any) {
+      if (apiErr?.code === 'ACCOUNT_DEACTIVATED') {
+        throw apiErr;
+      }
       console.warn('API login returned error, attempting Firebase Auth fallback:', apiErr);
       return await loginWithFirebase(payload, apiErr);
     }

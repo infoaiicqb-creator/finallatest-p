@@ -26,7 +26,24 @@ export const Login: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get('redirect');
+  const roleParam = searchParams.get('role');
   const message = searchParams.get('message');
+
+  const isAdminUser = (u: any) =>
+    Boolean(u && (u.role === 'Super Admin' || (u.role && u.role !== 'Candidate')));
+
+  const resolveDestination = (u: any) => {
+    const admin = isAdminUser(u);
+    if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/login')) {
+      if (!admin && redirect.startsWith('/admin')) {
+        return '/portal/dashboard';
+      }
+      return redirect;
+    }
+    return admin ? '/admin/dashboard' : '/portal/dashboard';
+  };
+
+  const isCandidateSwitchingToAdmin = Boolean(user && !isAdminUser(user) && roleParam === 'admin');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -55,16 +72,13 @@ export const Login: React.FC = () => {
     } catch (_) { }
   };
 
-  // Condition: Do not show login page to already logged-in users — send directly to Dashboard
+  // Condition: Do not show login page to already logged-in users — send directly to target destination
+  // Exception: if a Candidate explicitly navigated to /login?role=admin to switch to an Admin account, keep the form accessible.
   useEffect(() => {
-    if (user) {
-      if (user.role === 'Super Admin' || (user.role && user.role !== 'Candidate')) {
-        navigate('/admin/dashboard', { replace: true });
-      } else {
-        navigate('/portal/dashboard', { replace: true });
-      }
+    if (user && !isCandidateSwitchingToAdmin) {
+      navigate(resolveDestination(user), { replace: true });
     }
-  }, [user, navigate]);
+  }, [user, navigate, isCandidateSwitchingToAdmin, redirect]);
 
   // Do not prefill hardcoded admin credentials in client bundle
   useEffect(() => {
@@ -72,11 +86,8 @@ export const Login: React.FC = () => {
   }, [searchParams, redirect]);
 
   // Prevent flash of login screen if session is already active
-  if (user) {
-    const dest = (user.role === 'Super Admin' || (user.role && user.role !== 'Candidate'))
-      ? '/admin/dashboard'
-      : '/portal/dashboard';
-    return <Navigate to={dest} replace />;
+  if (user && !isCandidateSwitchingToAdmin) {
+    return <Navigate to={resolveDestination(user)} replace />;
   }
 
   const validateEmailFormat = (val: string) => {
@@ -113,11 +124,7 @@ export const Login: React.FC = () => {
       const res = await login({ email: cleanInput, password, rememberMe });
       if (res && res.success) {
         saveBrowserCredential(cleanInput, password, res.user?.fullName);
-        if (res.user.role === 'Super Admin' || (res.user.role && res.user.role !== 'Candidate')) {
-          navigate('/admin/dashboard', { replace: true });
-        } else {
-          navigate('/portal/dashboard', { replace: true });
-        }
+        navigate(resolveDestination(res.user), { replace: true });
       } else {
         setError(res?.message || 'Invalid email or password. Please check your credentials.');
       }
@@ -134,11 +141,7 @@ export const Login: React.FC = () => {
       setError('');
       const res = await googleLogin({ rememberMe });
       if (res && res.success) {
-        if (res.user?.role === 'Super Admin' || (res.user?.role && res.user.role !== 'Candidate')) {
-          navigate('/admin/dashboard', { replace: true });
-        } else {
-          navigate('/portal/dashboard', { replace: true });
-        }
+        navigate(resolveDestination(res.user), { replace: true });
       } else if (res && res.message && !res.message.includes('cancelled')) {
         setError(res.message);
       }
@@ -336,6 +339,19 @@ export const Login: React.FC = () => {
             </p>
           </div>
 
+          {/* Candidate switching to Admin prompt */}
+          {isCandidateSwitchingToAdmin && (
+            <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start space-x-2.5">
+              <ShieldAlert className="w-4 h-4 text-[#F47716] flex-shrink-0 mt-0.5" />
+              <div className="flex-1 text-xs text-[#10264B]">
+                <p className="font-bold">Administrator Sign-In Required</p>
+                <p className="text-[11px] text-amber-900 mt-0.5">
+                  Currently signed in as <strong>{user?.fullName || user?.email}</strong>. Sign in with an administrator account below.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Enrollment Login Prompt if redirected */}
           {message && (
             <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-start space-x-2.5">
@@ -366,8 +382,6 @@ export const Login: React.FC = () => {
           <form
             id="login-form"
             name="login"
-            method="post"
-            action="/login"
             autoComplete="on"
             onSubmit={handleSubmit}
             className="space-y-4 lg:space-y-5"
@@ -458,9 +472,17 @@ export const Login: React.FC = () => {
             {/* Login Primary Button - Exact vibrant orange pill button with standard web height (h-14 on lg) */}
             <button
               type="submit"
-              className="w-full h-12 lg:h-14 bg-[#F47716] hover:bg-[#E35D00] active:bg-[#C95000] text-white font-bold text-base lg:text-lg rounded-xl lg:rounded-2xl shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-2 transition-all cursor-pointer mt-3 lg:mt-4"
+              disabled={loading}
+              className="w-full h-12 lg:h-14 bg-[#F47716] hover:bg-[#E35D00] active:bg-[#C95000] text-white font-bold text-base lg:text-lg rounded-xl lg:rounded-2xl shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-2 transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed mt-3 lg:mt-4"
             >
-              <span>Login</span>
+              {loading ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>Signing in...</span>
+                </>
+              ) : (
+                <span>Login</span>
+              )}
             </button>
           </form>
 
