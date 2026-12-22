@@ -1,19 +1,19 @@
 [
   {
-    "id": "attempt_lock_SEuqdEFxEYSCNzxmxXMSj1BLTSn2__cert_aiicqb_st_cp_001__FOUNDATION_c1",
+    "id": "attempt_lock_GXfOltQNpZOAAvw8iiiVI59FjU92__cert_aiicqb_st_cp_001__FOUNDATION_c1",
     "allowedAttempts": 3,
-    "candidateUid": "SEuqdEFxEYSCNzxmxXMSj1BLTSn2",
+    "candidateUid": "GXfOltQNpZOAAvw8iiiVI59FjU92",
     "candidateId": "AIICQB-1012954",
     "usedAttempts": 3,
-    "updatedAt": "2026-12-22T17:58:58.552Z"
+    "updatedAt": "2026-12-22T18:18:34.612Z"
   },
   {
-    "id": "attempt_lock_SEuqdEFxEYSCNzxmxXMSj1BLTSn2__cert_aiicqb_st_cp_001__FOUNDATION_c2",
+    "id": "attempt_lock_GXfOltQNpZOAAvw8iiiVI59FjU92__cert_aiicqb_st_cp_001__FOUNDATION_c2",
     "usedAttempts": 1,
     "allowedAttempts": 3,
-    "candidateUid": "SEuqdEFxEYSCNzxmxXMSj1BLTSn2",
+    "candidateUid": "GXfOltQNpZOAAvw8iiiVI59FjU92",
     "candidateId": "AIICQB-1012954",
-    "updatedAt": "2026-12-22T17:59:02.540Z"
+    "updatedAt": "2026-12-22T18:18:40.204Z"
   },
   {
     "id": "attempt_lock_p02c5wyUGCW2YNRJyX3lufzdDPs1__cert_aiicqb_st_cp_001__FOUNDATION_c1",
@@ -34,31 +34,31 @@
   {
     "id": "candidate_serial",
     "name": "candidate_serial",
-    "currentVal": 1012954,
-    "updatedAt": "2026-12-22T18:17:35.378Z"
+    "currentVal": 1012948,
+    "updatedAt": "2026-12-22T18:30:42.949Z"
   },
   {
     "id": "certificate_serial",
     "name": "certificate_serial",
     "currentVal": 75,
-    "updatedAt": "2026-12-22T17:59:07.753Z"
+    "updatedAt": "2026-12-22T18:18:48.399Z"
   },
   {
     "id": "enrollment_serial",
     "name": "enrollment_serial",
     "currentVal": 100004,
-    "updatedAt": "2026-12-22T17:59:07.755Z"
+    "updatedAt": "2026-12-22T18:18:48.401Z"
   },
   {
     "id": "invoice_serial",
     "name": "invoice_serial",
     "currentVal": 1003,
-    "updatedAt": "2026-12-22T17:59:07.757Z"
+    "updatedAt": "2026-12-22T18:18:48.402Z"
   },
   {
     "id": "registration_serial",
     "name": "registration_serial",
     "currentVal": 285542,
-    "updatedAt": "2026-12-22T17:59:07.759Z"
+    "updatedAt": "2026-12-22T18:18:48.406Z"
   }
 ]

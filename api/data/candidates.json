@@ -216,9 +216,9 @@
     "createdAt": "2026-12-22T04:56:46.702Z",
     "activeDeviceInfo": "Edge on Windows",
     "candidateId": "AIICQB-1012950",
-    "lastLoginAt": "2026-12-22T10:18:38.623Z",
-    "activeSessionAt": "2026-12-22T10:18:38.623Z",
-    "updatedAt": "2026-12-22T10:18:38.639Z"
+    "lastLoginAt": "2026-12-22T18:18:42.790Z",
+    "activeSessionAt": "2026-12-22T18:18:42.790Z",
+    "updatedAt": "2026-12-22T18:18:42.809Z"
   },
   {
     "id": "uag1sL2jcUOEA1VxvYHtYXatJm02",
@@ -269,33 +269,5 @@
     "email": "sachinkumar@gmail.com",
     "upcomingExamsCount": 0,
     "updatedAt": "2026-12-22T08:14:15.828Z"
-  },
-  {
-    "id": "6jy08U6AEDSGoyVPnbv07ebitIA2",
-    "uid": "6jy08U6AEDSGoyVPnbv07ebitIA2",
-    "candidateId": "AIICQB-1012954",
-    "fullName": "Persist E2E Candidate",
-    "email": "persist_e2e_1797963453368@aiicqb.org",
-    "phoneNumber": "+91 9876543215",
-    "country": "India",
-    "organization": "",
-    "employeeId": "",
-    "address": "",
-    "gender": "Not specified",
-    "dateOfBirth": "",
-    "panNumber": "",
-    "aboutMe": "",
-    "profileCompletion": 45,
-    "emailVerified": true,
-    "rewardPoints": 0,
-    "activeCertificationsCount": 0,
-    "upcomingExamsCount": 0,
-    "certificatesEarnedCount": 0,
-    "coursesInProgressCount": 0,
-    "createdAt": "2026-12-22T18:17:35.643Z",
-    "updatedAt": "2026-12-22T18:18:04.428Z",
-    "lastLoginAt": "2026-12-22T18:18:04.422Z",
-    "activeDeviceInfo": "Phone Chrome",
-    "activeSessionAt": "2026-12-22T18:18:04.422Z"
   }
 ]
