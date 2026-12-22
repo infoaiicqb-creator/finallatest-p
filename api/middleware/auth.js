@@ -271,7 +271,20 @@ export async function authenticate(req, res, next) {
       } catch (_) {}
     }
 
+    const isStatelessNoFirestore = Boolean(process.env.VERCEL && !fsDb);
+
     if (!userDoc) {
+      if (isStatelessNoFirestore) {
+        req.user.uid = decoded.uid || req.user.uid;
+        req.user.id = decoded.uid || req.user.id;
+        req.user.role = decoded.role || req.user.role || 'Candidate';
+        req.user.status = 'Active';
+        req.user.accountStatus = 'active';
+        req.user.activeSessionId = incomingSessionId || decoded.sessionId || null;
+        req.user.candidateId = decoded.candidateId || req.user.candidateId || null;
+        req.user.email = decoded.email || req.user.email || '';
+        return next();
+      }
       // If verified user record was completely deleted from DB & Firestore, deny access immediately
       return res.status(403).json({
         success: false,
@@ -292,21 +305,24 @@ export async function authenticate(req, res, next) {
 
     // Single-Active-Session Validation:
     // If the account has a newer active session ID stored in DB/Firestore, immediately invalidate older device requests.
-    if (userDoc.activeSessionId) {
-      if (!incomingSessionId || incomingSessionId !== userDoc.activeSessionId) {
+    // On stateless serverless without Firestore Admin SDK, avoid comparing against stale build-time JSON from another container.
+    if (!isStatelessNoFirestore) {
+      if (userDoc.activeSessionId) {
+        if (!incomingSessionId || incomingSessionId !== userDoc.activeSessionId) {
+          return res.status(401).json({
+            success: false,
+            code: 'SESSION_REPLACED',
+            activeDevice: userDoc.activeDeviceInfo || 'Another Device',
+            message: 'Your account has been logged in on another device. For security reasons, this session has been logged out.',
+          });
+        }
+      } else if (userDoc.sessionRevokedAt && incomingSessionId) {
         return res.status(401).json({
           success: false,
           code: 'SESSION_REPLACED',
-          activeDevice: userDoc.activeDeviceInfo || 'Another Device',
-          message: 'Your account has been logged in on another device. For security reasons, this session has been logged out.',
+          message: 'Your session has been logged out for security reasons. Please log in again.',
         });
       }
-    } else if (userDoc.sessionRevokedAt && incomingSessionId) {
-      return res.status(401).json({
-        success: false,
-        code: 'SESSION_REPLACED',
-        message: 'Your session has been logged out for security reasons. Please log in again.',
-      });
     }
 
     req.user.uid = userDoc.uid || req.user.uid;

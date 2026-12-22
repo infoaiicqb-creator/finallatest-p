@@ -5,14 +5,14 @@
     "uid": "EMsvNdtpvgaQ9fxgVLRWzePCVhs2",
     "role": "Candidate",
     "fullName": "Anjali Verma",
-    "candidateId": "AIICQB-1012949",
     "email": "anjaliverma@gmail.com",
     "activeDeviceInfo": "Chrome on Windows",
     "emailVerified": false,
     "activeDeviceId": "dev_1797937516558_w3fpjmx1",
-    "lastLoginAt": "2026-12-22T11:38:15.852Z",
-    "activeSessionAt": "2026-12-22T11:38:15.852Z",
-    "activeSessionId": "sess_1797939495852_hp8idigh"
+    "candidateId": "AIICQB-1012952",
+    "lastLoginAt": "2026-12-22T18:02:47.098Z",
+    "activeSessionAt": "2026-12-22T18:02:47.098Z",
+    "activeSessionId": "sess_1797962567098_osigy8cd"
   },
   {
     "id": "gR2uk2fQaTMqVmSoyOS22exJSPL2",
@@ -27,6 +27,35 @@
     "email": "poonam.pandate@gmail.com",
     "activeDeviceInfo": "Chrome on Windows",
     "activeSessionId": "sess_1797936896240_grawxqvh"
+  },
+  {
+    "id": "kI4BfFK762b9ZENuWF888ZrhVeu2",
+    "emailVerified": false,
+    "uid": "kI4BfFK762b9ZENuWF888ZrhVeu2",
+    "lastLoginAt": "2026-12-22T17:01:40.715Z",
+    "role": "Candidate",
+    "activeDeviceId": "dev_1797937561488_h9roy7ji",
+    "activeSessionAt": "2026-12-22T17:01:40.715Z",
+    "fullName": "Vikram W",
+    "candidateId": "AIICQB-1012952",
+    "email": "vikramw@gmail.com",
+    "activeDeviceInfo": "Chrome on Windows",
+    "activeSessionId": "sess_1797958900715_1u9qjz9j"
+  },
+  {
+    "id": "r6mW7UQEwCSkGj1xtjkmjhpchQ32",
+    "createdAt": "2026-12-22T17:00:53.303Z",
+    "uid": "r6mW7UQEwCSkGj1xtjkmjhpchQ32",
+    "role": "Candidate",
+    "activeDeviceId": "dev_1797937561488_h9roy7ji",
+    "fullName": "Shweta Pawar",
+    "email": "shwetapawar@gmail.com",
+    "activeDeviceInfo": "Chrome on Windows",
+    "emailVerified": false,
+    "lastLoginAt": "2026-12-22T17:03:06.916Z",
+    "activeSessionAt": "2026-12-22T17:03:06.916Z",
+    "candidateId": "AIICQB-1012953",
+    "activeSessionId": "sess_1797958986916_du5u5n8a"
   },
   {
     "id": "uag1sL2jcUOEA1VxvYHtYXatJm02",
@@ -60,11 +89,7 @@
     "activeDeviceInfo": null,
     "activeSessionId": null,
     "status": "Active",
-    "updatedAt": "2026-12-22T08:18:55.637Z",
-    "syncedToFirestoreAt": {
-      "_seconds": 1797938675,
-      "_nanoseconds": 577000000
-    }
+    "updatedAt": "2026-12-22T08:18:55.637Z"
   },
   {
     "id": "1k3KI4hvtMhylcXEELheXNLO5Qt2",
@@ -150,5 +175,29 @@
     "email": "sachinkumar@gmail.com",
     "activeDeviceInfo": "Chrome on Windows",
     "activeSessionId": "sess_1797927255828_5hps76fa"
+  },
+  {
+    "uid": "6jy08U6AEDSGoyVPnbv07ebitIA2",
+    "id": "6jy08U6AEDSGoyVPnbv07ebitIA2",
+    "email": "persist_e2e_1797963453368@aiicqb.org",
+    "fullName": "Persist E2E Candidate",
+    "phoneNumber": "+91 9876543215",
+    "country": "India",
+    "organization": "",
+    "employeeId": "",
+    "password": "$2b$10$zbGcUxPzulEbO2DNxeFj0uVNwPUAUxthlLJwBSRBdJ6sNZV5eNjoy",
+    "role": "Candidate",
+    "candidateId": "AIICQB-1012954",
+    "status": "Active",
+    "accountStatus": "active",
+    "emailVerified": true,
+    "activeSessionId": "sess_1797963484422_4ace88cd692ecec8fca6",
+    "activeDeviceId": "dev_b_other",
+    "activeDeviceInfo": "Phone Chrome",
+    "activeSessionAt": "2026-12-22T18:18:04.422Z",
+    "lastLoginAt": "2026-12-22T18:18:04.422Z",
+    "createdAt": "2026-12-22T18:17:35.643Z",
+    "updatedAt": "2026-12-22T18:18:04.422Z",
+    "sessionRevokedAt": null
   }
 ]

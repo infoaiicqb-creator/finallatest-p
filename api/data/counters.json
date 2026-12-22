@@ -1,32 +1,64 @@
 [
   {
+    "id": "attempt_lock_SEuqdEFxEYSCNzxmxXMSj1BLTSn2__cert_aiicqb_st_cp_001__FOUNDATION_c1",
+    "allowedAttempts": 3,
+    "candidateUid": "SEuqdEFxEYSCNzxmxXMSj1BLTSn2",
+    "candidateId": "AIICQB-1012954",
+    "usedAttempts": 3,
+    "updatedAt": "2026-12-22T17:58:58.552Z"
+  },
+  {
+    "id": "attempt_lock_SEuqdEFxEYSCNzxmxXMSj1BLTSn2__cert_aiicqb_st_cp_001__FOUNDATION_c2",
+    "usedAttempts": 1,
+    "allowedAttempts": 3,
+    "candidateUid": "SEuqdEFxEYSCNzxmxXMSj1BLTSn2",
+    "candidateId": "AIICQB-1012954",
+    "updatedAt": "2026-12-22T17:59:02.540Z"
+  },
+  {
+    "id": "attempt_lock_p02c5wyUGCW2YNRJyX3lufzdDPs1__cert_aiicqb_st_cp_001__FOUNDATION_c1",
+    "allowedAttempts": 3,
+    "candidateUid": "p02c5wyUGCW2YNRJyX3lufzdDPs1",
+    "candidateId": "AIICQB-1012952",
+    "usedAttempts": 3,
+    "updatedAt": "2026-12-22T13:43:49.348Z"
+  },
+  {
+    "id": "attempt_lock_p02c5wyUGCW2YNRJyX3lufzdDPs1__cert_aiicqb_st_cp_001__FOUNDATION_c2",
+    "usedAttempts": 1,
+    "allowedAttempts": 3,
+    "candidateUid": "p02c5wyUGCW2YNRJyX3lufzdDPs1",
+    "candidateId": "AIICQB-1012952",
+    "updatedAt": "2026-12-22T13:43:53.134Z"
+  },
+  {
     "id": "candidate_serial",
     "name": "candidate_serial",
-    "currentVal": 1012948,
-    "updatedAt": "2026-12-22T13:43:58.841Z"
+    "currentVal": 1012954,
+    "updatedAt": "2026-12-22T18:17:35.378Z"
   },
   {
     "id": "certificate_serial",
     "name": "certificate_serial",
     "currentVal": 75,
-    "updatedAt": "2026-12-22T13:43:58.844Z"
+    "updatedAt": "2026-12-22T17:59:07.753Z"
   },
   {
     "id": "enrollment_serial",
     "name": "enrollment_serial",
     "currentVal": 100004,
-    "updatedAt": "2026-12-22T13:43:58.847Z"
+    "updatedAt": "2026-12-22T17:59:07.755Z"
   },
   {
     "id": "invoice_serial",
     "name": "invoice_serial",
     "currentVal": 1003,
-    "updatedAt": "2026-12-22T13:43:58.849Z"
+    "updatedAt": "2026-12-22T17:59:07.757Z"
   },
   {
     "id": "registration_serial",
     "name": "registration_serial",
     "currentVal": 285542,
-    "updatedAt": "2026-12-22T13:43:58.851Z"
+    "updatedAt": "2026-12-22T17:59:07.759Z"
   }
 ]
