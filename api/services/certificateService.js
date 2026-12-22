@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import db from '../config/db.js';
 import { syncDocToFirestore } from '../config/firebase.js';
+import { matchesCandidateEnrollment } from './examEnrollmentService.js';
 
 /**
  * Maps certification name, code or domain to standardized 2-letter abbreviation
@@ -185,6 +186,7 @@ export async function generateCertificate({
   grade,
   percentage,
   score,
+  passingThreshold = 70,
   issueDate: customIssueDate,
   validUntil: customValidUntil,
   certificateNo: customCertNo,
@@ -195,9 +197,10 @@ export async function generateCertificate({
     throw new Error('Cannot generate certificate without an exam score.');
   }
   const effectiveScore = score !== undefined ? Number(score) : Number(percentage);
-  if (percentage !== undefined && percentage !== null && Number(percentage) < 70) {
+  const minRequired = Math.max(0, Number(passingThreshold || 70));
+  if (percentage !== undefined && percentage !== null && Number(percentage) < minRequired) {
     throw new Error(
-      `Cannot generate certificate: Candidate scored ${percentage}%, which is below the mandatory 70% passing standard.`
+      `Cannot generate certificate: Candidate scored ${percentage}%, which is below the ${minRequired}% passing threshold.`
     );
   }
 
@@ -338,13 +341,18 @@ export async function generateCertificate({
   await syncDocToFirestore('certificates', certificateRecord.id, certificateRecord).catch(() => {});
 
   // Log into certificateVerification registry
-  db.addDoc('certificateVerification', {
+  const verDoc = db.addDoc('certificateVerification', {
     certificateNo: finalCertificateNo,
+    candidateId: certificateRecord.candidateId,
+    candidateUid: certificateRecord.candidateUid,
     candidateName: certificateRecord.candidateName,
     certificationName: certificateRecord.certificationName,
     verifiedCount: 0,
     createdAt: new Date().toISOString(),
   });
+  if (verDoc?.id) {
+    await syncDocToFirestore('certificateVerification', verDoc.id, verDoc).catch(() => {});
+  }
 
   return certificateRecord;
 }
@@ -357,41 +365,28 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
   const cleanEmail = email ? email.toLowerCase().trim() : '';
 
   // 1. Current certificates
-  let certificates = db.find('certificates', c =>
-    (uid && c.candidateUid === uid) ||
-    (candidateId && (c.candidateId === candidateId || c.candidate_id === candidateId)) ||
-    (cleanEmail && c.candidateEmail && c.candidateEmail.toLowerCase() === cleanEmail)
-  );
+  let certificates = db.find('certificates', c => matchesCandidateEnrollment(c, uid, candidateId, cleanEmail));
 
   // 2. Passed results
   const passedResults = db.find('results', r =>
-    ((uid && r.candidateUid === uid) ||
-      (candidateId && (r.candidateId === candidateId || r.candidate_id === candidateId)) ||
-      (cleanEmail && r.candidateEmail && r.candidateEmail.toLowerCase() === cleanEmail)) &&
-    r.passed
+    matchesCandidateEnrollment(r, uid, candidateId, cleanEmail) && r.passed
   );
 
   // 3. Completed / passed schedules
   const completedSchedules = db.find('examSchedules', s =>
-    ((uid && s.candidateUid === uid) ||
-      (candidateId && (s.candidateId === candidateId || s.candidate_id === candidateId)) ||
-      (cleanEmail && s.candidateEmail && s.candidateEmail.toLowerCase() === cleanEmail)) &&
+    matchesCandidateEnrollment(s, uid, candidateId, cleanEmail) &&
     (s.passed || (s.status === 'completed' && s.certificateNo))
   );
 
   // 4. Completed enrollments
   const completedEnrollments = db.find('enrollments', e =>
-    ((uid && e.candidateUid === uid) ||
-      (candidateId && (e.candidateId === candidateId || e.candidate_id === candidateId)) ||
-      (cleanEmail && e.candidateEmail && e.candidateEmail.toLowerCase() === cleanEmail)) &&
+    matchesCandidateEnrollment(e, uid, candidateId, cleanEmail) &&
     e.status === 'completed'
   );
 
   // 5. Passed canonical examEnrollments
   const passedExamEnrollments = db.find('examEnrollments', ee =>
-    ((uid && ee.candidateUid === uid) ||
-      (candidateId && (ee.candidateId === candidateId || ee.candidate_id === candidateId)) ||
-      (cleanEmail && ee.candidateEmail && ee.candidateEmail.toLowerCase() === cleanEmail)) &&
+    matchesCandidateEnrollment(ee, uid, candidateId, cleanEmail) &&
     String(ee.examStatus || '').toUpperCase() === 'COMPLETED' &&
     Boolean(ee.result?.passed)
   ).map(ee => ({

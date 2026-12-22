@@ -374,8 +374,17 @@ export const api = {
   },
   beginExamSession: (body: { attemptId?: string; scheduleId: string }) =>
     request('/exams/begin', { method: 'POST', body: JSON.stringify(body) }),
-  submitExam: (body: { attemptId: string; answers: Record<string, any>; scheduleId?: string }) =>
-    request('/exams/submit', { method: 'POST', body: JSON.stringify(body) }),
+  submitExam: async (body: { attemptId: string; answers: Record<string, any>; scheduleId?: string; certificationId?: string; examLevel?: string }) => {
+    let fbHeader: Record<string, string> = {};
+    try {
+      const { auth } = await import('../config/firebase');
+      if (auth?.currentUser) {
+        const idTok = await auth.currentUser.getIdToken();
+        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+      }
+    } catch (_) {}
+    return request('/exams/submit', { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
+  },
   saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any>; remainingSeconds?: number }) =>
     request('/exams/save-answers', { method: 'POST', body: JSON.stringify(body) }),
   logProctoringEvent: (body: {

@@ -109,8 +109,10 @@ export const CandidateDashboard: React.FC = () => {
 
     const onCompleted = (evt: any) => {
       const cert = evt?.detail?.certificate;
+      const resObj = evt?.detail?.results;
       const cId = evt?.detail?.certificationId;
       const cCode = evt?.detail?.certificationCode;
+      const cName = evt?.detail?.certificationName || cert?.certificationName;
       const cLevel = evt?.detail?.examLevel || cert?.credentialLevel || cert?.certificationLevel;
       const cLvlKey = normalizeLevelKey(cLevel);
       const scopedId = evt?.detail?.examId || (cId ? getScopedExamId(cId, cLvlKey) : undefined);
@@ -119,6 +121,37 @@ export const CandidateDashboard: React.FC = () => {
         setActiveCertificates((prev) => {
           const exists = prev.some((c) => c.certificateNo === cert.certificateNo);
           return exists ? prev : [cert, ...prev];
+        });
+      }
+      if (resObj?.passed && (cId || cCode || scopedId)) {
+        setCompletedExams((prev) => {
+          const exists = prev.some(
+            (c: any) =>
+              c &&
+              ((scopedId && c.examId === scopedId) ||
+                (c.certificationId === cId && normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === cLvlKey))
+          );
+          if (exists) return prev;
+          return [
+            {
+              id: `comp_${scopedId || cId || Date.now()}`,
+              examId: scopedId,
+              certificationId: cId,
+              certificationCode: cCode,
+              certificationName: cName || 'Certification Exam',
+              examName: cName || 'Certification Exam',
+              level: canonicalLevelName(cLevel),
+              examLevel: canonicalLevelName(cLevel),
+              certificationLevel: canonicalLevelName(cLevel),
+              score: resObj.score,
+              percentage: resObj.percentage,
+              passed: true,
+              completed: true,
+              examStatus: 'COMPLETED',
+              certificateNo: cert?.certificateNo || null,
+            },
+            ...prev,
+          ];
         });
       }
       if (cId || cCode) {

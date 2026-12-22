@@ -61,6 +61,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const { user, candidate } = useAuth();
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sessionData, setSessionData] = useState<any>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -545,11 +546,16 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const handleSubmitExam = async (_force: boolean = false) => {
     try {
       setSubmitting(true);
+      setSubmitError(null);
       const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
+      const targetCertId = certificationId || sessionData?.certificationId || sessionData?.schedule?.certificationId;
+      const targetLvl = sessionData?.level || sessionData?.examLevel || examLevel || level;
       const res = await api.submitExam({
         attemptId,
         answers,
         scheduleId,
+        certificationId: targetCertId,
+        examLevel: targetLvl,
       });
 
       if (res && res.success && res.results) {
@@ -563,7 +569,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
           // Sync local storage immediately for this exact (certificationId, levelKey)
           try {
-            const certId = sessionData?.certificationId || sessionData?.schedule?.certificationId;
+            const certId = sessionData?.certificationId || sessionData?.schedule?.certificationId || certificationId;
             const certCodeVal = certCode;
             const lvlName = canonicalLevelName(
               res.results?.certificationLevel ||
@@ -581,6 +587,34 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
             const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
             const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
             localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
+
+            const completedItem = {
+              id: `comp_${attemptId}`,
+              examId: scopedExamId,
+              examCode: scopedExamCode,
+              examName: certName || sessionData?.certificationName || 'Certification Exam',
+              certificationName: certName || sessionData?.certificationName || 'Certification Exam',
+              certificationCode: certCodeVal,
+              certificationId: certId,
+              level: lvlName,
+              examLevel: lvlName,
+              certificationLevel: lvlName,
+              score: res.results.score,
+              maxScore: res.results.maxScore,
+              percentage: res.results.percentage,
+              passed: true,
+              completed: true,
+              examStatus: 'COMPLETED',
+              certificateNo: res.results.certificate?.certificateNo || null,
+              scheduledDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+            };
+            try {
+              const prevComp = JSON.parse(localStorage.getItem('aicqb_my_completed') || '[]');
+              const filteredComp = Array.isArray(prevComp)
+                ? prevComp.filter((c: any) => !(c && (c.examId === scopedExamId || (c.certificationId === certId && normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === lvlKey))))
+                : [];
+              localStorage.setItem('aicqb_my_completed', JSON.stringify([completedItem, ...filteredComp]));
+            } catch (_) {}
 
             // Remove ONLY this completed level exam from local upcoming/enrolled caches
             const filterNotThisLevelExam = (item: any) => {
@@ -641,6 +675,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   examId: scopedExamId,
                   examLevel: lvlName,
                   certificationCode: certCodeVal,
+                  certificationName: certName || sessionData?.certificationName,
                   certificate: res.results.certificate,
                   results: res.results,
                 },
@@ -653,7 +688,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       }
     } catch (err: any) {
       console.error('Exam submission failed:', err);
-      setAccessError(err?.message || 'Failed to submit examination to database. Your saved answers are preserved; please retry.');
+      setSubmitError(err?.message || 'Unable to reach submission server right now. Your saved answers are preserved — please click Retry Submission.');
     } finally {
       setSubmitting(false);
     }
@@ -2035,6 +2070,38 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
           }}
           onClose={() => setShowCertificate(false)}
         />
+      )}
+
+      {/* Submission Retry Overlay (never falsely labeled Examination Access Restricted) */}
+      {submitError && !result && (
+        <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/85 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
+          <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-slate-200 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
+              <AlertTriangle className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-black text-[#10264B]">Submission Needs Retry</h3>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{submitError}</p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleSubmitExam(true)}
+                disabled={submitting}
+                className="flex-1 py-3 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all cursor-pointer"
+              >
+                {submitting ? 'Retrying...' : 'Retry Submission'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubmitError(null)}
+                className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
+              >
+                Back to Exam
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Hidden Proctoring Canvas for Frame Analysis & Snapshots */}

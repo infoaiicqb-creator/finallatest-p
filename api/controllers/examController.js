@@ -1,5 +1,5 @@
 import db from '../config/db.js';
-import { getFirestore } from '../config/firebase.js';
+import { getFirestore, syncDocToFirestore } from '../config/firebase.js';
 import { generateCertificate } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
 import {
@@ -368,7 +368,48 @@ export async function getCandidateSchedules(req, res) {
       }
     });
 
-    // Also include any issued certificates that might not have matched above
+    // Also include any issued certificates and passed canonical examEnrollments into completedList
+    const passedExamEnrollments = db.find('examEnrollments', ee =>
+      isMatch(ee) &&
+      String(ee.examStatus || '').toUpperCase() === 'COMPLETED' &&
+      (ee.result?.passed === true || Boolean(ee.result?.certificateNo))
+    );
+    passedExamEnrollments.forEach(ee => {
+      const lvl = canonicalLevelName(ee.examLevel || ee.certificationLevel || 'Professional Level');
+      const eeLvlKey = normalizeLevelKey(lvl);
+      const matchedCert = certificates.find(
+        c =>
+          (c.certificationId === ee.certificationId || normCode(c.certificationCode) === normCode(ee.certificationCode)) &&
+          getItemLevelKey(c) === eeLvlKey
+      );
+      const pct = ee.result?.percentage ?? ee.result?.score ?? 100;
+      pushCompletedUnique({
+        id: `comp_${ee.id}`,
+        examId: ee.examId || getScopedExamId(ee.certificationId, lvl),
+        examCode: ee.examCode || getLevelExamCode(ee.certificationCode, lvl),
+        examName: ee.examName,
+        certificationCode: ee.certificationCode,
+        certificationId: ee.certificationId,
+        level: lvl,
+        examLevel: lvl,
+        certificationLevel: lvl,
+        scheduledDate: (ee.completedAt || new Date().toISOString()).split('T')[0],
+        scheduledDateFormatted: ee.completedAt
+          ? new Date(ee.completedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+        duration: `${ee.examDuration || 90} Mins`,
+        score: ee.result?.score ?? pct,
+        maxScore: ee.result?.maxScore,
+        percentage: pct,
+        passingCriteria: ee.passingPercentage || 70,
+        status: `Done • Completed (${pct}%)`,
+        examStatus: 'COMPLETED',
+        completed: true,
+        passed: true,
+        certificateNo: matchedCert?.certificateNo || ee.result?.certificateNo,
+      });
+    });
+
     certificates.forEach(cert => {
       const lvl = canonicalLevelName(cert.credentialLevel || cert.certificationLevel || 'Professional Level');
       pushCompletedUnique({
@@ -1437,45 +1478,124 @@ function findAttemptByIdOrSchedule(attemptId, scheduleId) {
 
 export async function submitExam(req, res) {
   try {
-    await db.hydrateCollections(['examAttempts', 'examSchedules', 'certifications', 'examLevels', 'systemSettings']);
-    const { attemptId, answers = {}, scheduleId } = req.body;
+    await db.hydrateCollections([
+      'examAttempts',
+      'examSchedules',
+      'examEnrollments',
+      'enrollments',
+      'payments',
+      'questions',
+      'certifications',
+      'examLevels',
+      'results',
+      'certificates',
+      'systemSettings',
+    ]);
+    const {
+      attemptId,
+      answers = {},
+      scheduleId,
+      certificationId: bodyCertId,
+      examLevel: bodyExamLevel,
+      passingPercentage: bodyPassingPct,
+      durationMinutes: bodyDurationMins,
+    } = req.body || {};
     const uid = req.user?.uid;
     if (!uid) {
       return res.status(401).json({ success: false, message: 'Authentication required to submit an examination.' });
     }
-    const candidateId = req.user?.candidateId;
+    const candidateId = req.user?.candidateId || '';
+    const candidateEmail = (req.user?.email || '').toLowerCase().trim();
+
+    await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail).catch(() => false);
+
+    // Hydrate specific attempt directly from Firestore if started on another serverless container
+    const fsDb = getFirestore();
+    if (fsDb && attemptId && !db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId)) {
+      const attSnap = await fsDb.collection('examAttempts').doc(String(attemptId)).get().catch(() => null);
+      if (attSnap?.exists) {
+        db.hydrateDoc('examAttempts', attSnap.id, { id: attSnap.id, ...attSnap.data() });
+      }
+    }
 
     let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
 
-    // Link strictly from DB schedule & certification if attempt was started concurrently
+    // Reconstruct attempt cleanly from verified paid enrollment / schedule if serverless container lacked local state
     if (!attempt) {
-      let schedule = db.findOne('examSchedules', s => (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) || (attemptId && (s.id === attemptId || s.scheduleId === attemptId)));
+      const unwrappedSchedId = String(scheduleId || '').replace(/^sch_(?:pay_)?/, '');
+      const isOwner = (rec) => matchesCandidateEnrollment(rec, uid, candidateId, candidateEmail);
+
+      let schedule = db.findOne('examSchedules', s =>
+        isOwner(s) &&
+        ((scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId || s.id === unwrappedSchedId)) ||
+          (bodyCertId && s.certificationId === bodyCertId && (!bodyExamLevel || matchesRecordLevel(s, bodyExamLevel))))
+      );
+
       if (!schedule) {
-        schedule = db.find('examSchedules', s =>
-          (uid && s.candidateUid === uid) || (candidateId && (s.candidateId === candidateId || s.candidate_id === candidateId))
-        )[0];
-      }
-      if (!schedule) {
-        return res.status(404).json({ success: false, message: 'Examination attempt or schedule not found in database.' });
-      }
-      const cert = db.findOne('certifications', c => c.id === schedule.certificationId || c.code === schedule.certificationCode);
-      if (!cert) {
-        return res.status(404).json({ success: false, message: 'Certification program for this exam was not found in database.' });
+        const paidRec =
+          db.findOne('examEnrollments', e =>
+            isOwner(e) &&
+            String(e.paymentStatus || '').toUpperCase() === 'PAID' &&
+            (e.id === unwrappedSchedId ||
+              e.enrollmentId === unwrappedSchedId ||
+              e.scheduleId === scheduleId ||
+              (bodyCertId && e.certificationId === bodyCertId && (!bodyExamLevel || matchesRecordLevel(e, bodyExamLevel))))
+          ) ||
+          db.findOne('enrollments', e =>
+            isOwner(e) &&
+            ['PAID', 'COMPLETED', 'ENROLLED'].includes(String(e.paymentStatus || e.status || '').toUpperCase()) &&
+            (e.id === unwrappedSchedId || (bodyCertId && e.certificationId === bodyCertId && (!bodyExamLevel || matchesRecordLevel(e, bodyExamLevel))))
+          ) ||
+          db.findOne('payments', p =>
+            isOwner(p) &&
+            (p.payment_status === 'successful' || p.paymentStatus === 'success') &&
+            (bodyCertId ? p.certificationId === bodyCertId : true)
+          );
+
+        if (paidRec) {
+          schedule = {
+            id: scheduleId || paidRec.scheduleId || `sch_${paidRec.id}`,
+            scheduleId: scheduleId || paidRec.scheduleId || `sch_${paidRec.id}`,
+            candidateUid: uid,
+            candidateId: candidateId || paidRec.candidateId || '',
+            candidateName: req.user?.fullName || paidRec.candidateName || 'Candidate',
+            candidateEmail: candidateEmail || paidRec.candidateEmail || '',
+            certificationId: bodyCertId || paidRec.certificationId,
+            certificationName: paidRec.examName || paidRec.certificationName || 'Certification Examination',
+            certificationCode: paidRec.certificationCode,
+            certificationLevel: canonicalLevelName(bodyExamLevel || paidRec.examLevel || paidRec.certificationLevel || 'Professional Level'),
+            durationMinutes: Number(bodyDurationMins || paidRec.examDuration || 90),
+          };
+        }
       }
 
+      const resolvedCertId = bodyCertId || schedule?.certificationId;
+      const cert = db.findOne('certifications', c =>
+        (resolvedCertId && (c.id === resolvedCertId || c.code === resolvedCertId)) ||
+        (schedule?.certificationCode && c.code === schedule.certificationCode)
+      );
+      if (!schedule && !cert) {
+        return res.status(404).json({ success: false, message: 'Examination attempt or active enrollment not found in database.' });
+      }
+
+      const fallbackLevel = canonicalLevelName(
+        bodyExamLevel || schedule?.certificationLevel || schedule?.level || cert?.level || 'Professional Level'
+      );
       attempt = {
         id: attemptId || `att_${Date.now()}`,
         attemptId: attemptId || `att_${Date.now()}`,
-        scheduleId: schedule.id,
+        scheduleId: schedule?.id || scheduleId || `sch_${resolvedCertId}`,
         candidateUid: uid,
-        candidateId: candidateId || schedule.candidateId || '',
-        candidateName: req.user?.fullName || schedule.candidateName || '',
-        candidateEmail: req.user?.email || schedule.candidateEmail || '',
-        certificationId: cert.id,
-        certificationName: cert.name,
-        certificationCode: cert.code,
+        candidateId: candidateId || schedule?.candidateId || '',
+        candidateName: req.user?.fullName || schedule?.candidateName || '',
+        candidateEmail: candidateEmail || schedule?.candidateEmail || '',
+        certificationId: cert?.id || resolvedCertId,
+        certificationName: cert?.name || schedule?.certificationName || 'Certification Examination',
+        certificationCode: cert?.code || schedule?.certificationCode || 'AIICQB',
+        levelName: fallbackLevel,
+        passingPercentage: Number(bodyPassingPct || cert?.passingCriteria || 70),
         startTime: new Date().toISOString(),
-        durationMinutes: Number(schedule.durationMinutes || cert.duration || 90),
+        durationMinutes: Number(bodyDurationMins || schedule?.durationMinutes || cert?.duration || 90),
         status: 'in-progress',
         answers: answers || {},
       };
@@ -1532,8 +1652,19 @@ export async function submitExam(req, res) {
         }
       });
     } else {
-      // Fallback: evaluate against static questions collection
-      const questions = db.find('questions', q => q.certificationId === attempt.certificationId || q.certificationCode === attempt.certificationCode);
+      // Fallback: evaluate against level-scoped DB questions when randomized map wasn't cached in container
+      const targetFallbackLvl = canonicalLevelName(attempt.levelName || bodyExamLevel || 'Professional Level').toLowerCase();
+      const certQuestions = db.find('questions', q => q.certificationId === attempt.certificationId || q.certificationCode === attempt.certificationCode);
+      const levelScopedQs = certQuestions.filter(q => {
+        const ql = (q.level || q.examLevel || '').toLowerCase();
+        if (targetFallbackLvl.includes('foundation')) return ql.includes('foundation') || ql.includes('beginner');
+        if (targetFallbackLvl.includes('expert') || targetFallbackLvl.includes('advanced')) return ql.includes('expert') || ql.includes('advanced');
+        return ql.includes('professional') || ql.includes('intermediate') || !ql;
+      });
+      const pool = levelScopedQs.length > 0 ? levelScopedQs : certQuestions;
+      const answeredIds = new Set(Object.keys(safeAnswers));
+      const matchedAnsweredPool = answeredIds.size > 0 ? pool.filter(q => answeredIds.has(q.id)) : [];
+      const questions = matchedAnsweredPool.length > 0 ? matchedAnsweredPool : pool;
       if (questions.length > 0) {
         totalQuestionsCount = questions.length;
         questions.forEach(q => {
@@ -1674,6 +1805,7 @@ export async function submitExam(req, res) {
         credentialLevel: resolvedCredentialLevel,
         domainCode: (attempt.certificationCode || 'TECH').split('-')[1] || 'TECH',
         percentage,
+        passingThreshold: effectivePassingPct,
       });
 
       // Update candidate profile counts
@@ -1970,6 +2102,21 @@ export async function submitExam(req, res) {
           (a.status === 'completed' || a.submitted === true)
       ).length
     );
+
+    const latestAttemptDoc = db.findOne('examAttempts', a => a.id === attempt.id);
+    const latestCandDoc = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
+    const syncTasks = [
+      syncDocToFirestore('results', resultRecord.id, resultRecord),
+      latestAttemptDoc ? syncDocToFirestore('examAttempts', latestAttemptDoc.id, latestAttemptDoc) : Promise.resolve(),
+      latestCandDoc ? syncDocToFirestore('candidates', latestCandDoc.id || latestCandDoc.uid, latestCandDoc) : Promise.resolve(),
+    ];
+    for (const s of db.find('examSchedules', sch => sch.candidateUid === uid && sch.certificationId === attempt.certificationId)) {
+      syncTasks.push(syncDocToFirestore('examSchedules', s.id, s));
+    }
+    for (const enr of db.find('enrollments', e => e.candidateUid === uid && e.certificationId === attempt.certificationId)) {
+      syncTasks.push(syncDocToFirestore('enrollments', enr.id, enr));
+    }
+    await Promise.allSettled(syncTasks);
 
     logAudit(
       req,
