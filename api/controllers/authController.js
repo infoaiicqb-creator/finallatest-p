@@ -709,6 +709,22 @@ export async function refreshSession(req, res) {
       }
     }
 
+    const isStatelessNoFirestore = Boolean(IS_SERVERLESS && !getFirestore());
+
+    if (!user && isStatelessNoFirestore) {
+      user = {
+        uid: claims.uid || claims.id || `usr_${Date.now()}`,
+        id: claims.uid || claims.id,
+        email: cleanEmail,
+        fullName: claims.fullName || (cleanEmail ? cleanEmail.split('@')[0] : 'Candidate'),
+        role: claims.role || 'Candidate',
+        candidateId: claims.candidateId || null,
+        status: 'Active',
+        accountStatus: 'active',
+        emailVerified: Boolean(claims.emailVerified),
+      };
+    }
+
     if (!user) {
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
@@ -717,20 +733,22 @@ export async function refreshSession(req, res) {
     }
 
     const incomingSess = req.headers['x-session-id'] || claims.sessionId || null;
-    if (user.activeSessionId && (!incomingSess || incomingSess !== user.activeSessionId)) {
-      return res.status(401).json({
-        success: false,
-        code: 'SESSION_REPLACED',
-        activeDevice: user.activeDeviceInfo || 'Another Device',
-        message: 'Your account has been logged in on another device. For security reasons, this session has been logged out.',
-      });
-    }
-    if (!user.activeSessionId && user.sessionRevokedAt) {
-      return res.status(401).json({
-        success: false,
-        code: 'SESSION_REPLACED',
-        message: 'Your session has been logged out for security reasons. Please log in again.',
-      });
+    if (!isStatelessNoFirestore) {
+      if (user.activeSessionId && (!incomingSess || incomingSess !== user.activeSessionId)) {
+        return res.status(401).json({
+          success: false,
+          code: 'SESSION_REPLACED',
+          activeDevice: user.activeDeviceInfo || 'Another Device',
+          message: 'Your account has been logged in on another device. For security reasons, this session has been logged out.',
+        });
+      }
+      if (!user.activeSessionId && user.sessionRevokedAt) {
+        return res.status(401).json({
+          success: false,
+          code: 'SESSION_REPLACED',
+          message: 'Your session has been logged out for security reasons. Please log in again.',
+        });
+      }
     }
 
     await db.hydrateCollection('candidates');
@@ -828,12 +846,33 @@ export async function getMe(req, res) {
     // Never resurrect deleted users
     await db.hydrateCollections(['deletedAccounts']);
     const isDeleted = db.findOne('deletedAccounts', d => d && uid && (d.uid === uid || d.id === uid));
-    if (isDeleted || !user || isAccountDisabledOrDeleted(user)) {
+    if (isDeleted || isAccountDisabledOrDeleted(user)) {
       return res.status(403).json({
         success: false,
         code: 'ACCOUNT_DEACTIVATED',
         message: ACCOUNT_DEACTIVATED_MSG,
       });
+    }
+    if (!user) {
+      if (IS_SERVERLESS && !getFirestore()) {
+        user = {
+          uid,
+          id: uid,
+          email: reqEmail,
+          fullName: req.user?.fullName || (reqEmail ? reqEmail.split('@')[0] : 'Candidate'),
+          role: req.user?.role || 'Candidate',
+          candidateId: req.user?.candidateId || null,
+          status: 'Active',
+          accountStatus: 'active',
+          emailVerified: Boolean(req.user?.emailVerified),
+        };
+      } else {
+        return res.status(403).json({
+          success: false,
+          code: 'ACCOUNT_DEACTIVATED',
+          message: ACCOUNT_DEACTIVATED_MSG,
+        });
+      }
     }
 
     const canonicalCandId = await resolveOrCreateCanonicalCandidateId({

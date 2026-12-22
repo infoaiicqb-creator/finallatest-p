@@ -510,11 +510,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
 
-        // Single-device session check (allow 5s grace for own login Firestore write to propagate; ignore older snapshots)
+        // Single-device session check (allow 5s grace for own login Firestore write to propagate; ignore older or undated snapshots)
         const currentLocalSess = getSessionId();
         if (sinceStartMs > 5000 && currentLocalSess) {
           const remoteSessAtMs = data?.activeSessionAt ? new Date(data.activeSessionAt).getTime() : 0;
-          const isNewerThanOwnLogin = !remoteSessAtMs || remoteSessAtMs >= (sessionStartedAtRef.current || 0) - 2000;
+          const isNewerThanOwnLogin = remoteSessAtMs > 0 && remoteSessAtMs >= (sessionStartedAtRef.current || 0) - 2000;
           if (isNewerThanOwnLogin && data?.activeSessionId && data.activeSessionId !== currentLocalSess) {
             handleSessionReplacedLocally(
               data.activeDeviceInfo || 'Another Device',

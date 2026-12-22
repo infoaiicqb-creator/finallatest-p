@@ -999,5 +999,83 @@
     "id": "auditLogs_1797962346001_uvf8t",
     "createdAt": "2026-12-22T17:59:06.001Z",
     "updatedAt": "2026-12-22T17:59:06.001Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "REGISTRATION",
+    "module": "Candidate Management",
+    "details": "New candidate registered: Persist E2E Candidate (AIICQB-1012954)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T18:15:44.993Z",
+    "id": "auditLogs_1797963344998_c2e7c",
+    "createdAt": "2026-12-22T18:15:44.998Z",
+    "updatedAt": "2026-12-22T18:15:44.998Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "REGISTRATION",
+    "module": "Candidate Management",
+    "details": "New candidate registered: Persist E2E Candidate (AIICQB-1012954)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T18:16:33.152Z",
+    "id": "auditLogs_1797963393153_rihgb",
+    "createdAt": "2026-12-22T18:16:33.153Z",
+    "updatedAt": "2026-12-22T18:16:33.153Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "REGISTRATION",
+    "module": "Candidate Management",
+    "details": "New candidate registered: Persist E2E Candidate (AIICQB-1012954)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T18:17:35.747Z",
+    "id": "auditLogs_1797963455747_8a6wz",
+    "createdAt": "2026-12-22T18:17:35.747Z",
+    "updatedAt": "2026-12-22T18:17:35.747Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: persist_e2e_1797963453368@aiicqb.org (Candidate) on Chrome on Windows",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T18:17:40.804Z",
+    "id": "auditLogs_1797963460804_ict0i",
+    "createdAt": "2026-12-22T18:17:40.804Z",
+    "updatedAt": "2026-12-22T18:17:40.804Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: persist_e2e_1797963453368@aiicqb.org (Candidate) on Chrome on Windows",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T18:18:02.113Z",
+    "id": "auditLogs_1797963482113_78klp",
+    "createdAt": "2026-12-22T18:18:02.113Z",
+    "updatedAt": "2026-12-22T18:18:02.113Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: persist_e2e_1797963453368@aiicqb.org (Candidate) on Phone Chrome",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T18:18:04.547Z",
+    "id": "auditLogs_1797963484547_0hwlu",
+    "createdAt": "2026-12-22T18:18:04.547Z",
+    "updatedAt": "2026-12-22T18:18:04.547Z"
   }
 ]
