@@ -1,0 +1,35 @@
+[
+  {
+    "id": "blog_ai_skills_2026",
+    "sortOrder": 1,
+    "category": "Industry Analysis",
+    "date": "05 Nov 2026",
+    "readTime": "6 min read",
+    "title": "Top 5 AI Engineering Competencies Hiring Managers Test in 2026",
+    "excerpt": "As Generative AI moves from sandbox experiments to core banking and healthcare pipelines, verified technical credentials outweigh casual bootcamps.",
+    "status": "Published",
+    "createdAt": "2026-12-08T12:04:01.561Z"
+  },
+  {
+    "id": "blog_playwright_selenium_2026",
+    "sortOrder": 2,
+    "category": "Quality Engineering",
+    "date": "28 Oct 2026",
+    "readTime": "8 min read",
+    "title": "Playwright vs. Selenium in Enterprise Web Testing Architectures",
+    "excerpt": "Evaluating auto-waiting mechanisms, browser context isolation, and parallelization performance benchmarks for certified test leads.",
+    "status": "Published",
+    "createdAt": "2026-12-08T12:04:01.564Z"
+  },
+  {
+    "id": "blog_iso_17024_rigor",
+    "sortOrder": 3,
+    "category": "Exam Standards",
+    "date": "14 Oct 2026",
+    "readTime": "5 min read",
+    "title": "Why Psychometric Rigor & Independent Proctoring Define Credential Value",
+    "excerpt": "How ISO/IEC 17024 separation of training and examination ensures employers trust every QR-verifiable AIICQB certificate.",
+    "status": "Published",
+    "createdAt": "2026-12-08T12:04:01.565Z"
+  }
+]

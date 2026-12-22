@@ -104,7 +104,12 @@ export async function fetchCandidateEnrollmentsFromClientFirestore(uid?: string,
     for (const snap of snaps) {
       if (!snap || snap.empty) continue;
       snap.docs.forEach((d: any) => {
-        results.set(d.id, { id: d.id, ...d.data() });
+        const data = d.data();
+        const recEmail = String(data?.candidateEmail || '').trim().toLowerCase();
+        const recUid = String(data?.candidateUid || '').trim();
+        if (cleanEmail && recEmail && recEmail !== cleanEmail) return;
+        if (uid && recUid && !recUid.startsWith('guest_') && recUid !== uid && (!cleanEmail || recEmail !== cleanEmail)) return;
+        results.set(d.id, { id: d.id, ...data });
       });
     }
   } catch (_) {}
@@ -180,7 +185,12 @@ export async function fetchCandidatePaymentsFromClientFirestore(uid?: string, em
     for (const snap of snaps) {
       if (!snap || snap.empty) continue;
       snap.docs.forEach((d: any) => {
-        results.set(d.id, { id: d.id, ...d.data() });
+        const data = d.data();
+        const recEmail = String(data?.candidateEmail || '').trim().toLowerCase();
+        const recUid = String(data?.candidateUid || '').trim();
+        if (cleanEmail && recEmail && recEmail !== cleanEmail) return;
+        if (uid && recUid && !recUid.startsWith('guest_') && recUid !== uid && (!cleanEmail || recEmail !== cleanEmail)) return;
+        results.set(d.id, { id: d.id, ...data });
       });
     }
   } catch (_) {}

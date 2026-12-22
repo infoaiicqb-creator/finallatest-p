@@ -17,6 +17,7 @@ import {
   upsertExamEnrollmentAtomic,
   hydrateCandidateStateFromFirestore,
   getCandidateExamEnrollments,
+  matchesCandidateEnrollment,
   normalizeLevelKey,
   canonicalLevelName,
   getScopedExamId,
@@ -684,14 +685,7 @@ export async function createOrder(req, res) {
 const normCodeVal = (v) => (v || '').toString().replace(/®/g, '').trim().toLowerCase();
 
 function matchCandidateRecord(item, uid, candidateId, email) {
-  if (!item) return false;
-  const uidL = (uid || '').toString().trim().toLowerCase();
-  const cidL = (candidateId || '').toString().trim().toLowerCase();
-  const emailL = (email || '').toString().trim().toLowerCase();
-  if (uidL && ((item.candidateUid || '').toLowerCase() === uidL || (item.uid || '').toLowerCase() === uidL)) return true;
-  if (cidL && ((item.candidateId || '').toLowerCase() === cidL || (item.candidate_id || '').toLowerCase() === cidL)) return true;
-  if (emailL && ((item.candidateEmail || '').toLowerCase() === emailL || (item.candidate_email || '').toLowerCase() === emailL)) return true;
-  return false;
+  return matchesCandidateEnrollment(item, uid, candidateId, email);
 }
 
 export function syncCandidateCounters(uid, candidateId, email) {

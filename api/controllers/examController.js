@@ -8,6 +8,7 @@ import {
   hydrateCandidateStateFromFirestore,
   getCandidateExamEnrollments,
   fetchExamEnrollmentViaFirebaseUserToken,
+  matchesCandidateEnrollment,
   normalizeLevelKey,
   canonicalLevelName,
   getScopedExamId,
@@ -39,14 +40,8 @@ export async function getCandidateSchedules(req, res) {
     const userCandId = isGenericPlaceholderCid ? '' : rawCandId;
     const userEmail = norm(req.user.email);
 
-    // Strictly scope schedules, payments, enrollments, results & certificates to this authenticated user's UID, Email, or unique Candidate ID (NEVER match by display name).
-    const isMatch = (item) => {
-      if (!item) return false;
-      if (userUid && (norm(item.candidateUid) === userUid || norm(item.uid) === userUid)) return true;
-      if (userEmail && (norm(item.candidateEmail) === userEmail || norm(item.candidate_email) === userEmail || norm(item.email) === userEmail)) return true;
-      if (userCandId && (cleanCandId(item.candidateId) === userCandId || cleanCandId(item.candidate_id) === userCandId)) return true;
-      return false;
-    };
+    // Strictly scope schedules, payments, enrollments, results & certificates to this authenticated user (NEVER match another user's email/UID).
+    const isMatch = (item) => matchesCandidateEnrollment(item, req.user.uid, req.user.candidateId, req.user.email);
 
     // Reconcile pending payments with Razorpay & hydrate latest Firestore records before assembling My Exams
     await reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0);
@@ -763,13 +758,7 @@ export async function startExam(req, res) {
       }).catch(() => null);
     }
 
-    const matchesCandidate = (rec) => {
-      if (!rec) return false;
-      if (uid && (rec.candidateUid === uid || rec.uid === uid)) return true;
-      if (candidateEmail && (rec.candidateEmail?.toLowerCase() === candidateEmail || rec.candidate_email?.toLowerCase() === candidateEmail)) return true;
-      if (candidateId && (rec.candidateId === candidateId || rec.candidate_id === candidateId)) return true;
-      return false;
-    };
+    const matchesCandidate = (rec) => matchesCandidateEnrollment(rec, uid, candidateId, candidateEmail);
 
     let schedule = db.findOne(
       'examSchedules',

@@ -3,6 +3,7 @@ import { logAudit } from '../middleware/auth.js';
 import { ensureCandidateCertificates } from '../services/certificateService.js';
 import {
   getCandidateExamEnrollments,
+  matchesCandidateEnrollment,
   normalizeLevelKey,
   canonicalLevelName,
   getScopedExamId,
@@ -226,17 +227,11 @@ export async function getCandidateCertificationStatus(req, res) {
     // Hydrate from Firestore and reconcile any pending mobile/UPI payments with Razorpay
     await reconcilePendingPaymentsForCandidate(uid, candidateId, email).catch(() => 0);
 
-    let enrollments = db.find('enrollments', e =>
-      (uid && e.candidateUid === uid) ||
-      (email && e.candidateEmail?.toLowerCase() === email) ||
-      (candidateId && (e.candidateId === candidateId || e.candidate_id === candidateId))
-    );
+    let enrollments = db.find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));
 
     // Also check verified successful payments to guarantee candidate access per level
     const successfulPayments = db.find('payments', p =>
-      ((uid && (p.candidateUid === uid || p.uid === uid)) ||
-       (email && p.candidateEmail && p.candidateEmail.toLowerCase() === email) ||
-       (candidateId && (p.candidateId === candidateId || p.candidate_id === candidateId))) &&
+      matchesCandidateEnrollment(p, uid, candidateId, email) &&
       (p.payment_status === 'successful' || p.paymentStatus === 'success')
     );
 
@@ -286,17 +281,10 @@ export async function getCandidateCertificationStatus(req, res) {
       fullName: req.user?.fullName,
     });
 
-    const allCandidateSchedules = db.find('examSchedules', s =>
-      (uid && s.candidateUid === uid) ||
-      (email && s.candidateEmail?.toLowerCase() === email) ||
-      (candidateId && (s.candidateId === candidateId || s.candidate_id === candidateId))
-    );
+    const allCandidateSchedules = db.find('examSchedules', s => matchesCandidateEnrollment(s, uid, candidateId, email));
 
     const passedResults = db.find('results', r =>
-      ((uid && r.candidateUid === uid) ||
-       (candidateId && (r.candidateId === candidateId || r.candidate_id === candidateId)) ||
-       (email && r.candidateEmail && r.candidateEmail.toLowerCase() === email)) &&
-      r.passed === true
+      matchesCandidateEnrollment(r, uid, candidateId, email) && r.passed === true
     );
     const passedSchedules = allCandidateSchedules.filter(s =>
       s.passed === true || (s.status === 'completed' && s.certificateNo)
@@ -422,11 +410,7 @@ export async function getCandidateCertificationStatus(req, res) {
         .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
     ])).filter(Boolean);
 
-    const candidateAttempts = db.find('examAttempts', a =>
-      (uid && a.candidateUid === uid) ||
-      (email && a.candidateEmail?.toLowerCase() === email) ||
-      (candidateId && (a.candidateId === candidateId || a.candidate_id === candidateId))
-    );
+    const candidateAttempts = db.find('examAttempts', a => matchesCandidateEnrollment(a, uid, candidateId, email));
 
     const enrichedEnrollments = enrollments.map(enr => {
       const enrCode = normVal(enr.certificationCode);

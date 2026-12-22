@@ -1,8 +1,52 @@
 [
   {
+    "id": "candidate_serial",
+    "name": "candidate_serial",
+    "syncedToFirestoreAt": {
+      "_seconds": 1797915407,
+      "_nanoseconds": 500000000
+    },
+    "currentVal": 1012948,
+    "updatedAt": "2026-12-22T05:18:28.250Z"
+  },
+  {
     "id": "certificate_serial",
     "name": "certificate_serial",
-    "currentVal": 3,
-    "updatedAt": "2026-12-07T05:41:09.061Z"
+    "currentVal": 73,
+    "syncedToFirestoreAt": {
+      "_seconds": 1797855970,
+      "_nanoseconds": 730000000
+    },
+    "updatedAt": "2026-12-21T12:26:10.475Z"
+  },
+  {
+    "id": "enrollment_serial",
+    "name": "enrollment_serial",
+    "currentVal": 100004,
+    "syncedToFirestoreAt": {
+      "_seconds": 1797876642,
+      "_nanoseconds": 80000000
+    },
+    "updatedAt": "2026-12-21T18:10:38.859Z"
+  },
+  {
+    "id": "invoice_serial",
+    "name": "invoice_serial",
+    "currentVal": 1003,
+    "syncedToFirestoreAt": {
+      "_seconds": 1797855966,
+      "_nanoseconds": 579000000
+    },
+    "updatedAt": "2026-12-21T12:26:06.297Z"
+  },
+  {
+    "id": "registration_serial",
+    "name": "registration_serial",
+    "currentVal": 285542,
+    "syncedToFirestoreAt": {
+      "_seconds": 1797876642,
+      "_nanoseconds": 402000000
+    },
+    "updatedAt": "2026-12-21T18:10:39.159Z"
   }
 ]

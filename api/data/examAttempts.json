@@ -1,1 +1,1188 @@
-[]
+[
+  {
+    "id": "att_1797876662937_acvzrs",
+    "attemptNumber": 1,
+    "totalQuestions": 50,
+    "answers": {},
+    "certificationName": "AIICQB-Playwright Automation Testing",
+    "candidateUid": "nMX4cUaNFBeCWOMBPiSw33TDsAw1",
+    "totalMarks": 100,
+    "examLevel": "FOUNDATION",
+    "createdAt": "2026-12-21T18:11:02.937Z",
+    "passingPercentage": 70,
+    "levelId": "lvl_fnd",
+    "registrationId": "REG-AICQB-2026-285542",
+    "startTime": "2026-12-21T18:11:02.937Z",
+    "scheduleId": "SCH-AIICQB-639169",
+    "attemptId": "att_1797876662937_acvzrs",
+    "negativeMarkingValue": 0,
+    "negativeMarkingEnabled": false,
+    "certificationId": "cert_aiicqb_st_cp_001",
+    "levelName": "Foundation Level",
+    "sanitizedQuestions": [
+      {
+        "id": "q_imp_1795883007532_39",
+        "number": 1,
+        "type": "mcq",
+        "question": "Which Playwright fixture provides access to the current browser page?",
+        "options": [
+          "browserName",
+          "page",
+          "testDir",
+          "projectName"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_45",
+        "number": 2,
+        "type": "mcq",
+        "question": "Which Playwright method moves the mouse pointer over an element?",
+        "options": [
+          "locator.click()",
+          "locator.focus()",
+          "locator.fill()",
+          "locator.hover()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_30",
+        "number": 3,
+        "type": "mcq",
+        "question": "Which TypeScript type represents true or false values?",
+        "options": [
+          "any",
+          "number",
+          "boolean",
+          "string"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_40",
+        "number": 4,
+        "type": "mcq",
+        "question": "Which Playwright fixture provides access to the browser instance?",
+        "options": [
+          "request",
+          "locator",
+          "page",
+          "browser"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_50",
+        "number": 5,
+        "type": "mcq",
+        "question": "Which Playwright method selects an element by its position in a locator collection?",
+        "options": [
+          "locator.nth()",
+          "locator.allTextContents()",
+          "locator.first()",
+          "locator.last()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_17",
+        "number": 6,
+        "type": "mcq",
+        "question": "Which Playwright method locates an element using its visible text?",
+        "options": [
+          "page.getByPlaceholder()",
+          "page.getByText()",
+          "page.getByRole()",
+          "page.getByLabel()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_1",
+        "number": 7,
+        "type": "mcq",
+        "question": "What is Playwright primarily used for?",
+        "options": [
+          "Web browser automation and testing",
+          "Server hosting",
+          "Database management",
+          "Image editing"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_18",
+        "number": 8,
+        "type": "mcq",
+        "question": "Which method locates an element using its accessible role?",
+        "options": [
+          "page.getByTitle()",
+          "page.getByText()",
+          "page.getByRole()",
+          "page.locator()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_23",
+        "number": 9,
+        "type": "mcq",
+        "question": "Which assertion verifies the text of an element?",
+        "options": [
+          "toBeEnabled()",
+          "toHaveURL()",
+          "toBeHidden()",
+          "toHaveText()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_51",
+        "number": 10,
+        "type": "mcq",
+        "question": "Which TypeScript extension is commonly used for Playwright configuration files?",
+        "options": [
+          ".css",
+          ".html",
+          ".sql",
+          ".ts"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_6",
+        "number": 11,
+        "type": "mcq",
+        "question": "Which function is used to define a test in Playwright Test?",
+        "options": [
+          "browser()",
+          "test()",
+          "describe()",
+          "check()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_12",
+        "number": 12,
+        "type": "mcq",
+        "question": "Which method selects an option from a dropdown?",
+        "options": [
+          "locator.check()",
+          "locator.click()",
+          "locator.fill()",
+          "locator.selectOption()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_28",
+        "number": 13,
+        "type": "mcq",
+        "question": "Which TypeScript type represents textual values?",
+        "options": [
+          "boolean",
+          "string",
+          "number",
+          "object"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_29",
+        "number": 14,
+        "type": "mcq",
+        "question": "Which TypeScript type represents numeric values?",
+        "options": [
+          "boolean",
+          "void",
+          "number",
+          "string"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_3",
+        "number": 15,
+        "type": "mcq",
+        "question": "Which command creates a new Playwright project?",
+        "options": [
+          "npm install browser",
+          "npm create selenium",
+          "npm start playwright",
+          "npm init playwright@latest"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_34",
+        "number": 16,
+        "type": "mcq",
+        "question": "Which TypeScript keyword is used to create a custom type alias?",
+        "options": [
+          "type",
+          "class",
+          "namespace",
+          "interface"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_16",
+        "number": 17,
+        "type": "mcq",
+        "question": "Which method retrieves the text content of an element?",
+        "options": [
+          "locator.isVisible()",
+          "locator.textContent()",
+          "locator.fill()",
+          "locator.click()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_27",
+        "number": 18,
+        "type": "mcq",
+        "question": "Which TypeScript keyword declares a variable that can be reassigned?",
+        "options": [
+          "interface",
+          "enum",
+          "let",
+          "type"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_15",
+        "number": 19,
+        "type": "mcq",
+        "question": "Which method verifies that an element is visible?",
+        "options": [
+          "locator.count()",
+          "locator.isEnabled()",
+          "locator.textContent()",
+          "locator.isVisible()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_41",
+        "number": 20,
+        "type": "mcq",
+        "question": "Which Playwright method reloads the current page?",
+        "options": [
+          "page.refresh()",
+          "page.goto()",
+          "page.reload()",
+          "page.restart()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_31",
+        "number": 21,
+        "type": "mcq",
+        "question": "Which keyword is used to define a function in TypeScript?",
+        "options": [
+          "interface",
+          "import",
+          "class",
+          "function"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_10",
+        "number": 22,
+        "type": "mcq",
+        "question": "Which method clicks an element?",
+        "options": [
+          "locator.type()",
+          "locator.submit()",
+          "locator.open()",
+          "locator.click()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_25",
+        "number": 23,
+        "type": "mcq",
+        "question": "Which assertion verifies that a checkbox is selected?",
+        "options": [
+          "toBeEnabled()",
+          "toBeChecked()",
+          "toBeVisible()",
+          "toHaveText()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_33",
+        "number": 24,
+        "type": "mcq",
+        "question": "Which symbol is used for optional properties in a TypeScript interface?",
+        "options": [
+          "?",
+          "#",
+          "&",
+          "!"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_47",
+        "number": 25,
+        "type": "mcq",
+        "question": "Which Playwright method retrieves the value of an input field?",
+        "options": [
+          "locator.textContent()",
+          "locator.inputValue()",
+          "locator.isVisible()",
+          "locator.count()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_13",
+        "number": 26,
+        "type": "mcq",
+        "question": "Which method checks a checkbox?",
+        "options": [
+          "locator.fill()",
+          "locator.check()",
+          "locator.hover()",
+          "locator.selectOption()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_42",
+        "number": 27,
+        "type": "mcq",
+        "question": "Which Playwright method navigates to the previous page in browser history?",
+        "options": [
+          "page.close()",
+          "page.goBack()",
+          "page.reload()",
+          "page.goto()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_19",
+        "number": 28,
+        "type": "mcq",
+        "question": "Which method locates an input using its placeholder text?",
+        "options": [
+          "page.getByRole()",
+          "page.getByText()",
+          "page.getByTitle()",
+          "page.getByPlaceholder()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_49",
+        "number": 29,
+        "type": "mcq",
+        "question": "Which Playwright method selects the first matching element?",
+        "options": [
+          "locator.last()",
+          "locator.nth(1)",
+          "locator.first()",
+          "locator.count()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_5",
+        "number": 30,
+        "type": "mcq",
+        "question": "Which file commonly contains Playwright test configuration?",
+        "options": [
+          "playwright.config.ts",
+          "database.json",
+          "index.html",
+          "package.json"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_44",
+        "number": 31,
+        "type": "mcq",
+        "question": "Which Playwright method closes the current page?",
+        "options": [
+          "page.stop()",
+          "page.close()",
+          "page.exit()",
+          "page.end()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_24",
+        "number": 32,
+        "type": "mcq",
+        "question": "Which assertion verifies the current page URL?",
+        "options": [
+          "toHaveURL()",
+          "toBeChecked()",
+          "toHaveText()",
+          "toBeVisible()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_46",
+        "number": 33,
+        "type": "mcq",
+        "question": "Which Playwright method presses a keyboard key on an element?",
+        "options": [
+          "locator.selectOption()",
+          "locator.press()",
+          "locator.fill()",
+          "locator.type()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_38",
+        "number": 34,
+        "type": "mcq",
+        "question": "Which keyword waits for a Promise to resolve inside an async function?",
+        "options": [
+          "return",
+          "defer",
+          "yield",
+          "await"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_14",
+        "number": 35,
+        "type": "mcq",
+        "question": "Which method unchecks a checkbox?",
+        "options": [
+          "locator.reset()",
+          "locator.clear()",
+          "locator.remove()",
+          "locator.uncheck()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_35",
+        "number": 36,
+        "type": "mcq",
+        "question": "Which keyword is used to import functionality from another TypeScript module?",
+        "options": [
+          "using",
+          "requireType",
+          "include",
+          "import"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_20",
+        "number": 37,
+        "type": "mcq",
+        "question": "Which method locates an element using its associated label?",
+        "options": [
+          "page.getByText()",
+          "page.getByLabel()",
+          "page.getByTitle()",
+          "page.getByRole()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_48",
+        "number": 38,
+        "type": "mcq",
+        "question": "Which Playwright method returns the number of elements matched by a locator?",
+        "options": [
+          "locator.first()",
+          "locator.all()",
+          "locator.count()",
+          "locator.last()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_9",
+        "number": 39,
+        "type": "mcq",
+        "question": "Which method opens a website in Playwright?",
+        "options": [
+          "page.load()",
+          "page.start()",
+          "page.goto()",
+          "page.open()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_26",
+        "number": 40,
+        "type": "mcq",
+        "question": "Which TypeScript keyword declares a variable whose value cannot be reassigned?",
+        "options": [
+          "var",
+          "const",
+          "let",
+          "function"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_22",
+        "number": 41,
+        "type": "mcq",
+        "question": "Which assertion checks whether an element is visible?",
+        "options": [
+          "toBeEnabled()",
+          "toHaveText()",
+          "toBeVisible()",
+          "toHaveCount()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_43",
+        "number": 42,
+        "type": "mcq",
+        "question": "Which Playwright method captures a screenshot of the current page?",
+        "options": [
+          "page.screenshot()",
+          "page.capture()",
+          "page.record()",
+          "page.image()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_7",
+        "number": 43,
+        "type": "mcq",
+        "question": "Which function is used to group related tests?",
+        "options": [
+          "test.collection()",
+          "test.describe()",
+          "test.folder()",
+          "test.group()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_11",
+        "number": 44,
+        "type": "mcq",
+        "question": "Which Playwright method enters text into an input field?",
+        "options": [
+          "locator.check()",
+          "locator.open()",
+          "locator.fill()",
+          "locator.count()"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_2",
+        "number": 45,
+        "type": "mcq",
+        "question": "Which programming language is commonly used with Playwright?",
+        "options": [
+          "SQL",
+          "HTML only",
+          "TypeScript",
+          "CSS only"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_32",
+        "number": 46,
+        "type": "mcq",
+        "question": "Which keyword is used to define a custom structure for an object?",
+        "options": [
+          "while",
+          "interface",
+          "const",
+          "return"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_4",
+        "number": 47,
+        "type": "mcq",
+        "question": "Which command runs Playwright tests?",
+        "options": [
+          "npm run browser",
+          "node playwright",
+          "npx playwright test",
+          "npm start test"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_36",
+        "number": 48,
+        "type": "mcq",
+        "question": "Which keyword is used to export a function or variable from a TypeScript module?",
+        "options": [
+          "export",
+          "include",
+          "public",
+          "share"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_21",
+        "number": 49,
+        "type": "mcq",
+        "question": "Which Playwright assertion library is commonly used for test verification?",
+        "options": [
+          "Jest only",
+          "Chai only",
+          "Playwright expect",
+          "Mocha only"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      },
+      {
+        "id": "q_imp_1795883007532_37",
+        "number": 50,
+        "type": "mcq",
+        "question": "Which TypeScript feature allows a function to return a Promise?",
+        "options": [
+          "interface",
+          "async",
+          "enum",
+          "static"
+        ],
+        "sampleCode": "",
+        "language": "javascript",
+        "points": 2,
+        "difficulty": "Foundation"
+      }
+    ],
+    "certificationCode": "AIICQB-ST-CP-001",
+    "questionMap": {
+      "q_imp_1795883007532_1": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_25": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_24": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_27": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_26": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_21": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_20": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_23": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_22": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_29": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_28": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_30": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_36": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_35": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_38": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_37": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_32": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_31": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_34": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_33": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_2": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_3": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_4": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_5": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_6": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_39": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_7": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_9": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_41": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_40": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_47": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_46": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_49": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_48": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_43": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_42": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_45": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_44": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_50": {
+        "correctOptionIndex": 0,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_51": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_14": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_13": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_16": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_15": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_10": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_12": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 3,
+        "points": 2
+      },
+      "q_imp_1795883007532_11": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      },
+      "q_imp_1795883007532_18": {
+        "correctOptionIndex": 2,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 2,
+        "points": 2
+      },
+      "q_imp_1795883007532_17": {
+        "correctOptionIndex": 1,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 1,
+        "points": 2
+      },
+      "q_imp_1795883007532_19": {
+        "correctOptionIndex": 3,
+        "questionType": "mcq",
+        "originalCorrectAnswer": 0,
+        "points": 2
+      }
+    },
+    "durationMinutes": 60,
+    "candidateName": "Rahul",
+    "allowedAttempts": 3,
+    "questionOrder": [
+      "q_imp_1795883007532_39",
+      "q_imp_1795883007532_45",
+      "q_imp_1795883007532_30",
+      "q_imp_1795883007532_40",
+      "q_imp_1795883007532_50",
+      "q_imp_1795883007532_17",
+      "q_imp_1795883007532_1",
+      "q_imp_1795883007532_18",
+      "q_imp_1795883007532_23",
+      "q_imp_1795883007532_51",
+      "q_imp_1795883007532_6",
+      "q_imp_1795883007532_12",
+      "q_imp_1795883007532_28",
+      "q_imp_1795883007532_29",
+      "q_imp_1795883007532_3",
+      "q_imp_1795883007532_34",
+      "q_imp_1795883007532_16",
+      "q_imp_1795883007532_27",
+      "q_imp_1795883007532_15",
+      "q_imp_1795883007532_41",
+      "q_imp_1795883007532_31",
+      "q_imp_1795883007532_10",
+      "q_imp_1795883007532_25",
+      "q_imp_1795883007532_33",
+      "q_imp_1795883007532_47",
+      "q_imp_1795883007532_13",
+      "q_imp_1795883007532_42",
+      "q_imp_1795883007532_19",
+      "q_imp_1795883007532_49",
+      "q_imp_1795883007532_5",
+      "q_imp_1795883007532_44",
+      "q_imp_1795883007532_24",
+      "q_imp_1795883007532_46",
+      "q_imp_1795883007532_38",
+      "q_imp_1795883007532_14",
+      "q_imp_1795883007532_35",
+      "q_imp_1795883007532_20",
+      "q_imp_1795883007532_48",
+      "q_imp_1795883007532_9",
+      "q_imp_1795883007532_26",
+      "q_imp_1795883007532_22",
+      "q_imp_1795883007532_43",
+      "q_imp_1795883007532_7",
+      "q_imp_1795883007532_11",
+      "q_imp_1795883007532_2",
+      "q_imp_1795883007532_32",
+      "q_imp_1795883007532_4",
+      "q_imp_1795883007532_36",
+      "q_imp_1795883007532_21",
+      "q_imp_1795883007532_37"
+    ],
+    "exitTime": "2026-12-21T18:11:19.416Z",
+    "lastSavedAt": "2026-12-21T18:11:19.416Z",
+    "status": "exited",
+    "candidateId": "AICQB-1012900",
+    "updatedAt": "2026-12-22T05:22:34.968Z"
+  }
+]

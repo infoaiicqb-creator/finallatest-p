@@ -111,8 +111,26 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
       (c) => (cleanEmail && c.email?.toLowerCase() === cleanEmail) || (cleanUid && (c.uid === cleanUid || c.id === cleanUid))
     );
 
+    const allPeople = [...(db.getCollection('users') || []), ...(db.getCollection('candidates') || [])];
+    const isClaimedByEarlierOtherUser = (cidVal) => {
+      if (!cidVal) return false;
+      const myMatchedRec = [...matchedUsers, ...matchedCands][0];
+      const myCreatedMs = myMatchedRec?.createdAt ? new Date(myMatchedRec.createdAt).getTime() : Date.now();
+      return allPeople.some((other) => {
+        if (!other || other.candidateId !== cidVal) return false;
+        const otherEmail = (other.email || '').trim().toLowerCase();
+        const otherUid = String(other.uid || other.id || '').trim();
+        const isDifferentUser =
+          (cleanEmail && otherEmail && otherEmail !== cleanEmail) ||
+          (cleanUid && otherUid && otherUid !== cleanUid);
+        if (!isDifferentUser) return false;
+        const otherCreatedMs = other.createdAt ? new Date(other.createdAt).getTime() : 0;
+        return otherCreatedMs > 0 && otherCreatedMs <= myCreatedMs;
+      });
+    };
+
     for (const rec of [...matchedUsers, ...matchedCands]) {
-      if (isValidCanonicalCandidateId(rec?.candidateId)) {
+      if (isValidCanonicalCandidateId(rec?.candidateId) && !isClaimedByEarlierOtherUser(rec.candidateId.trim())) {
         return rec.candidateId.trim();
       }
     }
@@ -126,7 +144,7 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
             const docSnap = await firestore.collection(col).doc(cleanUid).get();
             if (docSnap.exists) {
               const cid = docSnap.data()?.candidateId;
-              if (isValidCanonicalCandidateId(cid)) return cid.trim();
+              if (isValidCanonicalCandidateId(cid) && !isClaimedByEarlierOtherUser(cid.trim())) return cid.trim();
             }
           }
         }
@@ -135,7 +153,7 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
             const snap = await firestore.collection(col).where('email', '==', cleanEmail).limit(1).get();
             if (!snap.empty) {
               const cid = snap.docs[0].data()?.candidateId;
-              if (isValidCanonicalCandidateId(cid)) return cid.trim();
+              if (isValidCanonicalCandidateId(cid) && !isClaimedByEarlierOtherUser(cid.trim())) return cid.trim();
             }
           }
         }
@@ -145,7 +163,6 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
     }
 
     // 3. Respect explicitly provided canonical ID only if not owned by a different email
-    const allPeople = [...(db.getCollection('users') || []), ...(db.getCollection('candidates') || [])];
     if (isValidCanonicalCandidateId(preferredCandidateId)) {
       const takenByDifferentUser = allPeople.some(
         (rec) =>

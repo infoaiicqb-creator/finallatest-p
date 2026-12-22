@@ -76,9 +76,28 @@ export function matchesCandidateEnrollment(record, uid, candidateId, email) {
   const uidL = (uid || '').toString().trim().toLowerCase();
   const cidL = (candidateId || '').toString().trim().toLowerCase();
   const emailL = (email || '').toString().trim().toLowerCase();
-  if (uidL && ((record.candidateUid || '').toLowerCase() === uidL || (record.uid || '').toLowerCase() === uidL)) return true;
-  if (cidL && ((record.candidateId || '').toLowerCase() === cidL || (record.candidate_id || '').toLowerCase() === cidL)) return true;
-  if (emailL && ((record.candidateEmail || '').toLowerCase() === emailL || (record.candidate_email || '').toLowerCase() === emailL)) return true;
+
+  const recUid = (record.candidateUid || record.uid || '').toString().trim().toLowerCase();
+  const recEmail = (record.candidateEmail || record.candidate_email || record.email || '').toString().trim().toLowerCase();
+  const recCid = (record.candidateId || record.candidate_id || '').toString().trim().toLowerCase();
+
+  const isGuestUid = (u) => !u || u.startsWith('guest_');
+  const isGenericEmail = (e) => !e || e === 'candidate@aicqb.org' || e === 'guest@aiicqb.org';
+  const isGenericCid = (c) => !c || c === 'aicqb-cand' || c === 'aiicqb-candidate' || c === 'aiicqb-guest' || c.startsWith('aicqb-cand-');
+
+  const emailMatches = !isGenericEmail(emailL) && !isGenericEmail(recEmail) && recEmail === emailL;
+
+  // Strict cross-account isolation: NEVER match a record explicitly owned by a different email or different non-guest UID
+  if (!isGenericEmail(emailL) && !isGenericEmail(recEmail) && recEmail !== emailL) {
+    return false;
+  }
+  if (!isGuestUid(uidL) && !isGuestUid(recUid) && recUid !== uidL && !emailMatches) {
+    return false;
+  }
+
+  if (!isGuestUid(uidL) && recUid === uidL) return true;
+  if (emailMatches) return true;
+  if (!isGenericCid(cidL) && !isGenericCid(recCid) && recCid === cidL) return true;
   return false;
 }
 
@@ -343,6 +362,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
               examLevel: normalizedLvl,
               levelKey: normalizeLevelKey(normalizedLvl),
             };
+            if (!matchesCandidateEnrollment(normalizedDoc, uid, candidateId, email)) continue;
             const localExisting = db.findOne('examEnrollments', e => e.id === doc.id || (matchesCandidateEnrollment(e, uid, candidateId, email) && e.examId === scopedId));
             const localRank = EXAM_STATUS_RANK[String(localExisting?.examStatus || 'NOT_PURCHASED').toUpperCase()] ?? 0;
             const remoteRank = EXAM_STATUS_RANK[String(doc.examStatus || 'NOT_PURCHASED').toUpperCase()] ?? 0;
@@ -407,9 +427,9 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
 
     upsertExamEnrollment({
       enrollmentId: enr.enrollmentId || enr.id,
-      candidateId: candidateId || enr.candidateId,
-      candidateUid: uid || enr.candidateUid,
-      candidateEmail: email || enr.candidateEmail,
+      candidateId: enr.candidateId || candidateId,
+      candidateUid: enr.candidateUid || uid,
+      candidateEmail: enr.candidateEmail || email,
       candidateName: enr.candidateName,
       certificationId: cId,
       examId: getScopedExamId(cId || cCode, enrLevel),
@@ -451,9 +471,9 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
     if (!alreadyEe) {
       await upsertExamEnrollmentAtomic({
         enrollmentId: pay.enrollmentId || pay.enrollment_id,
-        candidateId: candidateId || pay.candidateId,
-        candidateUid: uid || pay.candidateUid,
-        candidateEmail: email || pay.candidateEmail,
+        candidateId: pay.candidateId || candidateId,
+        candidateUid: pay.candidateUid || uid,
+        candidateEmail: pay.candidateEmail || email,
         candidateName: pay.candidateName,
         certificationId: cId,
         levelId: pay.levelId,

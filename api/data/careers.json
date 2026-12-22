@@ -1,0 +1,46 @@
+[
+  {
+    "id": "job_psychometrician",
+    "title": "Senior Examination Psychometrician & Evaluator",
+    "department": "Academic & Curriculum Standards",
+    "location": "Remote / Berlin, Germany",
+    "type": "Full-time",
+    "experience": "5+ Years",
+    "status": "Open",
+    "summary": "Design ISO/IEC 17024 compliant item response models and validate global assessment rigor across AI & software engineering tracks.",
+    "createdAt": "2026-12-08T12:04:00.624Z"
+  },
+  {
+    "id": "job_curriculum_ai",
+    "title": "Lead Curriculum Designer – AI & Machine Learning",
+    "department": "Assessment Engineering",
+    "location": "Hybrid / Global",
+    "type": "Full-time",
+    "experience": "4+ Years",
+    "status": "Open",
+    "summary": "Author industry-aligned syllabi, competency blueprints, and peer-reviewed MCQ banks for Foundation through Expert levels.",
+    "createdAt": "2026-12-08T12:04:00.632Z"
+  },
+  {
+    "id": "job_qe_specialist",
+    "title": "Quality Engineering Assessment Specialist",
+    "department": "Examination Board",
+    "location": "Remote",
+    "type": "Full-time / Contract",
+    "experience": "3+ Years",
+    "status": "Open",
+    "summary": "Build technical scenario questions for Playwright, Selenium, Java, and modern CI/CD quality engineering credentials.",
+    "createdAt": "2026-12-08T12:04:00.633Z"
+  },
+  {
+    "id": "job_partner_success",
+    "title": "Enterprise Partner Success Manager",
+    "department": "Global Partnerships",
+    "location": "London / Remote",
+    "type": "Full-time",
+    "experience": "3+ Years",
+    "status": "Open",
+    "summary": "Onboard accredited training providers, universities, and enterprise L&D teams to AIICQB certification programs.",
+    "createdAt": "2026-12-08T12:04:00.639Z"
+  }
+]

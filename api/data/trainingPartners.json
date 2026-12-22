@@ -1,1 +1,50 @@
-[]
+[
+  {
+    "id": "partner_apex",
+    "country": "India",
+    "tier": "Authorized Exam Partner",
+    "name": "Apex Quality Labs",
+    "category": "Software QA",
+    "status": "Active"
+  },
+  {
+    "id": "partner_eu_ai",
+    "country": "Germany",
+    "tier": "Premier Academic Partner",
+    "name": "EuroAI Academy",
+    "category": "AI Research & L&D",
+    "status": "Active"
+  },
+  {
+    "id": "partner_nexus",
+    "country": "UK",
+    "tier": "Enterprise Partner",
+    "name": "Nexus Cloud Systems",
+    "category": "Cloud & DevOps",
+    "status": "Active"
+  },
+  {
+    "id": "partner_nordic",
+    "country": "Sweden",
+    "tier": "Accredited Training Provider",
+    "name": "Nordic Digital Institute",
+    "category": "Academic Accreditation",
+    "status": "Active"
+  },
+  {
+    "id": "partner_techcorp",
+    "country": "USA",
+    "tier": "Global Technology Partner",
+    "name": "TechCorp Global",
+    "category": "Enterprise Tech",
+    "status": "Active"
+  },
+  {
+    "id": "partner_veritas",
+    "country": "Singapore",
+    "tier": "Authorized Training Provider",
+    "name": "Veritas Cybersecurity Lab",
+    "category": "Security Assessment",
+    "status": "Active"
+  }
+]

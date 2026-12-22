@@ -1,0 +1,62 @@
+[
+  {
+    "id": "res_syllabi",
+    "sortOrder": 1,
+    "title": "Official Exam Syllabi",
+    "description": "Detailed domain weighting, cognitive level requirements, and topic breakdowns for all AIICQB certifications.",
+    "countLabel": "16 Guides",
+    "category": "PDF Download",
+    "status": "Active",
+    "createdAt": "2026-12-08T12:04:01.946Z"
+  },
+  {
+    "id": "res_sample_packs",
+    "sortOrder": 2,
+    "title": "Sample Question Packs",
+    "description": "Verified Foundation & Professional mock examination questions with psychometric rationales and answer explanations.",
+    "countLabel": "450+ Questions",
+    "category": "Interactive & PDF",
+    "status": "Active",
+    "createdAt": "2026-12-08T12:04:01.947Z"
+  },
+  {
+    "id": "res_candidate_handbook",
+    "sortOrder": 3,
+    "title": "Candidate Exam Handbook",
+    "description": "Complete guidelines on AI-proctoring environment setup, ID verification policies, exam rescheduling, and scoring rules.",
+    "countLabel": "Complete PDF Pack",
+    "category": "Policy Guide",
+    "status": "Active",
+    "createdAt": "2026-12-08T12:04:01.948Z"
+  },
+  {
+    "id": "res_whitepapers",
+    "sortOrder": 4,
+    "title": "Technical Whitepapers",
+    "description": "Research papers by the AIICQB Standards Committee on LLM testing, test automation ROI, and DevOps reliability.",
+    "countLabel": "12 Publications",
+    "category": "Whitepaper",
+    "status": "Active",
+    "createdAt": "2026-12-08T12:04:01.969Z"
+  },
+  {
+    "id": "res_matrix",
+    "sortOrder": 5,
+    "title": "Competency Matrix Templates",
+    "description": "Skill mapping spreadsheets and career progression blueprints for HR teams and technical managers.",
+    "countLabel": "25+ Templates",
+    "category": "Resource Kit",
+    "status": "Active",
+    "createdAt": "2026-12-08T12:04:01.987Z"
+  },
+  {
+    "id": "res_employer_kit",
+    "sortOrder": 6,
+    "title": "Employer Verification Guide",
+    "description": "Guide for talent acquisition and enterprise compliance teams on verifying QR/Hash credentials cleanly.",
+    "countLabel": "Verification Kit",
+    "category": "Enterprise Guide",
+    "status": "Active",
+    "createdAt": "2026-12-08T12:04:01.989Z"
+  }
+]
