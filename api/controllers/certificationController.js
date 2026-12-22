@@ -412,6 +412,11 @@ export async function getCandidateCertificationStatus(req, res) {
 
     const candidateAttempts = db.find('examAttempts', a => matchesCandidateEnrollment(a, uid, candidateId, email));
 
+    // Filter out superseded old enrollment cycles so active re-enrollment cycles take precedence cleanly
+    enrollments = enrollments
+      .filter(e => !e.supersededByEnrollmentId)
+      .sort((a, b) => new Date(b.purchasedAt || b.createdAt || 0).getTime() - new Date(a.purchasedAt || a.createdAt || 0).getTime());
+
     const enrichedEnrollments = enrollments.map(enr => {
       const enrCode = normVal(enr.certificationCode);
       const enrLvl = canonicalLevelName(enr.certificationLevel || enr.certification_level || enr.examLevel || enr.levelName || 'Professional Level');
@@ -424,26 +429,52 @@ export async function getCandidateCertificationStatus(req, res) {
       const matchedEe = examEnrollments.find(ee =>
         ee.examId === scopedId || (ee.certificationId === enr.certificationId && matchesRecordLevel(ee, enrLvl))
       );
-      const completedAtts = candidateAttempts.filter(a =>
+      const activeCycleNum = Number(enr.attemptCycle || matchedSched?.attemptCycle || matchedEe?.attemptCycle || 1);
+      const cycleStartRaw = enr.cycleStartedAt || matchedSched?.cycleStartedAt || matchedEe?.cycleStartedAt || null;
+      const cycleStartMs = cycleStartRaw ? new Date(cycleStartRaw).getTime() : 0;
+
+      const allLevelCompletedAtts = candidateAttempts.filter(a =>
         (((enr.certificationId && a.certificationId === enr.certificationId) ||
           (enrCode && normVal(a.certificationCode) === enrCode)) &&
           matchesRecordLevel(a, enrLvl)) &&
         (a.status === 'completed' || a.submitted === true)
       );
+
+      const completedAtts = allLevelCompletedAtts.filter(a => {
+        if (activeCycleNum > 1 || cycleStartMs > 0) {
+          if (a.attemptCycle !== undefined && a.attemptCycle !== null) {
+            return Number(a.attemptCycle) === activeCycleNum;
+          }
+          const attTs = new Date(a.submittedAt || a.startTime || a.createdAt || 0).getTime();
+          return cycleStartMs > 0 ? attTs >= cycleStartMs : true;
+        }
+        return true;
+      });
+
       const totalAttemptsAllowed = Number(enr.totalAttemptsAllowed || matchedSched?.totalAttemptsAllowed || matchedSched?.allowedAttempts || 3);
       const attemptsCompleted = Math.min(totalAttemptsAllowed, completedAtts.length);
       const attemptsRemaining = Math.max(0, totalAttemptsAllowed - attemptsCompleted);
       const isCompleted =
         String(enr.status || '').toLowerCase() === 'completed' ||
         String(enr.examStatus || '').toUpperCase() === 'PASSED' ||
-        String(enr.examStatus || '').toUpperCase() === 'COMPLETED' ||
-        String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' ||
+        (String(enr.examStatus || '').toUpperCase() === 'COMPLETED' && !enr.reEnrollRequired) ||
+        (String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' && matchedEe?.result?.passed !== false) ||
         isAlreadyCompletedLevel(enr.certificationId, enr.certificationCode, enrLvl);
       const isExhausted =
         !isCompleted &&
         (String(enr.status || '').toLowerCase() === 'exhausted' ||
+          String(enr.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+          String(enr.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
           String(enr.examStatus || '').toUpperCase() === 'EXHAUSTED' ||
+          String(matchedEe?.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+          String(matchedEe?.examStatus || '').toUpperCase() === 'EXHAUSTED' ||
+          String(matchedSched?.status || '').toLowerCase() === 'exhausted' ||
           attemptsRemaining === 0);
+
+      const previousAttemptCount = Number(
+        enr.previousAttemptCount ??
+          (isExhausted ? totalAttemptsAllowed : Math.max(0, allLevelCompletedAtts.length - completedAtts.length))
+      );
 
       return {
         ...enr,
@@ -452,12 +483,18 @@ export async function getCandidateCertificationStatus(req, res) {
         examLevel: enrLvl,
         examCode: enr.examCode || getLevelExamCode(enr.certificationCode, enrLvl),
         scheduleId: matchedSched?.id || matchedSched?.scheduleId || enr.scheduleId,
+        attemptCycle: activeCycleNum,
+        reEnrollmentCount: Number(enr.reEnrollmentCount || matchedEe?.reEnrollmentCount || 0),
+        isReEnrollment: Boolean(enr.isReEnrollment || matchedEe?.isReEnrollment || Number(enr.reEnrollmentCount || 0) > 0),
+        previousAttemptCount,
+        previousExamResults: enr.previousExamResults || (previousAttemptCount > 0 ? 'Failed' : null),
         totalAttemptsAllowed,
         attemptsCompleted,
         attemptsRemaining,
         isRetake: !isCompleted && attemptsCompleted > 0 && attemptsRemaining > 0,
         retakeEligible: !isCompleted && attemptsRemaining > 0,
         isExhausted,
+        reEnrollRequired: isExhausted,
       };
     });
 
@@ -465,10 +502,24 @@ export async function getCandidateCertificationStatus(req, res) {
     const activeEnrollments = enrichedEnrollments.filter(
       e =>
         !e.isExhausted &&
-        (!e.status || ['enrolled', 'in-progress', 'PAID', 'paid', 'active', 'success'].includes(e.status))
+        (!e.status || ['enrolled', 'in-progress', 'paid', 'active', 'success'].includes(String(e.status).toLowerCase()))
     );
 
-    const activeSchedules = schedules.filter(s => String(s.status || '').toLowerCase() !== 'exhausted' && s.attemptsRemaining !== 0);
+    const activeSchedules = schedules.filter(
+      s =>
+        String(s.status || '').toLowerCase() !== 'exhausted' &&
+        String(s.examStatus || '').toUpperCase() !== 'FAILED_MAX_ATTEMPTS' &&
+        s.attemptsRemaining !== 0
+    );
+
+    const reEnrollNeededExamIds = Array.from(
+      new Set(
+        enrichedEnrollments
+          .filter(e => e.isExhausted)
+          .map(e => e.examId || getScopedExamId(e.certificationId, recLevelKey(e)))
+          .filter(id => Boolean(id) && !completedExamIds.includes(id))
+      )
+    );
 
     const enrolledExamIds = Array.from(new Set([
       ...activeEnrollments.map(e => getScopedExamId(e.certificationId, recLevelKey(e))),
@@ -478,10 +529,12 @@ export async function getCandidateCertificationStatus(req, res) {
           const paySt = String(e.paymentStatus || '').toUpperCase();
           const enrSt = String(e.enrollmentStatus || '').toUpperCase();
           const exSt = String(e.examStatus || '').toUpperCase();
-          return exSt !== 'COMPLETED' && (paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || exSt === 'IN_PROGRESS');
+          if (['COMPLETED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED', 'PAYMENT_FAILED', 'CANCELLED'].includes(exSt)) return false;
+          if (enrSt === 'FAILED_MAX_ATTEMPTS' || e.attemptsRemaining === 0) return false;
+          return paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || exSt === 'IN_PROGRESS';
         })
         .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
-    ])).filter(id => Boolean(id) && !completedExamIds.includes(id));
+    ])).filter(id => Boolean(id) && !completedExamIds.includes(id) && !reEnrollNeededExamIds.includes(id));
 
     const pendingExamIds = Array.from(new Set(
       examEnrollments
@@ -507,6 +560,7 @@ export async function getCandidateCertificationStatus(req, res) {
       pendingCertIds: pendingExamIds,
       failedCertIds: failedExamIds,
       completedCertIds: completedExamIds,
+      reEnrollNeededExamIds,
       enrollmentsCount: enrolledExamIds.length,
       completedCount: completedExamIds.length,
       enrollments: enrichedEnrollments,

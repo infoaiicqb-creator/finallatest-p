@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api, getAuthToken } from '../../services/api';
 import { Certification, Certificate } from '../../types';
@@ -35,6 +35,8 @@ import {
   FileText,
   ArrowRight,
   Gem,
+  AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
 
 const safeReadArray = <T = any>(key: string): T[] => {
@@ -50,6 +52,7 @@ const safeReadArray = <T = any>(key: string): T[] => {
 
 export const CandidateCertifications: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, candidate, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
 
@@ -59,6 +62,14 @@ export const CandidateCertifications: React.FC = () => {
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [activeTab, setActiveTab] = useState<'all' | 'enrolled' | 'completed'>('all');
   const [selectedLevelFilter, setSelectedLevelFilter] = useState<'All' | 'foundation' | 'professional' | 'expert'>('All');
+  const [showAllAvailableWithReEnroll, setShowAllAvailableWithReEnroll] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get('reenroll') === '1') {
+      setActiveTab('all');
+      setShowAllAvailableWithReEnroll(false);
+    }
+  }, [searchParams]);
   const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>([]);
   const [initialLevelModalId, setInitialLevelModalId] = useState<'foundation' | 'professional' | 'expert'>('professional');
   const [showMobileFilterMenu, setShowMobileFilterMenu] = useState(false);
@@ -341,9 +352,10 @@ export const CandidateCertifications: React.FC = () => {
 
       const matchedEnrollment = candidateEnrollments.find(
         (e) =>
-          e?.examId === examId ||
-          (((e?.certificationId === cert.id || normalize(e?.certificationCode) === certCodeClean) &&
-            normalizeLevelKey(e?.certificationLevel || e?.examLevel || e?.levelName) === lvlKey))
+          !e?.supersededByEnrollmentId &&
+          (e?.examId === examId ||
+            (((e?.certificationId === cert.id || normalize(e?.certificationCode) === certCodeClean) &&
+              normalizeLevelKey(e?.certificationLevel || e?.examLevel || e?.levelName) === lvlKey)))
       );
 
       const matchedEe = examEnrollments.find(
@@ -438,14 +450,27 @@ export const CandidateCertifications: React.FC = () => {
   // Paying for Foundation removes ONLY Foundation from Available Certifications, leaving Professional & Expert visible!
   const enrolledCerts = allExamLevelItems.filter((item) => item.enrolled);
   const completedCerts = allExamLevelItems.filter((item) => item.completed);
-  const availableCerts = allExamLevelItems.filter((item) => !item.enrolled && !item.completed);
+  const availableCerts = allExamLevelItems
+    .filter((item) => !item.enrolled && !item.completed)
+    .sort((a, b) => Number(b.isExhaustedMax) - Number(a.isExhaustedMax));
+  const exhaustedReEnrollItems = availableCerts.filter((item) => item.isExhaustedMax);
+  const focusExamParam = searchParams.get('focusExam') || '';
+  const isReEnrollFocusActive =
+    activeTab === 'all' &&
+    exhaustedReEnrollItems.length > 0 &&
+    (searchParams.get('reenroll') === '1' || !showAllAvailableWithReEnroll);
+  const focusedReEnrollItems = (() => {
+    if (!isReEnrollFocusActive) return availableCerts;
+    const exactMatch = focusExamParam ? exhaustedReEnrollItems.filter((i) => i.examId === focusExamParam) : [];
+    return exactMatch.length > 0 ? exactMatch : exhaustedReEnrollItems;
+  })();
 
   const baseTabItems =
     activeTab === 'enrolled'
       ? enrolledCerts
       : activeTab === 'completed'
         ? completedCerts
-        : availableCerts;
+        : focusedReEnrollItems;
 
   const displayCertifications = baseTabItems.filter(
     (item) => selectedLevelFilter === 'All' || item.levelKey === selectedLevelFilter
@@ -741,6 +766,43 @@ export const CandidateCertifications: React.FC = () => {
           })}
         </div>
 
+        {/* Re-Enrollment Focus Notice when 3/3 Failed Exam exists */}
+        {activeTab === 'all' && exhaustedReEnrollItems.length > 0 && (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 shadow-2xs space-y-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="text-[11.5px] font-black text-rose-900">
+                  {isReEnrollFocusActive
+                    ? 'Maximum Exam Attempts Reached (3/3) – Re-Enrollment Required'
+                    : `${exhaustedReEnrollItems.length} Failed Examination Eligible for Re-Enrollment`}
+                </p>
+                <p className="text-[10.5px] text-rose-700 leading-snug mt-0.5">
+                  {isReEnrollFocusActive
+                    ? 'Showing only the specific failed examination requiring re-enrollment. Complete payment to unlock 3 fresh attempts.'
+                    : 'Browsing all available certifications.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isReEnrollFocusActive) {
+                  setShowAllAvailableWithReEnroll(true);
+                  if (searchParams.has('reenroll') || searchParams.has('focusExam')) setSearchParams({});
+                } else {
+                  setShowAllAvailableWithReEnroll(false);
+                }
+              }}
+              className="w-full py-1.5 px-3 rounded-xl bg-white border border-rose-200 text-[10.5px] font-extrabold text-rose-800 shadow-2xs cursor-pointer"
+            >
+              {isReEnrollFocusActive
+                ? `View All Available Certifications (${availableCerts.length})`
+                : `Show Failed Re-Enrollment Only (${exhaustedReEnrollItems.length})`}
+            </button>
+          </div>
+        )}
+
         {/* 5. Mobile Dynamic Certification Level Cards */}
         {loading ? (
           <div className="py-12 text-center">
@@ -928,17 +990,44 @@ export const CandidateCertifications: React.FC = () => {
                   </div>
 
                   {/* Enrolled / Pending / Failed Status Badges when relevant */}
-                  {(enrolled || completed || pendingPayment || failedPayment) && (
+                  {(enrolled || completed || pendingPayment || failedPayment || isExhaustedMax) && (
                     <div className="relative z-10 flex flex-wrap items-center gap-1.5 mt-2 text-[10px]">
                       {enrolled && (
                         <>
                           <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Paid
+                            {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0)
+                              ? 'Re-Enrollment Payment: Successful'
+                              : 'Paid'}
                           </span>
                           <span className="px-2 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            {examStatusLabel}
+                            Enrollment Status: Active
                           </span>
+                          <span className="px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                            New Attempts: {Number(enrollment?.attemptsCompleted ?? examEnrollment?.attemptsCompleted ?? 0)}/{enrTotalAttempts}
+                          </span>
+                          {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0) && (
+                            <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                              Previous Attempts: {Number(enrollment?.previousAttemptCount ?? examEnrollment?.previousAttemptCount ?? 3)}/3 – Failed
+                            </span>
+                          )}
                         </>
+                      )}
+                      {isExhaustedMax && (
+                        <div className="w-full p-2 rounded-xl bg-rose-50/90 border border-rose-200 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="font-extrabold text-rose-800">
+                              Previous Attempts: {Number(examEnrollment?.attemptsCompleted ?? enrollment?.attemptsCompleted ?? 3)}/{enrTotalAttempts}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full font-extrabold bg-rose-600 text-white text-[9.5px]">
+                              Result: Failed – Maximum Attempts Reached
+                            </span>
+                          </div>
+                          {examEnrollment?.lastReEnrollmentPaymentStatus && ['failed', 'cancelled', 'pending'].includes(String(examEnrollment.lastReEnrollmentPaymentStatus).toLowerCase()) && (
+                            <p className="text-[9.5px] font-bold text-amber-800">
+                              Last re-enrollment payment: {String(examEnrollment.lastReEnrollmentPaymentStatus).toUpperCase()}. Please complete payment to unlock.
+                            </p>
+                          )}
+                        </div>
                       )}
                       {completed && (
                         <span className="px-2 py-0.5 rounded-full font-extrabold bg-emerald-600 text-white">
@@ -1172,6 +1261,45 @@ export const CandidateCertifications: React.FC = () => {
         </div>
       </div>
 
+      {/* Re-Enrollment Focus Banner on Desktop */}
+      {activeTab === 'all' && exhaustedReEnrollItems.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center flex-shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-black text-rose-950">
+                {isReEnrollFocusActive
+                  ? 'Maximum Attempts Reached (3/3) – Re-Enrollment Required'
+                  : `${exhaustedReEnrollItems.length} Failed Examination Eligible for Re-Enrollment`}
+              </p>
+              <p className="text-xs text-rose-700 mt-0.5">
+                {isReEnrollFocusActive
+                  ? 'Showing only the specific failed examination below. Complete Razorpay payment to move it back to Enrolled Certifications with 0/3 fresh attempts.'
+                  : 'Currently browsing the full Available Certifications catalog.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (isReEnrollFocusActive) {
+                setShowAllAvailableWithReEnroll(true);
+                if (searchParams.has('reenroll') || searchParams.has('focusExam')) setSearchParams({});
+              } else {
+                setShowAllAvailableWithReEnroll(false);
+              }
+            }}
+            className="px-4 py-2 rounded-xl bg-white hover:bg-rose-100/70 border border-rose-300 text-rose-900 font-bold text-xs shadow-2xs transition-colors whitespace-nowrap cursor-pointer"
+          >
+            {isReEnrollFocusActive
+              ? `View All Available Certifications (${availableCerts.length})`
+              : `Show Re-Enroll Only (${exhaustedReEnrollItems.length})`}
+          </button>
+        </div>
+      )}
+
       {/* Certification Rows matching Image 2 #3 */}
       {loading ? (
         <div className="py-16 text-center">
@@ -1289,19 +1417,50 @@ export const CandidateCertifications: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Enrolled Status Pills: Payment Paid | Enrollment Enrolled | Exam Status */}
+                    {/* Enrolled Status Pills: Payment Paid | Enrollment Active | Re-Enrollment Summary */}
                     {enrolled && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>Payment: Paid</span>
+                          <span>
+                            {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0)
+                              ? 'Re-Enrollment Payment: Successful'
+                              : 'Payment: Paid'}
+                          </span>
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                          <span>Status: Enrolled</span>
+                          <span>Enrollment Status: Active</span>
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                          <span>Exam: {examStatusLabel}</span>
+                          <span>
+                            {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0)
+                              ? `New Attempts: ${Number(enrollment?.attemptsCompleted ?? examEnrollment?.attemptsCompleted ?? 0)}/${enrTotalAttempts}`
+                              : `Exam: ${examStatusLabel}`}
+                          </span>
                         </span>
+                        {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                            <RotateCcw className="w-3 h-3 text-slate-500" />
+                            <span>Previous Attempts: {Number(enrollment?.previousAttemptCount ?? examEnrollment?.previousAttemptCount ?? 3)}/3 – Failed</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Exhausted 3/3 Re-Enrollment Status Block */}
+                    {isExhaustedMax && (
+                      <div className="p-2.5 rounded-xl bg-rose-50/90 border border-rose-200 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-extrabold text-rose-900">
+                          Previous Attempts: {Number(examEnrollment?.attemptsCompleted ?? enrollment?.attemptsCompleted ?? 3)}/{enrTotalAttempts}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-rose-600 text-white text-[10px]">
+                          Result: Failed – Maximum Attempts Reached
+                        </span>
+                        {examEnrollment?.lastReEnrollmentPaymentStatus && ['failed', 'cancelled', 'pending'].includes(String(examEnrollment.lastReEnrollmentPaymentStatus).toLowerCase()) && (
+                          <span className="text-[10.5px] font-bold text-amber-800">
+                            Last Re-Enrollment Payment: {String(examEnrollment.lastReEnrollmentPaymentStatus).toUpperCase()}
+                          </span>
+                        )}
                       </div>
                     )}
 

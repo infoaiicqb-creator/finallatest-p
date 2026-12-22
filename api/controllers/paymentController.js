@@ -665,6 +665,9 @@ export async function createOrder(req, res) {
       payment_status: 'pending',
       paymentStatus: 'pending',
       isReEnrollment: isReEnrollmentOrder,
+      previousAttemptCount: isReEnrollmentOrder ? Math.max(3, completedAttempts.length) : 0,
+      previousExamResults: isReEnrollmentOrder ? 'Failed' : null,
+      previousEnrollmentId: isReEnrollmentOrder ? (existingEnrollment?.enrollmentId || existingEnrollment?.id || null) : null,
       targetAttemptCycle: isReEnrollmentOrder ? currentCycle + 1 : currentCycle,
       paymentMethod: isIndia ? 'UPI / Cards / NetBanking' : 'International Card',
       signatureVerificationStatus: 'pending',
@@ -800,7 +803,7 @@ export function syncCandidateCounters(uid, candidateId, email) {
       .filter(Boolean)
       .map(v => String(v).toUpperCase());
     return tokens.some(t =>
-      ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
+      ['FAILED', 'PAYMENT_FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
     );
   };
 
@@ -960,6 +963,30 @@ async function fulfillVerifiedPayment({
   const enrollmentId = enrollment?.id || enrollment?.enrollmentId || await generateNextEnrollmentId();
   const isBrandNewEnrollment = !enrollment;
 
+  const priorAttemptsForLevel = isReEnrollmentPayment
+    ? db.find('examAttempts', a =>
+        matchCandidateRecord(a, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+        (a.examId === scopedExamId || (a.certificationId === cert.id && matchesRecordLevel(a, targetCertLevel))) &&
+        ['submitted', 'completed'].includes(String(a.status || '').toLowerCase())
+      ).map(a => ({
+        attemptId: a.attemptId || a.id,
+        attemptNumber: Number(a.attemptNumber || 1),
+        attemptCycle: Number(a.attemptCycle || 1),
+        percentage: Number(a.percentage ?? a.score ?? 0),
+        passed: Boolean(a.passed),
+        result: a.passed ? 'Passed' : 'Failed',
+        submittedAt: a.submittedAt || a.createdAt || null,
+      }))
+    : [];
+  const resolvedPrevAttemptCount = isReEnrollmentPayment
+    ? Math.max(Number(payment.previousAttemptCount || prevEnrollment?.attemptsCompleted || 0), priorAttemptsForLevel.length)
+    : 0;
+  const resolvedPrevExamResults = isReEnrollmentPayment
+    ? (Array.isArray(payment.previousExamResults) && payment.previousExamResults.length >= priorAttemptsForLevel.length
+        ? payment.previousExamResults
+        : priorAttemptsForLevel)
+    : [];
+
   if (!enrollment) {
     if (isReEnrollmentPayment && prevEnrollment) {
       db.updateDoc('enrollments', prevEnrollment.id, {
@@ -973,6 +1000,8 @@ async function fulfillVerifiedPayment({
       enrollmentId,
       previousEnrollmentId: isReEnrollmentPayment ? (prevEnrollment?.enrollmentId || prevEnrollment?.id || null) : null,
       isReEnrollment: isReEnrollmentPayment,
+      previousAttemptCount: resolvedPrevAttemptCount,
+      previousExamResults: resolvedPrevExamResults,
       attemptCycle: nextCycleNumber,
       cycleStartedAt: paidAt,
       reEnrollmentCount: nextReEnrollCount,
@@ -1292,6 +1321,8 @@ async function fulfillVerifiedPayment({
       purchasedAt: resolvedPaidAt,
       paymentTimestamp: resolvedPaidAt,
       isReEnrollment: isReEnrollmentPayment,
+      previousAttemptCount: resolvedPrevAttemptCount,
+      previousExamResults: resolvedPrevExamResults,
       attemptCycle: nextCycleNumber,
       cycleStartedAt: isReEnrollmentPayment ? resolvedPaidAt : undefined,
       reEnrollmentCount: nextReEnrollCount,
@@ -1702,34 +1733,58 @@ export async function markPaymentFailed(req, res) {
     }
 
     if (payment && payment.payment_status !== 'successful' && payment.paymentStatus !== 'success') {
+      const isCancelledOnly = reason === 'checkout_cancelled';
       const updated = db.updateDoc('payments', payment.id, {
-        payment_status: 'failed',
-        paymentStatus: 'failed',
+        payment_status: isCancelledOnly ? 'cancelled' : 'failed',
+        paymentStatus: isCancelledOnly ? 'cancelled' : 'failed',
         signatureVerificationStatus: reason,
         failedAt: new Date().toISOString(),
       });
       if (updated?.id) await syncDocToFirestore('payments', updated.id, updated).catch(() => {});
 
       const failLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || 'Professional Level');
-      const isCancelledOnly = reason === 'checkout_cancelled';
-      await upsertExamEnrollmentAtomic({
-        candidateId: payment.candidateId || candidateId,
-        candidateUid: payment.candidateUid || uid,
-        candidateEmail: payment.candidateEmail || candidateEmail,
-        examId: getScopedExamId(payment.certificationId, failLevel),
-        certificationId: payment.certificationId,
-        examCode: getLevelExamCode(payment.certificationCode, failLevel),
-        certificationCode: payment.certificationCode,
-        examName: payment.certificationName,
-        examLevel: failLevel,
-        razorpayOrderId: payment.razorpayOrderId,
-        paymentId: payment.paymentId || payment.id,
-        paymentStatus: isCancelledOnly ? 'NOT_PURCHASED' : 'PAYMENT_FAILED',
-        enrollmentStatus: isCancelledOnly ? 'NOT_ENROLLED' : 'FAILED',
-        examStatus: isCancelledOnly ? 'NOT_PURCHASED' : 'PAYMENT_FAILED',
-        failureReason: isCancelledOnly ? null : reason,
-        allowResetFromPending: true,
-      });
+      const scopedFailExamId = getScopedExamId(payment.certificationId, failLevel);
+      const existingEe = db.findOne(
+        'examEnrollments',
+        e =>
+          matchCandidateRecord(e, payment.candidateUid || uid, payment.candidateId || candidateId, payment.candidateEmail || candidateEmail) &&
+          e.examId === scopedFailExamId
+      );
+      const isReEnrollFail = Boolean(
+        payment.isReEnrollment ||
+          ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(existingEe?.examStatus || '').toUpperCase())
+      );
+
+      if (isReEnrollFail && existingEe) {
+        await upsertExamEnrollmentAtomic({
+          ...existingEe,
+          examStatus: 'FAILED_MAX_ATTEMPTS',
+          enrollmentStatus: 'FAILED_MAX_ATTEMPTS',
+          lastReEnrollmentOrderId: payment.razorpayOrderId,
+          lastReEnrollmentPaymentId: payment.paymentId || payment.id,
+          lastReEnrollmentPaymentStatus: isCancelledOnly ? 'cancelled' : 'failed',
+          allowResetForRetake: true,
+        });
+      } else {
+        await upsertExamEnrollmentAtomic({
+          candidateId: payment.candidateId || candidateId,
+          candidateUid: payment.candidateUid || uid,
+          candidateEmail: payment.candidateEmail || candidateEmail,
+          examId: scopedFailExamId,
+          certificationId: payment.certificationId,
+          examCode: getLevelExamCode(payment.certificationCode, failLevel),
+          certificationCode: payment.certificationCode,
+          examName: payment.certificationName,
+          examLevel: failLevel,
+          razorpayOrderId: payment.razorpayOrderId,
+          paymentId: payment.paymentId || payment.id,
+          paymentStatus: isCancelledOnly ? 'NOT_PURCHASED' : 'PAYMENT_FAILED',
+          enrollmentStatus: isCancelledOnly ? 'NOT_ENROLLED' : 'FAILED',
+          examStatus: isCancelledOnly ? 'NOT_PURCHASED' : 'PAYMENT_FAILED',
+          failureReason: isCancelledOnly ? null : reason,
+          allowResetFromPending: true,
+        });
+      }
     }
 
     return res.json({ success: true });
@@ -2030,48 +2085,75 @@ export async function handleWebhook(req, res) {
         paymentRecord && (paymentRecord.paymentStatus === 'success' || paymentRecord.payment_status === 'successful');
 
       let alreadyPaidEnrollment = false;
+      let existingEe = null;
       if (paymentRecord) {
         const failLevel = canonicalLevelName(paymentRecord.certificationLevel || paymentRecord.certification_level || paymentRecord.levelName || 'Professional Level');
         const scopedId = getScopedExamId(paymentRecord.certificationId, failLevel);
-        const existingEe = db.findOne(
+        existingEe = db.findOne(
           'examEnrollments',
           e => matchCandidateRecord(e, paymentRecord.candidateUid, paymentRecord.candidateId, paymentRecord.candidateEmail) && e.examId === scopedId
         );
-        if (existingEe && (existingEe.paymentStatus === 'PAID' || ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(existingEe.examStatus))) {
+        const isExistingExhausted = existingEe && (
+          String(existingEe.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+          String(existingEe.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS'
+        );
+        if (!paymentRecord.isReEnrollment && !isExistingExhausted && existingEe && (existingEe.paymentStatus === 'PAID' || ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(existingEe.examStatus))) {
           alreadyPaidEnrollment = true;
         }
       }
 
       if (paymentRecord && !alreadyCapturedPayment && !alreadyPaidEnrollment) {
+        const failReason = payEntity.error_description || payEntity.error_reason || 'Payment failed';
         const failDoc = db.updateDoc('payments', paymentRecord.id, {
           payment_status: 'failed',
           paymentStatus: 'failed',
           razorpayPaymentId: payEntity.id,
           signatureVerificationStatus: 'webhook_failed',
-          failureReason: payEntity.error_description || payEntity.error_reason || 'Payment failed',
+          failureReason: failReason,
           failedAt: new Date().toISOString(),
         });
         if (failDoc?.id) await syncDocToFirestore('payments', failDoc.id, failDoc).catch(() => {});
 
-        const failWhLevel = canonicalLevelName(paymentRecord.certificationLevel || paymentRecord.certification_level || paymentRecord.levelName || 'Professional Level');
-        await upsertExamEnrollmentAtomic({
-          candidateId: paymentRecord.candidateId,
-          candidateUid: paymentRecord.candidateUid,
-          candidateEmail: paymentRecord.candidateEmail,
-          examId: getScopedExamId(paymentRecord.certificationId, failWhLevel),
-          certificationId: paymentRecord.certificationId,
-          examCode: getLevelExamCode(paymentRecord.certificationCode, failWhLevel),
-          certificationCode: paymentRecord.certificationCode,
-          examName: paymentRecord.certificationName,
-          examLevel: failWhLevel,
-          razorpayOrderId: orderId,
-          paymentId: paymentRecord.paymentId || paymentRecord.id,
-          paymentStatus: 'PAYMENT_FAILED',
-          enrollmentStatus: 'FAILED',
-          examStatus: 'PAYMENT_FAILED',
-          failureReason: payEntity.error_description || payEntity.error_reason || 'Payment failed',
-          allowResetFromPending: true,
-        });
+        const isReEnrollFail = Boolean(paymentRecord.isReEnrollment) || (
+          existingEe && (
+            String(existingEe.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+            String(existingEe.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS'
+          )
+        );
+
+        if (isReEnrollFail && existingEe) {
+          const updatedEe = db.updateDoc('examEnrollments', existingEe.id, {
+            lastReEnrollmentOrderId: orderId || existingEe.lastReEnrollmentOrderId || null,
+            lastReEnrollmentPaymentId: paymentRecord.paymentId || paymentRecord.id,
+            lastReEnrollmentPaymentStatus: 'failed',
+            lastReEnrollmentFailureReason: failReason,
+            reEnrollRequired: true,
+            examStatus: 'FAILED_MAX_ATTEMPTS',
+            enrollmentStatus: 'FAILED_MAX_ATTEMPTS',
+            updatedAt: new Date().toISOString(),
+          });
+          if (updatedEe?.id) await syncDocToFirestore('examEnrollments', updatedEe.id, updatedEe).catch(() => {});
+        } else {
+          const failWhLevel = canonicalLevelName(paymentRecord.certificationLevel || paymentRecord.certification_level || paymentRecord.levelName || 'Professional Level');
+          await upsertExamEnrollmentAtomic({
+            candidateId: paymentRecord.candidateId,
+            candidateUid: paymentRecord.candidateUid,
+            candidateEmail: paymentRecord.candidateEmail,
+            examId: getScopedExamId(paymentRecord.certificationId, failWhLevel),
+            certificationId: paymentRecord.certificationId,
+            examCode: getLevelExamCode(paymentRecord.certificationCode, failWhLevel),
+            certificationCode: paymentRecord.certificationCode,
+            examName: paymentRecord.certificationName,
+            examLevel: failWhLevel,
+            razorpayOrderId: orderId,
+            paymentId: paymentRecord.paymentId || paymentRecord.id,
+            paymentStatus: 'PAYMENT_FAILED',
+            enrollmentStatus: 'FAILED',
+            examStatus: 'PAYMENT_FAILED',
+            failureReason: failReason,
+            allowResetFromPending: true,
+          });
+        }
       }
       const processedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
         processed: true,

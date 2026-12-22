@@ -195,6 +195,10 @@ export interface ExamSchedule {
   previousAttemptScore?: number | null;
   previousAttemptResult?: string | null;
   nextAttemptEligibility?: boolean;
+  isReEnrollment?: boolean;
+  reEnrollmentCount?: number;
+  previousAttemptCount?: number;
+  previousExamResults?: any[];
   instructions?: string[];
 }
 

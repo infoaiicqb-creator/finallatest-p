@@ -396,7 +396,7 @@ export async function getCandidates(req, res) {
       'payments',
       'certificates',
     ]);
-    const { search, status, domain } = req.query;
+    const { search, status, domain, reEnrollFilter } = req.query;
     const users = db.getCollection('users') || [];
     const enrollments = db.getCollection('enrollments') || [];
     const examEnrollments = db.getCollection('examEnrollments') || [];
@@ -454,11 +454,24 @@ export async function getCandidates(req, res) {
         ...candSchedules.map(s => Number(s.reEnrollmentCount || 0))
       );
 
+      const reEnrollEnrollments = candEnrollments.filter(
+        e => e.isReEnrollment || Number(e.reEnrollmentCount || 0) > 0 || Number(e.attemptCycle || 1) > 1
+      );
+      const activeReEnrollmentsCount = reEnrollEnrollments.filter(
+        e => !['completed', 'exhausted'].includes(String(e.status || '').toLowerCase()) && !e.supersededByEnrollmentId
+      ).length;
+      const completedReEnrollmentsCount = reEnrollEnrollments.filter(
+        e => String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED'
+      ).length;
+      const reEnrollmentPayments = candPayments.filter(p => p.isReEnrollment);
+      const latestReEnrollPayment = reEnrollmentPayments[reEnrollmentPayments.length - 1] || null;
+      const postReEnrollmentResults = candAttempts.filter(a => Number(a.attemptCycle || 1) > 1);
+
       let reEnrollmentStatus = 'Not Required';
       if (maxAttemptsReached) {
         reEnrollmentStatus = 'Re-Enrollment Required';
       } else if (reEnrollmentCount > 0) {
-        reEnrollmentStatus = `Re-Enrolled (Cycle ${reEnrollmentCount + 1})`;
+        reEnrollmentStatus = completedReEnrollmentsCount > 0 ? `Re-Enrolled • Passed (Cycle ${reEnrollmentCount + 1})` : `Re-Enrolled • Active (Cycle ${reEnrollmentCount + 1})`;
       }
 
       const paidPayments = candPayments.filter(p => {
@@ -510,6 +523,12 @@ export async function getCandidates(req, res) {
         maxAttemptsReached,
         reEnrollmentStatus,
         reEnrollmentCount,
+        activeReEnrollmentsCount,
+        completedReEnrollmentsCount,
+        reEnrollmentPaymentsCount: reEnrollmentPayments.length,
+        latestReEnrollPaymentStatus: latestReEnrollPayment ? (latestReEnrollPayment.paymentStatus || latestReEnrollPayment.status) : null,
+        postReEnrollmentAttemptsCount: postReEnrollmentResults.length,
+        postReEnrollmentPassedCount: postReEnrollmentResults.filter(a => a.passed).length,
         paymentStatusSummary,
         paidPaymentsCount: paidPayments.length,
         activeEnrollmentsCount: activeEnrollments.length,
@@ -527,6 +546,12 @@ export async function getCandidates(req, res) {
 
     if (domain && domain !== 'All' && domain !== 'All Domains' && domain !== 'undefined') {
       filtered = filtered.filter(c => c.domain && c.domain.toLowerCase().includes(domain.toLowerCase()));
+    }
+
+    if (reEnrollFilter === 'failed_max') {
+      filtered = filtered.filter(c => c.maxAttemptsReached);
+    } else if (reEnrollFilter === 're_enrolled') {
+      filtered = filtered.filter(c => c.reEnrollmentCount > 0 || c.reEnrollmentPaymentsCount > 0);
     }
 
     if (search) {

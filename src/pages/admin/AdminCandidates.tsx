@@ -36,6 +36,7 @@ export const AdminCandidates: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('All');
   const [selectedDomain, setSelectedDomain] = useState('All Domains');
+  const [reEnrollFilter, setReEnrollFilter] = useState<'all' | 'failed_max' | 're_enrolled'>('all');
   const [activeCandidateDetail, setActiveCandidateDetail] = useState<any>(null);
   const [detailTab, setDetailTab] = useState<'overview' | 'exams' | 'payments' | 'enrollments'>('overview');
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -69,7 +70,7 @@ export const AdminCandidates: React.FC = () => {
   useEffect(() => {
     setCurrentPage(1);
     loadCandidates();
-  }, [searchTerm, selectedStatus, selectedDomain]);
+  }, [searchTerm, selectedStatus, selectedDomain, reEnrollFilter]);
 
   const loadCandidates = async () => {
     try {
@@ -78,6 +79,7 @@ export const AdminCandidates: React.FC = () => {
         search: searchTerm || undefined,
         status: selectedStatus !== 'All' ? selectedStatus : undefined,
         domain: selectedDomain !== 'All Domains' ? selectedDomain : undefined,
+        reEnrollFilter: reEnrollFilter !== 'all' ? reEnrollFilter : undefined,
       });
       if (res.success && Array.isArray(res.candidates)) {
         setCandidates(res.candidates);
@@ -307,6 +309,16 @@ export const AdminCandidates: React.FC = () => {
           <option value="Suspended">Suspended</option>
         </select>
 
+        <select
+          value={reEnrollFilter}
+          onChange={(e) => setReEnrollFilter(e.target.value as any)}
+          className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-medium"
+        >
+          <option value="all">Re-Enroll: All Candidates</option>
+          <option value="failed_max">Failed 3/3 • Re-Enroll Required</option>
+          <option value="re_enrolled">Re-Enrolled (Active / Completed)</option>
+        </select>
+
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-2.5" />
           <input
@@ -377,6 +389,19 @@ export const AdminCandidates: React.FC = () => {
                             <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
                               {c.reEnrollmentStatus || 'Not Required'}
                             </span>
+                          )}
+                          {(Number(c.reEnrollmentCount || 0) > 0 || Number(c.reEnrollmentPaymentsCount || 0) > 0) && (
+                            <div className="text-[10.5px] text-slate-600 space-y-0.5 pt-0.5">
+                              <div>
+                                Re-Enrolls: <strong>{c.reEnrollmentCount ?? 0}</strong> • Active: <strong>{c.activeReEnrollmentsCount ?? 0}</strong> • Done: <strong>{c.completedReEnrollmentsCount ?? 0}</strong>
+                              </div>
+                              <div>
+                                Re-Enroll Pay: <span className="font-bold uppercase text-purple-700">{c.latestReEnrollmentPaymentStatus || 'N/A'}</span>
+                                {Number(c.postReEnrollmentAttemptsCount || 0) > 0 && (
+                                  <> • Post-Re-Enroll: <strong>{c.postReEnrollmentPassedCount ?? 0}/{c.postReEnrollmentAttemptsCount}</strong></>
+                                )}
+                              </div>
+                            </div>
                           )}
                         </td>
                         <td className="py-3.5 px-4 align-top space-y-1">
@@ -799,10 +824,20 @@ export const AdminCandidates: React.FC = () => {
                           <div>
                             <span className="font-bold text-[#10264B] block">
                               {enr.certificationName} ({enr.certificationLevel || enr.examLevel || 'Standard'})
+                              {(enr.isReEnrollment || Number(enr.reEnrollmentCount || 0) > 0) && (
+                                <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-[9.5px] font-bold">
+                                  Re-Enrollment Cycle {enr.attemptCycle || 2}
+                                </span>
+                              )}
                             </span>
                             <span className="font-mono text-[11px] text-slate-500 block">
                               {enr.enrollmentId || enr.id} • Cycle {enr.attemptCycle || 1} • Remaining Attempts: {enr.attemptsRemaining ?? 3}/{enr.totalAttemptsAllowed ?? 3}
                             </span>
+                            {(enr.isReEnrollment || Number(enr.previousAttemptCount || 0) > 0) && (
+                              <span className="text-[10.5px] text-slate-600 block mt-0.5">
+                                Prev Failed Attempts: {enr.previousAttemptCount ?? 3} • Order: {enr.razorpayOrderId || 'N/A'} • Payment: {enr.paymentId || 'N/A'}
+                              </span>
+                            )}
                           </div>
                           <span className="px-2.5 py-0.5 rounded-full font-bold bg-blue-50 text-[#10264B] border border-blue-200">
                             {enr.examStatus || enr.enrollmentStatus || enr.status}

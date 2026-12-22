@@ -292,7 +292,7 @@ export const CandidateDashboard: React.FC = () => {
           .filter(Boolean)
           .map((v) => String(v).toUpperCase());
         return tokens.some((t) =>
-          ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'REJECTED', 'EXHAUSTED'].includes(t)
+          ['FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'REJECTED', 'EXHAUSTED'].includes(t)
         );
       };
 
@@ -440,7 +440,7 @@ export const CandidateDashboard: React.FC = () => {
         .filter(Boolean)
         .map((v) => String(v).toUpperCase());
       return tokens.some((t) =>
-        ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
+        ['FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
       );
     };
     const compSet = new Set(
@@ -496,6 +496,15 @@ export const CandidateDashboard: React.FC = () => {
   const upcomingCount = upcomingExams.length;
   const completedExamsCount = Math.max(completedExamKeysCount, validCertificates.length);
   const earnedCertsCount = validCertificates.length;
+  const reEnrollRequiredItems = examEnrollments.filter((ee: any) => {
+    const eSt = String(ee?.examStatus || '').toUpperCase();
+    const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
+    const eeKey = `${ee?.certificationId || (ee?.certificationCode || '').replace(/®/g, '').trim().toLowerCase()}__${normalizeLevelKey(ee?.examLevel || ee?.certificationLevel)}`;
+    const isCompletedAlready = activeCertificates.some(
+      (c: any) => `${c?.certificationId || (c?.certificationCode || '').replace(/®/g, '').trim().toLowerCase()}__${normalizeLevelKey(c?.credentialLevel || c?.certificationLevel)}` === eeKey
+    );
+    return !isCompletedAlready && (eSt === 'FAILED_MAX_ATTEMPTS' || enrSt === 'FAILED_MAX_ATTEMPTS');
+  });
 
   const totalTracked = activeCertsCount + completedExamsCount;
   const progressPercent = totalTracked > 0 ? Math.min(100, Math.round((completedExamsCount / totalTracked) * 100)) : 0;
@@ -746,6 +755,33 @@ export const CandidateDashboard: React.FC = () => {
             </div>
           </div>
         </Link>
+
+        {/* Mobile Re-Enrollment Required Banner for 3/3 Failed Exams */}
+        {reEnrollRequiredItems.length > 0 && (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+            {reEnrollRequiredItems.map((ee: any) => (
+              <div key={ee.examId || ee.id} className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-black text-rose-900 truncate">
+                      {ee.examName || ee.certificationName} ({ee.examLevel || ee.certificationLevel || 'Standard'})
+                    </p>
+                    <p className="text-[10px] font-bold text-rose-700 mt-0.5">
+                      Previous Attempts: {Number(ee.attemptsCompleted ?? 3)}/{Number(ee.totalAttemptsAllowed ?? 3)} • Result: Failed – Maximum Attempts Reached
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  to={`/portal/certifications?reenroll=1&focusExam=${encodeURIComponent(ee.examId || '')}`}
+                  className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#F47716] to-[#DC5800] text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Re-Enroll Now</span>
+                </Link>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* 4. Quick Action Tiles (3 columns x 2 rows) Fills Remaining Vertical Space Cleanly */}
         <div className="grid grid-cols-3 grid-rows-2 gap-2.5 sm:gap-3 flex-1">
@@ -1018,6 +1054,36 @@ export const CandidateDashboard: React.FC = () => {
           </div>
         </div>
 
+        {/* Desktop Re-Enrollment Required Banner for 3/3 Failed Exams */}
+        {reEnrollRequiredItems.length > 0 && (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+            {reEnrollRequiredItems.map((ee: any) => (
+              <div key={ee.examId || ee.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
+                      Result: Failed – Maximum Attempts Reached
+                    </span>
+                    <h4 className="text-sm font-black text-rose-950">
+                      {ee.examName || ee.certificationName} • {ee.examLevel || ee.certificationLevel || 'Standard'}
+                    </h4>
+                  </div>
+                  <p className="text-xs font-semibold text-rose-800">
+                    Previous Attempts: {Number(ee.attemptsCompleted ?? 3)}/{Number(ee.totalAttemptsAllowed ?? 3)} — Free attempts exhausted. Re-enroll to unlock 3 new attempts.
+                  </p>
+                </div>
+                <Link
+                  to={`/portal/certifications?reenroll=1&focusExam=${encodeURIComponent(ee.examId || '')}`}
+                  className="px-5 py-2.5 rounded-xl bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Re-Enroll Now</span>
+                </Link>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Middle Row: Progress and Upcoming Exam (Dynamic for New & Existing Candidates) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Progress Card */}
@@ -1241,6 +1307,11 @@ export const CandidateDashboard: React.FC = () => {
                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
                             {exam?.paymentStatus || 'PAID'} • {exam?.enrollmentStatus || 'ACTIVE'}
                           </span>
+                          {(exam?.isReEnrollment || Number(exam?.reEnrollmentCount || 0) > 0) && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold border border-purple-200">
+                              Re-Enrolled • Attempts {Number(exam?.attemptsCompleted ?? 0)}/{Number(exam?.totalAttemptsAllowed ?? 3)}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

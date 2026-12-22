@@ -9,10 +9,10 @@
     "email": "anjaliverma@gmail.com",
     "activeDeviceInfo": "Chrome on Windows",
     "emailVerified": false,
-    "lastLoginAt": "2026-12-22T11:10:10.677Z",
-    "activeDeviceId": "dev_1797937808869_313paf4g",
-    "activeSessionAt": "2026-12-22T11:10:10.677Z",
-    "activeSessionId": "sess_1797937810677_z16o1k7h"
+    "activeDeviceId": "dev_1797937516558_w3fpjmx1",
+    "lastLoginAt": "2026-12-22T11:38:15.852Z",
+    "activeSessionAt": "2026-12-22T11:38:15.852Z",
+    "activeSessionId": "sess_1797939495852_hp8idigh"
   },
   {
     "id": "gR2uk2fQaTMqVmSoyOS22exJSPL2",
@@ -27,6 +27,20 @@
     "email": "poonam.pandate@gmail.com",
     "activeDeviceInfo": "Chrome on Windows",
     "activeSessionId": "sess_1797936896240_grawxqvh"
+  },
+  {
+    "id": "uag1sL2jcUOEA1VxvYHtYXatJm02",
+    "createdAt": "2026-12-22T11:38:14.339Z",
+    "emailVerified": true,
+    "uid": "uag1sL2jcUOEA1VxvYHtYXatJm02",
+    "role": "Candidate",
+    "activeDeviceId": "dev_1797939434864_xt1yer96",
+    "activeSessionAt": "2026-12-22T11:38:14.339Z",
+    "fullName": "Khushboo wani",
+    "candidateId": "AIICQB-1012950",
+    "email": "khushboo@gmail.com",
+    "activeDeviceInfo": "Chrome on Windows",
+    "activeSessionId": "sess_1797939500836_m96l2pwj"
   },
   {
     "id": "usr_super_admin_001",
