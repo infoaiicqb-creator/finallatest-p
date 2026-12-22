@@ -128,7 +128,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const readStoredObject = <T extends Record<string, any>>(key: string): T | null => {
   try {
-    const token = localStorage.getItem('aicqb_token');
+    const token = getAuthToken();
     if (!token) return null;
     const raw = localStorage.getItem(key);
     if (!raw) return null;
@@ -154,11 +154,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [loading, setLoading] = useState<boolean>(() => {
     // Only true if token exists but no valid cached user profile in storage
-    return !!localStorage.getItem('aicqb_token') && !readStoredObject<User>('aicqb_user');
+    return !!getAuthToken() && !readStoredObject<User>('aicqb_user');
   });
   const [sessionReplacedNotice, setSessionReplacedNotice] = useState<SessionReplacedNotice | null>(null);
 
   const isRefreshingRef = useRef(false);
+  const isAuthenticatingRef = useRef(false);
   const sessionStartedAtRef = useRef<number>((() => {
     try {
       const saved = localStorage.getItem('aicqb_session_started_at');
@@ -275,10 +276,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const refreshUser = async (silent = true) => {
-    if (isRefreshingRef.current) return;
+    if (isRefreshingRef.current || isAuthenticatingRef.current) return;
     isRefreshingRef.current = true;
 
     const token = getAuthToken();
+    const tokenAtStart = token;
+    const sessionAtStart = sessionStartedAtRef.current;
     if (!token) {
       setUser(null);
       setCandidate(null);
@@ -293,6 +296,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const data = await withTimeout(api.getMe(), 2500, null as any);
+      if (isAuthenticatingRef.current || getAuthToken() !== tokenAtStart || sessionStartedAtRef.current !== sessionAtStart) {
+        return;
+      }
       if (data && data.success && data.user) {
         setUser(data.user);
         setCandidate(data.candidate || null);
@@ -305,6 +311,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
     } catch (err: any) {
+      if (isAuthenticatingRef.current || getAuthToken() !== tokenAtStart || sessionStartedAtRef.current !== sessionAtStart) {
+        return;
+      }
       if (err?.code === 'ACCOUNT_DEACTIVATED' || (err?.status === 403 && String(err?.message || '').toLowerCase().includes('deactivated'))) {
         handleSessionReplacedLocally(undefined, err.message, 'account_deactivated');
         return;
@@ -417,7 +426,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Subscribe to Firebase auth persistence across browser refreshes
     let initialRefreshFired = false;
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (!isMounted) return;
+      if (!isMounted || isAuthenticatingRef.current) return;
       if (fbUser) {
         const existingLocalToken = getAuthToken();
         if (existingLocalToken && initialRefreshFired) {
@@ -686,6 +695,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       forceLogoutOtherDevice: true,
     };
 
+    isAuthenticatingRef.current = true;
     try {
       const data = await api.login(payload);
       if (data.success && data.token) {
@@ -717,6 +727,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       console.warn('API login returned error, attempting Firebase Auth fallback:', apiErr);
       return await loginWithFirebase(payload, apiErr);
+    } finally {
+      isAuthenticatingRef.current = false;
     }
   };
 
@@ -873,10 +885,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = async (formData: any) => {
     // Primary flow: execute directly via Firebase Authentication
-    return await registerWithFirebase(formData);
+    isAuthenticatingRef.current = true;
+    try {
+      return await registerWithFirebase(formData);
+    } finally {
+      isAuthenticatingRef.current = false;
+    }
   };
 
   const googleLogin = async (googleData?: any) => {
+    isAuthenticatingRef.current = true;
     try {
       const deviceId = getOrCreateDeviceId();
       const deviceInfo = getDeviceInfo();
@@ -917,6 +935,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Step 2: Check backend single-device session first (authoritative)
+      const clientSessionId = createClientSessionId();
       let backendData: any = null;
       try {
         backendData = await withTimeout(
@@ -924,16 +943,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ...dataPayload,
             deviceId,
             deviceInfo,
+            sessionId: clientSessionId,
             forceLogoutOtherDevice,
           }),
-          4500,
+          15000,
           null as any
         );
       } catch (beErr: any) {
+        if (beErr?.code === 'ACCOUNT_DEACTIVATED') {
+          throw beErr;
+        }
         console.warn('[API Sync] Backend google login notice:', beErr?.message);
       }
 
-      const assignedSessionId = backendData?.sessionId || createClientSessionId();
+      const assignedSessionId = backendData?.sessionId || clientSessionId;
       const nowIso = new Date().toISOString();
 
       // Step 3: Fast path when backend already verified & returned the session (avoid blocking 10s on Firestore)
@@ -1129,6 +1152,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         success: false,
         message: apiErr?.message || 'Google authentication failed. Please try again.',
       };
+    } finally {
+      isAuthenticatingRef.current = false;
     }
   };
 

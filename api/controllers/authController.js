@@ -1015,7 +1015,7 @@ export async function verifyEmail(req, res) {
 
 export async function googleLogin(req, res) {
   try {
-    const { email, fullName, photoUrl, firebaseUid, emailVerified, deviceId, deviceInfo, forceLogoutOtherDevice } = req.body;
+    const { email, fullName, photoUrl, firebaseUid, emailVerified, deviceId, deviceInfo, forceLogoutOtherDevice, sessionId: clientSessionId } = req.body;
     if (!email) {
       return res.status(400).json({ success: false, message: 'Google account email is required.' });
     }
@@ -1038,7 +1038,7 @@ export async function googleLogin(req, res) {
     }
     let candidate = null;
 
-    const sessionId = generateSessionId();
+    const sessionId = clientSessionId || generateSessionId();
     const nowIso = new Date().toISOString();
 
     if (!user) {

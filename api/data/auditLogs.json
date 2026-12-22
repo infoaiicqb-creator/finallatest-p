@@ -700,5 +700,70 @@
     "id": "auditLogs_1797959131275_8wfsd",
     "createdAt": "2026-12-22T17:05:31.275Z",
     "updatedAt": "2026-12-22T17:05:31.275Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "REGISTRATION",
+    "module": "Candidate Management",
+    "details": "New candidate registered: Diag Login User (AIICQB-1012954)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T17:37:21.725Z",
+    "id": "auditLogs_1797961041730_b1o33",
+    "createdAt": "2026-12-22T17:37:21.730Z",
+    "updatedAt": "2026-12-22T17:37:21.730Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: diag_login_1797961033491@aiicqb.org (Candidate) on Chrome on Windows",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T17:37:22.630Z",
+    "id": "auditLogs_1797961042631_um22d",
+    "createdAt": "2026-12-22T17:37:22.631Z",
+    "updatedAt": "2026-12-22T17:37:22.631Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "REGISTRATION",
+    "module": "Candidate Management",
+    "details": "New candidate registered: E2E Test Candidate (AIICQB-1012954)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T17:37:43.099Z",
+    "id": "auditLogs_1797961063100_6tvdr",
+    "createdAt": "2026-12-22T17:37:43.100Z",
+    "updatedAt": "2026-12-22T17:37:43.100Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: e2e_test_1797961061023@aiicqb.org (Candidate) on Laptop B Firefox",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T17:37:43.594Z",
+    "id": "auditLogs_1797961063594_v8adu",
+    "createdAt": "2026-12-22T17:37:43.594Z",
+    "updatedAt": "2026-12-22T17:37:43.594Z"
+  },
+  {
+    "userId": "usr_super_admin_001",
+    "userEmail": "admin@aiicqb.org",
+    "userRole": "Super Admin",
+    "action": "DELETE_CANDIDATE",
+    "module": "Candidate Management",
+    "details": "Deleted candidate AIICQB-1012954 (E2E Test Candidate) and revoked all active sessions",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-22T17:37:57.390Z",
+    "id": "auditLogs_1797961077390_iggx7",
+    "createdAt": "2026-12-22T17:37:57.390Z",
+    "updatedAt": "2026-12-22T17:37:57.390Z"
   }
 ]

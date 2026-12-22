@@ -139,8 +139,12 @@ const HomeRoute: React.FC = () => {
 
 // Route Guards
 const ProtectedCandidateRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionReplacedNotice } = useAuth();
   const location = useLocation();
+
+  if (sessionReplacedNotice) {
+    return null;
+  }
 
   if (loading && !user) {
     return (
@@ -159,9 +163,13 @@ const ProtectedCandidateRoute: React.FC<{ children: React.ReactNode }> = ({ chil
 };
 
 const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, sessionReplacedNotice } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+
+  if (sessionReplacedNotice) {
+    return null;
+  }
 
   if (loading && !user) {
     return (
@@ -308,6 +316,7 @@ export const App: React.FC = () => {
   return (
     <>
       <ScrollToTop />
+      <SessionReplacedOverlay />
       <Suspense fallback={<PageLoadingFallback />}>
         <Routes>
           {/* 17 Public Pages */}
