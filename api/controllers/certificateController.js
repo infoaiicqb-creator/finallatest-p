@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import QRCode from 'qrcode';
 import db from '../config/db.js';
 import { syncDocToFirestore } from '../config/firebase.js';
-import { matchesCandidateEnrollment } from '../services/examEnrollmentService.js';
+import { matchesCandidateEnrollment, matchesRecordLevel } from '../services/examEnrollmentService.js';
 import { generateCertificate, ensureCandidateCertificates } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
@@ -534,6 +534,7 @@ export async function issueCertificateAdmin(req, res) {
         (candId && r.candidateId === candId) ||
         (cleanEmail && r.candidateEmail?.toLowerCase() === cleanEmail)) &&
       (r.certificationId === cert.id || r.certificationCode === cert.code) &&
+      matchesRecordLevel(r, targetLevel) &&
       r.passed === true &&
       String(r.examStatus || 'Passed').toLowerCase() === 'passed'
     );
@@ -948,6 +949,28 @@ export async function downloadCertificatePdf(req, res) {
     );
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certificate not found' });
+    }
+    if (['revoked', 'rejected'].includes(String(cert.status || 'Issued').toLowerCase())) {
+      return res.status(403).json({ success: false, message: 'This certificate is no longer active or has been revoked.' });
+    }
+    const certPassedMatch = db.findOne(
+      'results',
+      r =>
+        (r.certificationId === cert.certificationId || r.certificationCode === cert.certificationCode) &&
+        ((cert.candidateUid && r.candidateUid === cert.candidateUid) || (cert.candidateId && r.candidateId === cert.candidateId)) &&
+        matchesRecordLevel(r, cert.credentialLevel || cert.certificationLevel || 'Professional Level') &&
+        r.passed === true
+    );
+    const certFailedMatch = db.findOne(
+      'results',
+      r =>
+        (r.certificationId === cert.certificationId || r.certificationCode === cert.certificationCode) &&
+        ((cert.candidateUid && r.candidateUid === cert.candidateUid) || (cert.candidateId && r.candidateId === cert.candidateId)) &&
+        matchesRecordLevel(r, cert.credentialLevel || cert.certificationLevel || 'Professional Level') &&
+        r.passed === false
+    );
+    if (certFailedMatch && !certPassedMatch && cert.passed !== true) {
+      return res.status(403).json({ success: false, message: 'Certificate access blocked: examination not passed.' });
     }
     const clientUrl = process.env.CLIENT_URL || 'https://www.aiicqb.org';
     return res.redirect(`${clientUrl}/verification/${encodeURIComponent(cert.certificateNo || cert.id)}?download=true`);

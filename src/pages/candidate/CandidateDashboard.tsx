@@ -288,11 +288,12 @@ export const CandidateDashboard: React.FC = () => {
       }
 
       const isExcludedStatus = (rec: any) => {
+        if (rec?.reEnrollRequired === true || rec?.attemptsRemaining === 0) return true;
         const tokens = [rec?.status, rec?.paymentStatus, rec?.payment_status, rec?.enrollmentStatus, rec?.examStatus]
           .filter(Boolean)
           .map((v) => String(v).toUpperCase());
         return tokens.some((t) =>
-          ['FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'REJECTED', 'EXHAUSTED'].includes(t)
+          ['FAILED', 'EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PAYMENT_FAILED', 'UNPAID', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'REJECTED', 'EXHAUSTED'].includes(t)
         );
       };
 
@@ -300,11 +301,11 @@ export const CandidateDashboard: React.FC = () => {
         const paySt = String(ee?.paymentStatus || '').toUpperCase();
         const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
         const exSt = String(ee?.examStatus || '').toUpperCase();
-        if (exSt === 'COMPLETED' || isExcludedStatus(ee)) return false;
-        return paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || ['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(exSt);
+        if (exSt === 'COMPLETED' || exSt === 'PASSED' || isExcludedStatus(ee)) return false;
+        return paySt === 'PAID' || ['ACTIVE', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED'].includes(enrSt) || ['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS'].includes(exSt);
       });
 
-      const completedEeList = mergedEe.filter((ee) => String(ee?.examStatus || '').toUpperCase() === 'COMPLETED');
+      const completedEeList = mergedEe.filter((ee) => ['COMPLETED', 'PASSED'].includes(String(ee?.examStatus || '').toUpperCase()) && ee?.result?.passed !== false);
 
       if (mergedEe.length > 0 || statusRes?.success) {
         setExamEnrollments(mergedEe);
@@ -436,11 +437,12 @@ export const CandidateDashboard: React.FC = () => {
       return base ? `${base}__${normalizeLevelKey(lvl)}` : '';
     };
     const isExcluded = (rec: any) => {
+      if (rec?.reEnrollRequired === true || rec?.attemptsRemaining === 0) return true;
       const tokens = [rec?.status, rec?.paymentStatus, rec?.enrollmentStatus, rec?.examStatus]
         .filter(Boolean)
         .map((v) => String(v).toUpperCase());
       return tokens.some((t) =>
-        ['FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
+        ['FAILED', 'EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'PAYMENT_FAILED', 'UNPAID', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'EXHAUSTED', 'REJECTED'].includes(t)
       );
     };
     const compSet = new Set(
@@ -453,19 +455,21 @@ export const CandidateDashboard: React.FC = () => {
       if (k) compSet.add(k);
     });
     examEnrollments.forEach((ee: any) => {
-      if (String(ee?.examStatus || '').toUpperCase() === 'COMPLETED' || isExcluded(ee)) return;
+      const exUp = String(ee?.examStatus || '').toUpperCase();
+      if (exUp === 'COMPLETED' || exUp === 'PASSED' || isExcluded(ee)) return;
       const paySt = String(ee?.paymentStatus || '').toUpperCase();
       const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
-      if (paySt !== 'PAID' && !['ACTIVE', 'ENROLLED'].includes(enrSt)) return;
+      if (paySt !== 'PAID' && !['ACTIVE', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED'].includes(enrSt)) return;
       const sKey = makeScopedKey(ee?.certificationId, ee?.certificationCode, ee?.examLevel || ee?.certificationLevel);
       if (sKey && !compSet.has(sKey)) keys.add(sKey);
     });
     enrs.forEach((e: any) => {
-      if (isExcluded(e) || String(e?.status || '').toLowerCase() === 'completed') return;
+      if (isExcluded(e) || String(e?.status || '').toLowerCase() === 'completed' || String(e?.examStatus || '').toUpperCase() === 'PASSED') return;
       const sKey = makeScopedKey(e?.certificationId, e?.certificationCode, e?.certificationLevel || e?.examLevel || e?.levelName);
       if (sKey && !compSet.has(sKey)) keys.add(sKey);
     });
     upcomingExams.forEach((u: any) => {
+      if (isExcluded(u)) return;
       const sKey = makeScopedKey(u?.certificationId, u?.certificationCode, u?.level || u?.examLevel || u?.certificationLevel);
       if (sKey && !compSet.has(sKey)) keys.add(sKey);
     });
@@ -482,7 +486,7 @@ export const CandidateDashboard: React.FC = () => {
       if (k) keys.add(k);
     });
     examEnrollments.forEach((ee: any) => {
-      if (String(ee?.examStatus || '').toUpperCase() === 'COMPLETED') {
+      if (['COMPLETED', 'PASSED'].includes(String(ee?.examStatus || '').toUpperCase()) && ee?.result?.passed !== false) {
         const k = makeKey(ee.certificationId, ee.certificationCode, ee.examLevel || ee.certificationLevel);
         if (k) keys.add(k);
       }
@@ -492,8 +496,9 @@ export const CandidateDashboard: React.FC = () => {
   const validCertificates = activeCertificates.filter(
     (c: any) => !['revoked', 'rejected'].includes(String(c?.status || 'Issued').toLowerCase())
   );
-  const activeCertsCount = Math.max(upcomingExams.length, activeEnrollmentsCount);
-  const upcomingCount = upcomingExams.length;
+  const eligibleUpcomingExams = upcomingExams.filter((u: any) => !u?.reEnrollRequired && u?.attemptsRemaining !== 0 && !['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(u?.examStatus || '').toUpperCase()));
+  const activeCertsCount = Math.max(eligibleUpcomingExams.length, activeEnrollmentsCount);
+  const upcomingCount = eligibleUpcomingExams.length;
   const completedExamsCount = Math.max(completedExamKeysCount, validCertificates.length);
   const earnedCertsCount = validCertificates.length;
   const reEnrollRequiredItems = examEnrollments.filter((ee: any) => {
@@ -503,7 +508,7 @@ export const CandidateDashboard: React.FC = () => {
     const isCompletedAlready = activeCertificates.some(
       (c: any) => `${c?.certificationId || (c?.certificationCode || '').replace(/®/g, '').trim().toLowerCase()}__${normalizeLevelKey(c?.credentialLevel || c?.certificationLevel)}` === eeKey
     );
-    return !isCompletedAlready && (eSt === 'FAILED_MAX_ATTEMPTS' || enrSt === 'FAILED_MAX_ATTEMPTS');
+    return !isCompletedAlready && (ee?.reEnrollRequired === true || ee?.attemptsRemaining === 0 || ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt) || ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS'].includes(enrSt));
   });
 
   const totalTracked = activeCertsCount + completedExamsCount;
@@ -756,7 +761,7 @@ export const CandidateDashboard: React.FC = () => {
           </div>
         </Link>
 
-        {/* Mobile Re-Enrollment Required Banner for 3/3 Failed Exams */}
+        {/* Mobile Re-Enrollment Required Banner for Failed Exams */}
         {reEnrollRequiredItems.length > 0 && (
           <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
             {reEnrollRequiredItems.map((ee: any) => (
@@ -767,7 +772,7 @@ export const CandidateDashboard: React.FC = () => {
                       {ee.examName || ee.certificationName} ({ee.examLevel || ee.certificationLevel || 'Standard'})
                     </p>
                     <p className="text-[10px] font-bold text-rose-700 mt-0.5">
-                      Previous Attempts: {Number(ee.attemptsCompleted ?? 3)}/{Number(ee.totalAttemptsAllowed ?? 3)} • Result: Failed – Maximum Attempts Reached
+                      Result: Exam Failed • Re-Enrollment Payment Required for Next Attempt
                     </p>
                   </div>
                 </div>
@@ -776,7 +781,7 @@ export const CandidateDashboard: React.FC = () => {
                   className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#F47716] to-[#DC5800] text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Re-Enroll Now</span>
+                  <span>Re-Enroll / Retake Exam</span>
                 </Link>
               </div>
             ))}
@@ -1054,7 +1059,7 @@ export const CandidateDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Desktop Re-Enrollment Required Banner for 3/3 Failed Exams */}
+        {/* Desktop Re-Enrollment Required Banner for Failed Exams */}
         {reEnrollRequiredItems.length > 0 && (
           <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
             {reEnrollRequiredItems.map((ee: any) => (
@@ -1062,14 +1067,14 @@ export const CandidateDashboard: React.FC = () => {
                 <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
-                      Result: Failed – Maximum Attempts Reached
+                      Result: Exam Failed
                     </span>
                     <h4 className="text-sm font-black text-rose-950">
                       {ee.examName || ee.certificationName} • {ee.examLevel || ee.certificationLevel || 'Standard'}
                     </h4>
                   </div>
                   <p className="text-xs font-semibold text-rose-800">
-                    Previous Attempts: {Number(ee.attemptsCompleted ?? 3)}/{Number(ee.totalAttemptsAllowed ?? 3)} — Free attempts exhausted. Re-enroll to unlock 3 new attempts.
+                    Complete the re-enrollment payment to unlock your next examination attempt.
                   </p>
                 </div>
                 <Link
@@ -1077,7 +1082,7 @@ export const CandidateDashboard: React.FC = () => {
                   className="px-5 py-2.5 rounded-xl bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Re-Enroll Now</span>
+                  <span>Re-Enroll / Retake Exam</span>
                 </Link>
               </div>
             ))}
@@ -1309,7 +1314,7 @@ export const CandidateDashboard: React.FC = () => {
                           </span>
                           {(exam?.isReEnrollment || Number(exam?.reEnrollmentCount || 0) > 0) && (
                             <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold border border-purple-200">
-                              Re-Enrolled • Attempts {Number(exam?.attemptsCompleted ?? 0)}/{Number(exam?.totalAttemptsAllowed ?? 3)}
+                              Re-Enrolled • Attempt Ready
                             </span>
                           )}
                         </div>
@@ -1327,23 +1332,13 @@ export const CandidateDashboard: React.FC = () => {
             </div>
 
             <div className="pt-2 border-t border-gray-100 flex items-center gap-2">
-              {upcomingExams.length > 0 && upcomingExams[0]?.isRetake && upcomingExams[0]?.attemptsRemaining !== 0 ? (
-                <Link
-                  to="/portal/exams"
-                  className="flex-1 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-lg shadow-sm transition-all flex items-center justify-center space-x-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Retake Exam</span>
-                </Link>
-              ) : (
-                <Link
-                  to="/portal/exams"
-                  className="w-full py-2.5 bg-slate-50 hover:bg-[#10264B] hover:text-white text-[#10264B] text-xs font-bold rounded-lg border border-gray-200 transition-colors flex items-center justify-center space-x-1"
-                >
-                  <span>{upcomingExams.length > 0 ? 'View Details & Guidelines' : 'Go to My Exams'}</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </Link>
-              )}
+              <Link
+                to="/portal/exams"
+                className="w-full py-2.5 bg-slate-50 hover:bg-[#10264B] hover:text-white text-[#10264B] text-xs font-bold rounded-lg border border-gray-200 transition-colors flex items-center justify-center space-x-1"
+              >
+                <span>{upcomingExams.length > 0 ? 'View Details & Guidelines' : 'Go to My Exams'}</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
           </div>
         </div>

@@ -165,7 +165,13 @@ export const CandidateCertificates: React.FC = () => {
         } catch (_) { return []; }
       })();
 
-      const freshUpcoming = resSched?.success && Array.isArray(resSched.upcoming) ? [...resSched.upcoming] : [...localUpcoming];
+      const rawUpcoming = resSched?.success && Array.isArray(resSched.upcoming) ? [...resSched.upcoming] : [...localUpcoming];
+      const freshUpcoming = rawUpcoming.filter(
+        (u: any) =>
+          !u?.reEnrollRequired &&
+          u?.attemptsRemaining !== 0 &&
+          !['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(u?.examStatus || '').toUpperCase())
+      );
       const upSeen = new Set(
         freshUpcoming.map((u: any) => `${u.certificationId || u.certificationCode}__${normalizeLevelKey(u.level || u.examLevel || u.certificationLevel)}`)
       );
@@ -173,8 +179,17 @@ export const CandidateCertificates: React.FC = () => {
         const paySt = String(ee?.paymentStatus || '').toUpperCase();
         const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
         const exSt = String(ee?.examStatus || '').toUpperCase();
-        if (exSt === 'COMPLETED' || ['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'REFUNDED', 'REVOKED'].includes(paySt)) continue;
-        if (paySt !== 'PAID' && !['ACTIVE', 'ENROLLED'].includes(enrSt)) continue;
+        if (
+          exSt === 'COMPLETED' ||
+          exSt === 'PASSED' ||
+          ee?.reEnrollRequired === true ||
+          ee?.attemptsRemaining === 0 ||
+          ['FAILED', 'EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED', 'PAYMENT_FAILED', 'UNPAID', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'REFUNDED', 'REVOKED'].includes(exSt) ||
+          ['FAILED', 'EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'PAYMENT_FAILED', 'UNPAID', 'PENDING', 'PAYMENT_PENDING', 'CANCELLED', 'REFUNDED', 'REVOKED'].includes(paySt)
+        ) {
+          continue;
+        }
+        if (paySt !== 'PAID' && !['ACTIVE', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED'].includes(enrSt)) continue;
         const lvlName = canonicalLevelName(ee.examLevel || ee.certificationLevel);
         const key = `${ee.certificationId || ee.certificationCode}__${normalizeLevelKey(lvlName)}`;
         if (!upSeen.has(key) && !levelSet.has(key)) {

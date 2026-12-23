@@ -203,9 +203,9 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       mode: 'Online Proctored',
       durationMinutes: examDuration || 90,
       status: 'scheduled',
-      totalAttemptsAllowed: 3,
+      totalAttemptsAllowed: 1,
       attemptsCompleted: 0,
-      attemptsRemaining: 3,
+      attemptsRemaining: 1,
       isRetake: false,
     };
 

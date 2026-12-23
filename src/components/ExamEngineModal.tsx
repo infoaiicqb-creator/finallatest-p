@@ -1328,9 +1328,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                         <span className={`font-black text-right ${result.passed ? 'text-emerald-600' : 'text-rose-600'}`}>
                           {result.passed
                             ? 'Passed • Certificate Available'
-                            : attemptsLeft <= 0
-                              ? 'Failed – Maximum Attempts Reached'
-                              : `Failed (Min ${passingThreshold}% Required)`}
+                            : `Exam Failed (Min ${passingThreshold}% Required)`}
                         </span>
                       </div>
                     </div>
@@ -1346,9 +1344,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   >
                     {result.passed
                       ? 'Congratulations! Your certificate is available.'
-                      : attemptsLeft <= 0
-                        ? 'You have reached the maximum number of attempts. Please re-enroll to continue.'
-                        : 'You have not passed the examination. Your certificate cannot be generated.'}
+                      : 'You have not passed the examination. Your certificate cannot be generated. Please complete re-enrollment payment to attempt again.'}
                   </div>
                 </div>
 
@@ -1446,15 +1442,15 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                 </div>
               </div>
 
-              {/* CENTERED RE-ENROLLMENT CALLOUT WHEN 3 ATTEMPTS ARE EXHAUSTED */}
+              {/* CENTERED RE-ENROLLMENT CALLOUT WHEN EXAM FAILED */}
               {!result.passed && (attemptsLeft <= 0 || result.retakeGranted === false || result.reEnrollRequired) && (
                 <div className="mx-5 sm:mx-6 mb-4 p-4 sm:p-5 rounded-2xl bg-rose-50/90 border border-rose-200 text-center space-y-3">
                   <div className="space-y-1">
                     <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider">
-                      Failed – Maximum Attempts Reached
+                      Exam Failed
                     </span>
                     <p className="text-xs sm:text-sm font-bold text-[#10264B]">
-                      You have reached the maximum number of attempts. Please re-enroll to continue.
+                      You did not pass the examination. Complete the re-enrollment payment to unlock your next exam attempt.
                     </p>
                   </div>
 
@@ -1476,14 +1472,18 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                             const all = Array.isArray(listRes?.certifications) ? listRes.certifications : [];
                             certInfo = all.find((c: any) => c.id === cId || c.code === certCode) || all[0];
                           }
+                          const normL = (v?: string) => String(v || '').toLowerCase();
+                          const matchedLevelCfg = Array.isArray(certInfo?.examLevels)
+                            ? certInfo.examLevels.find((l: any) => normL(l.levelName) === normL(activeLvl))
+                            : null;
                           setReEnrollPaymentData({
                             certificationId: certInfo?.id || cId,
                             certificationName: certName || certInfo?.name || 'AIICQB Certification',
                             certificationCode: certCode || certInfo?.code || '',
                             certificationLevel: activeLvl,
-                            amount: Number(certInfo?.examFee || certInfo?.examFeeINR || 1),
-                            amountUSD: Number(certInfo?.examFeeUSD || 1),
-                            examDuration: Number(sessionData?.durationMinutes || certInfo?.duration || 90),
+                            amount: Number(matchedLevelCfg?.examFee ?? certInfo?.examFee ?? certInfo?.examFeeINR ?? 1),
+                            amountUSD: Number(matchedLevelCfg?.examFeeUSD ?? certInfo?.examFeeUSD ?? 1),
+                            examDuration: Number(matchedLevelCfg?.examDuration || sessionData?.durationMinutes || certInfo?.duration || 90),
                           });
                         } finally {
                           setReEnrollLoading(false);
@@ -1496,7 +1496,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                       ) : (
                         <CreditCard className="w-4 h-4 flex-shrink-0" />
                       )}
-                      <span>Re-Enroll Now</span>
+                      <span>Re-Enroll / Retake Exam</span>
                     </button>
                   </div>
                 </div>

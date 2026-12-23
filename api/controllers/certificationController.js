@@ -4,6 +4,9 @@ import { ensureCandidateCertificates } from '../services/certificateService.js';
 import {
   getCandidateExamEnrollments,
   matchesCandidateEnrollment,
+  isVerifiedPaidEnrollmentRecord,
+  isExamFailedStatus,
+  isExamPassedStatus,
   normalizeLevelKey,
   canonicalLevelName,
   getScopedExamId,
@@ -227,7 +230,8 @@ export async function getCandidateCertificationStatus(req, res) {
     // Hydrate from Firestore and reconcile any pending mobile/UPI payments with Razorpay
     await reconcilePendingPaymentsForCandidate(uid, candidateId, email).catch(() => 0);
 
-    let enrollments = db.find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));
+    // Filter exclusively to verified PAID enrollments (exclude unpaid/pending/failed payment docs)
+    let enrollments = db.find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email) && isVerifiedPaidEnrollmentRecord(e));
 
     // Also check verified successful payments to guarantee candidate access per level
     const successfulPayments = db.find('payments', p =>
@@ -451,29 +455,25 @@ export async function getCandidateCertificationStatus(req, res) {
         return true;
       });
 
-      const totalAttemptsAllowed = Number(enr.totalAttemptsAllowed || matchedSched?.totalAttemptsAllowed || matchedSched?.allowedAttempts || 3);
+      const totalAttemptsAllowed = 1;
       const attemptsCompleted = Math.min(totalAttemptsAllowed, completedAtts.length);
       const attemptsRemaining = Math.max(0, totalAttemptsAllowed - attemptsCompleted);
       const isCompleted =
         String(enr.status || '').toLowerCase() === 'completed' ||
-        String(enr.examStatus || '').toUpperCase() === 'PASSED' ||
-        (String(enr.examStatus || '').toUpperCase() === 'COMPLETED' && !enr.reEnrollRequired) ||
-        (String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' && matchedEe?.result?.passed !== false) ||
+        isExamPassedStatus(enr) ||
+        isExamPassedStatus(matchedEe) ||
         isAlreadyCompletedLevel(enr.certificationId, enr.certificationCode, enrLvl);
       const isExhausted =
         !isCompleted &&
-        (String(enr.status || '').toLowerCase() === 'exhausted' ||
-          String(enr.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
-          String(enr.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
-          String(enr.examStatus || '').toUpperCase() === 'EXHAUSTED' ||
-          String(matchedEe?.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
-          String(matchedEe?.examStatus || '').toUpperCase() === 'EXHAUSTED' ||
+        (isExamFailedStatus(enr) ||
+          isExamFailedStatus(matchedEe) ||
           String(matchedSched?.status || '').toLowerCase() === 'exhausted' ||
+          String(matchedSched?.status || '').toLowerCase() === 'failed' ||
           attemptsRemaining === 0);
 
       const previousAttemptCount = Number(
         enr.previousAttemptCount ??
-          (isExhausted ? totalAttemptsAllowed : Math.max(0, allLevelCompletedAtts.length - completedAtts.length))
+          (isExhausted ? Math.max(1, allLevelCompletedAtts.length) : Math.max(0, allLevelCompletedAtts.length - completedAtts.length))
       );
 
       return {
@@ -487,38 +487,35 @@ export async function getCandidateCertificationStatus(req, res) {
         reEnrollmentCount: Number(enr.reEnrollmentCount || matchedEe?.reEnrollmentCount || 0),
         isReEnrollment: Boolean(enr.isReEnrollment || matchedEe?.isReEnrollment || Number(enr.reEnrollmentCount || 0) > 0),
         previousAttemptCount,
-        previousExamResults: enr.previousExamResults || (previousAttemptCount > 0 ? 'Failed' : null),
+        previousExamResults: enr.previousExamResults || (previousAttemptCount > 0 ? 'Exam Failed' : null),
         totalAttemptsAllowed,
         attemptsCompleted,
         attemptsRemaining,
-        isRetake: !isCompleted && attemptsCompleted > 0 && attemptsRemaining > 0,
-        retakeEligible: !isCompleted && attemptsRemaining > 0,
+        isRetake: false,
+        retakeEligible: false,
         isExhausted,
         reEnrollRequired: isExhausted,
       };
     });
 
-    // Active paid enrollments with remaining attempts stay enrolled (never ask for payment again till all attempts used)
+    // Active paid enrollments with unused attempt stay enrolled (failed exams require Re-Enrollment payment)
     const activeEnrollments = enrichedEnrollments.filter(
-      e =>
-        !e.isExhausted &&
-        (!e.status || ['enrolled', 'in-progress', 'paid', 'active', 'success'].includes(String(e.status).toLowerCase()))
+      e => !e.isExhausted && isVerifiedPaidEnrollmentRecord(e)
     );
 
     const activeSchedules = schedules.filter(
-      s =>
-        String(s.status || '').toLowerCase() !== 'exhausted' &&
-        String(s.examStatus || '').toUpperCase() !== 'FAILED_MAX_ATTEMPTS' &&
-        s.attemptsRemaining !== 0
+      s => !isExamFailedStatus(s) && s.attemptsRemaining !== 0
     );
 
     const reEnrollNeededExamIds = Array.from(
-      new Set(
-        enrichedEnrollments
+      new Set([
+        ...enrichedEnrollments
           .filter(e => e.isExhausted)
-          .map(e => e.examId || getScopedExamId(e.certificationId, recLevelKey(e)))
-          .filter(id => Boolean(id) && !completedExamIds.includes(id))
-      )
+          .map(e => e.examId || getScopedExamId(e.certificationId, recLevelKey(e))),
+        ...examEnrollments
+          .filter(e => isExamFailedStatus(e))
+          .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
+      ].filter(id => Boolean(id) && !completedExamIds.includes(id)))
     );
 
     const enrolledExamIds = Array.from(new Set([
@@ -526,27 +523,26 @@ export async function getCandidateCertificationStatus(req, res) {
       ...activeSchedules.map(s => getScopedExamId(s.certificationId, recLevelKey(s))),
       ...examEnrollments
         .filter(e => {
-          const paySt = String(e.paymentStatus || '').toUpperCase();
-          const enrSt = String(e.enrollmentStatus || '').toUpperCase();
-          const exSt = String(e.examStatus || '').toUpperCase();
-          if (['COMPLETED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED', 'PAYMENT_FAILED', 'CANCELLED'].includes(exSt)) return false;
-          if (enrSt === 'FAILED_MAX_ATTEMPTS' || e.attemptsRemaining === 0) return false;
-          return paySt === 'PAID' || ['ACTIVE', 'ENROLLED'].includes(enrSt) || exSt === 'IN_PROGRESS';
+          if (!isVerifiedPaidEnrollmentRecord(e)) return false;
+          if (isExamPassedStatus(e) || isExamFailedStatus(e) || e.attemptsRemaining === 0) return false;
+          return true;
         })
         .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel)),
     ])).filter(id => Boolean(id) && !completedExamIds.includes(id) && !reEnrollNeededExamIds.includes(id));
 
+    // Pending & failed payments come strictly from the payments collection (never from enrollments)
+    const candidatePayments = db.find('payments', p => matchesCandidateEnrollment(p, uid, candidateId, email));
     const pendingExamIds = Array.from(new Set(
-      examEnrollments
-        .filter(e => String(e.examStatus || '').toUpperCase() === 'PAYMENT_PENDING')
-        .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel))
+      candidatePayments
+        .filter(p => String(p.paymentStatus || p.payment_status || '').toLowerCase() === 'pending')
+        .map(p => p.examId || getScopedExamId(p.certificationId, p.certificationLevel || p.levelName || 'Professional Level'))
         .filter(id => Boolean(id) && !enrolledExamIds.includes(id) && !completedExamIds.includes(id))
     ));
 
     const failedExamIds = Array.from(new Set(
-      examEnrollments
-        .filter(e => String(e.examStatus || '').toUpperCase() === 'PAYMENT_FAILED')
-        .map(e => e.examId || getScopedExamId(e.certificationId, e.examLevel))
+      candidatePayments
+        .filter(p => ['failed', 'unpaid'].includes(String(p.paymentStatus || p.payment_status || '').toLowerCase()))
+        .map(p => p.examId || getScopedExamId(p.certificationId, p.certificationLevel || p.levelName || 'Professional Level'))
         .filter(id => Boolean(id) && !enrolledExamIds.includes(id) && !completedExamIds.includes(id) && !pendingExamIds.includes(id))
     ));
 

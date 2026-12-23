@@ -366,19 +366,20 @@ export const CandidateCertifications: React.FC = () => {
 
       const isExhaustedMax =
         !Boolean(matchedCertificate) &&
-        (String(matchedEe?.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
-          String(matchedEe?.examStatus || '').toUpperCase() === 'EXHAUSTED' ||
-          String(matchedEe?.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
-          String(matchedEnrollment?.status || '').toLowerCase() === 'exhausted' ||
-          String(matchedEnrollment?.examStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
+        (['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
+          ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS'].includes(String(matchedEe?.enrollmentStatus || '').toUpperCase()) ||
+          ['exhausted', 'exam_failed'].includes(String(matchedEnrollment?.status || '').toLowerCase()) ||
+          ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS'].includes(String(matchedEnrollment?.examStatus || '').toUpperCase()) ||
           Boolean(matchedEnrollment?.isExhausted) ||
           Boolean(matchedEnrollment?.reEnrollRequired) ||
+          Boolean(matchedEe?.reEnrollRequired) ||
           (matchedEe?.attemptsRemaining === 0 && Number(matchedEe?.attemptsCompleted || 0) > 0) ||
           (matchedEnrollment?.attemptsRemaining === 0 && Number(matchedEnrollment?.attemptsCompleted || 0) > 0));
 
       const completed =
         Boolean(matchedCertificate) ||
-        (String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' && matchedEe?.result?.passed !== false) ||
+        (String(matchedEe?.examStatus || '').toUpperCase() === 'PASSED' ||
+          (String(matchedEe?.examStatus || '').toUpperCase() === 'COMPLETED' && matchedEe?.result?.passed !== false)) ||
         String(matchedEnrollment?.status || '').toLowerCase() === 'completed' ||
         String(matchedEnrollment?.examStatus || '').toUpperCase() === 'PASSED' ||
         completedCertIds.some((id) => id === examId || normalize(id) === normalize(examCode));
@@ -386,24 +387,24 @@ export const CandidateCertifications: React.FC = () => {
       const enrolled =
         !completed &&
         !isExhaustedMax &&
-        (['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
-          ['ACTIVE', 'ENROLLED'].includes(String(matchedEe?.enrollmentStatus || '').toUpperCase()) ||
-          ['PAID', 'ENROLLED'].includes(String(matchedEe?.paymentStatus || '').toUpperCase()) ||
-          (['paid', 'enrolled', 'active', 'in-progress', 'success'].includes(String(matchedEnrollment?.status || '').toLowerCase()) &&
+        (['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
+          ['ACTIVE', 'ENROLLED', 'PAID', 'RE-ENROLLED', 'RE_ENROLLED'].includes(String(matchedEe?.enrollmentStatus || '').toUpperCase()) ||
+          ['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED'].includes(String(matchedEe?.paymentStatus || '').toUpperCase()) ||
+          (['paid', 'enrolled', 'active', 're-enrolled', 'in-progress', 'success'].includes(String(matchedEnrollment?.status || '').toLowerCase()) &&
             !matchedEnrollment?.isExhausted) ||
           enrolledCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
 
       const pendingPayment =
         !completed &&
         !enrolled &&
-        (String(matchedEe?.examStatus || '').toUpperCase() === 'PAYMENT_PENDING' ||
+        (['PAYMENT_PENDING', 'PENDING'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
           pendingCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
 
       const failedPayment =
         !completed &&
         !enrolled &&
         !pendingPayment &&
-        (String(matchedEe?.examStatus || '').toUpperCase() === 'PAYMENT_FAILED' ||
+        (['PAYMENT_FAILED', 'FAILED', 'UNPAID'].includes(String(matchedEe?.examStatus || '').toUpperCase()) ||
           failedCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
 
       const feeINR = enrolled
@@ -774,12 +775,12 @@ export const CandidateCertifications: React.FC = () => {
               <div className="flex-1 min-w-0">
                 <p className="text-[11.5px] font-black text-rose-900">
                   {isReEnrollFocusActive
-                    ? 'Maximum Exam Attempts Reached (3/3) – Re-Enrollment Required'
+                    ? 'Exam Failed – Re-Enrollment Payment Required'
                     : `${exhaustedReEnrollItems.length} Failed Examination Eligible for Re-Enrollment`}
                 </p>
                 <p className="text-[10.5px] text-rose-700 leading-snug mt-0.5">
                   {isReEnrollFocusActive
-                    ? 'Showing only the specific failed examination requiring re-enrollment. Complete payment to unlock 3 fresh attempts.'
+                    ? 'Showing only the specific failed examination requiring re-enrollment. Complete payment to unlock your next exam attempt.'
                     : 'Browsing all available certifications.'}
                 </p>
               </div>
@@ -858,17 +859,16 @@ export const CandidateCertifications: React.FC = () => {
                 examEnrollment,
               } = item;
               const rawExamStatus = (examEnrollment?.examStatus || enrollment?.examStatus || 'NOT_STARTED').toUpperCase();
-              const enrAttemptsRemaining = Number(enrollment?.attemptsRemaining ?? 3);
-              const enrTotalAttempts = Number(enrollment?.totalAttemptsAllowed ?? 3);
-              const isRetakeReady = enrolled && (rawExamStatus === 'FAILED' || Boolean(enrollment?.isRetake)) && enrAttemptsRemaining > 0;
+              const isReEnrolledFlag = Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || rawExamStatus === 'RE-ENROLLED');
+              const isRetakeReady = false;
               const examStatusLabel =
                 rawExamStatus === 'COMPLETED' || rawExamStatus === 'PASSED'
-                  ? 'COMPLETED'
+                  ? 'Passed'
                   : rawExamStatus === 'IN_PROGRESS'
                     ? 'IN_PROGRESS'
-                    : isRetakeReady
-                      ? `Retake (${enrAttemptsRemaining}/${enrTotalAttempts})`
-                      : 'ENROLLED';
+                    : isReEnrolledFlag
+                      ? 'Re-Enrolled'
+                      : 'Enrolled';
               const isExpert = displayLevelKey === 'expert';
               const isFoundation = displayLevelKey === 'foundation';
               const waveFill = isExpert ? '#EDE5FF' : isFoundation ? '#E3EFFF' : '#FFEDD9';
@@ -893,11 +893,9 @@ export const CandidateCertifications: React.FC = () => {
                 : enrolled
                   ? rawExamStatus === 'IN_PROGRESS'
                     ? 'Resume Test'
-                    : isRetakeReady
-                      ? `Retake (${enrAttemptsRemaining} Left)`
-                      : 'Start Test'
+                    : 'Start Test'
                   : isExhaustedMax
-                    ? 'Re-Enroll Now'
+                    ? 'Re-Enroll / Retake'
                     : failedPayment
                       ? 'Retry Payment'
                       : pendingPayment
@@ -995,19 +993,17 @@ export const CandidateCertifications: React.FC = () => {
                       {enrolled && (
                         <>
                           <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0)
-                              ? 'Re-Enrollment Payment: Successful'
-                              : 'Paid'}
+                            {isReEnrolledFlag ? 'Re-Enrollment Payment: Paid' : 'Payment: Paid'}
                           </span>
                           <span className="px-2 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                            Enrollment Status: Active
+                            Enrollment Status: {isReEnrolledFlag ? 'Re-Enrolled' : 'Paid'}
                           </span>
                           <span className="px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                            New Attempts: {Number(enrollment?.attemptsCompleted ?? examEnrollment?.attemptsCompleted ?? 0)}/{enrTotalAttempts}
+                            {isReEnrolledFlag ? 'Next Attempt: Ready' : `Exam: ${examStatusLabel}`}
                           </span>
-                          {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0) && (
+                          {isReEnrolledFlag && (
                             <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                              Previous Attempts: {Number(enrollment?.previousAttemptCount ?? examEnrollment?.previousAttemptCount ?? 3)}/3 – Failed
+                              Prev Attempt: Exam Failed
                             </span>
                           )}
                         </>
@@ -1016,15 +1012,15 @@ export const CandidateCertifications: React.FC = () => {
                         <div className="w-full p-2 rounded-xl bg-rose-50/90 border border-rose-200 space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-1">
                             <span className="font-extrabold text-rose-800">
-                              Previous Attempts: {Number(examEnrollment?.attemptsCompleted ?? enrollment?.attemptsCompleted ?? 3)}/{enrTotalAttempts}
+                              Previous Attempt: Failed (Payment Required to Retake)
                             </span>
                             <span className="px-2 py-0.5 rounded-full font-extrabold bg-rose-600 text-white text-[9.5px]">
-                              Result: Failed – Maximum Attempts Reached
+                              Result: Exam Failed
                             </span>
                           </div>
-                          {examEnrollment?.lastReEnrollmentPaymentStatus && ['failed', 'cancelled', 'pending'].includes(String(examEnrollment.lastReEnrollmentPaymentStatus).toLowerCase()) && (
+                          {examEnrollment?.lastReEnrollmentPaymentStatus && ['failed', 'unpaid', 'cancelled', 'pending'].includes(String(examEnrollment.lastReEnrollmentPaymentStatus).toLowerCase()) && (
                             <p className="text-[9.5px] font-bold text-amber-800">
-                              Last re-enrollment payment: {String(examEnrollment.lastReEnrollmentPaymentStatus).toUpperCase()}. Please complete payment to unlock.
+                              Last re-enrollment payment: {String(examEnrollment.lastReEnrollmentPaymentStatus)}. Complete payment verification to unlock.
                             </p>
                           )}
                         </div>
@@ -1271,12 +1267,12 @@ export const CandidateCertifications: React.FC = () => {
             <div>
               <p className="text-sm font-black text-rose-950">
                 {isReEnrollFocusActive
-                  ? 'Maximum Attempts Reached (3/3) – Re-Enrollment Required'
+                  ? 'Exam Failed – Re-Enrollment Payment Required'
                   : `${exhaustedReEnrollItems.length} Failed Examination Eligible for Re-Enrollment`}
               </p>
               <p className="text-xs text-rose-700 mt-0.5">
                 {isReEnrollFocusActive
-                  ? 'Showing only the specific failed examination below. Complete Razorpay payment to move it back to Enrolled Certifications with 0/3 fresh attempts.'
+                  ? 'Showing only the specific failed examination below. Complete Razorpay payment to move it back to Enrolled Certifications and unlock your next attempt.'
                   : 'Currently browsing the full Available Certifications catalog.'}
               </p>
             </div>
@@ -1360,17 +1356,16 @@ export const CandidateCertifications: React.FC = () => {
             } = item;
             const displayDurationText = `${durationMinutes} Minutes`;
             const rawExamStatus = (examEnrollment?.examStatus || enrollment?.examStatus || 'NOT_STARTED').toUpperCase();
-            const enrAttemptsRemaining = Number(enrollment?.attemptsRemaining ?? 3);
-            const enrTotalAttempts = Number(enrollment?.totalAttemptsAllowed ?? 3);
-            const isRetakeReady = enrolled && (rawExamStatus === 'FAILED' || Boolean(enrollment?.isRetake)) && enrAttemptsRemaining > 0;
+            const isReEnrolledFlag = Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || rawExamStatus === 'RE-ENROLLED');
+            const isRetakeReady = false;
             const examStatusLabel =
               rawExamStatus === 'COMPLETED' || rawExamStatus === 'PASSED'
-                ? 'COMPLETED'
+                ? 'Passed'
                 : rawExamStatus === 'IN_PROGRESS'
                   ? 'IN_PROGRESS'
-                  : isRetakeReady
-                    ? `Retake Free (${enrAttemptsRemaining}/${enrTotalAttempts} Left)`
-                    : 'ENROLLED';
+                  : isReEnrolledFlag
+                    ? 'Re-Enrolled'
+                    : 'Enrolled';
 
             return (
               <div
@@ -1417,48 +1412,44 @@ export const CandidateCertifications: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Enrolled Status Pills: Payment Paid | Enrollment Active | Re-Enrollment Summary */}
+                    {/* Enrolled Status Pills: Payment Paid | Enrollment Status | Re-Enrollment Summary */}
                     {enrolled && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>
-                            {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0)
-                              ? 'Re-Enrollment Payment: Successful'
-                              : 'Payment: Paid'}
+                            {isReEnrolledFlag ? 'Re-Enrollment Payment: Paid' : 'Payment: Paid'}
                           </span>
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                          <span>Enrollment Status: Active</span>
+                          <span>Enrollment Status: {isReEnrolledFlag ? 'Re-Enrolled' : 'Paid'}</span>
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">
                           <span>
-                            {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0)
-                              ? `New Attempts: ${Number(enrollment?.attemptsCompleted ?? examEnrollment?.attemptsCompleted ?? 0)}/${enrTotalAttempts}`
-                              : `Exam: ${examStatusLabel}`}
+                            {isReEnrolledFlag ? 'Next Attempt: Ready' : `Exam: ${examStatusLabel}`}
                           </span>
                         </span>
-                        {Boolean(enrollment?.isReEnrollment || examEnrollment?.isReEnrollment || Number(examEnrollment?.reEnrollmentCount || enrollment?.reEnrollmentCount || 0) > 0) && (
+                        {isReEnrolledFlag && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">
                             <RotateCcw className="w-3 h-3 text-slate-500" />
-                            <span>Previous Attempts: {Number(enrollment?.previousAttemptCount ?? examEnrollment?.previousAttemptCount ?? 3)}/3 – Failed</span>
+                            <span>Prev Attempt: Exam Failed</span>
                           </span>
                         )}
                       </div>
                     )}
 
-                    {/* Exhausted 3/3 Re-Enrollment Status Block */}
+                    {/* Failed Exam Re-Enrollment Status Block */}
                     {isExhaustedMax && (
                       <div className="p-2.5 rounded-xl bg-rose-50/90 border border-rose-200 flex flex-wrap items-center gap-2 text-[11px]">
                         <span className="font-extrabold text-rose-900">
-                          Previous Attempts: {Number(examEnrollment?.attemptsCompleted ?? enrollment?.attemptsCompleted ?? 3)}/{enrTotalAttempts}
+                          Re-Enrollment Payment Required for Next Attempt
                         </span>
                         <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-rose-600 text-white text-[10px]">
-                          Result: Failed – Maximum Attempts Reached
+                          Result: Exam Failed
                         </span>
-                        {examEnrollment?.lastReEnrollmentPaymentStatus && ['failed', 'cancelled', 'pending'].includes(String(examEnrollment.lastReEnrollmentPaymentStatus).toLowerCase()) && (
+                        {examEnrollment?.lastReEnrollmentPaymentStatus && ['failed', 'unpaid', 'cancelled', 'pending'].includes(String(examEnrollment.lastReEnrollmentPaymentStatus).toLowerCase()) && (
                           <span className="text-[10.5px] font-bold text-amber-800">
-                            Last Re-Enrollment Payment: {String(examEnrollment.lastReEnrollmentPaymentStatus).toUpperCase()}
+                            Last Re-Enrollment Payment: {String(examEnrollment.lastReEnrollmentPaymentStatus)}
                           </span>
                         )}
                       </div>
@@ -1593,11 +1584,7 @@ export const CandidateCertifications: React.FC = () => {
                       >
                         <CalendarCheck className={`w-3.5 h-3.5 ${isRetakeReady || rawExamStatus === 'IN_PROGRESS' ? 'text-white' : 'text-[#F47716]'}`} />
                         <span>
-                          {rawExamStatus === 'IN_PROGRESS'
-                            ? 'Resume Test >'
-                            : isRetakeReady
-                              ? `Retake Exam (${enrAttemptsRemaining} Left) >`
-                              : 'Start Test >'}
+                          {rawExamStatus === 'IN_PROGRESS' ? 'Resume Test >' : 'Start Test >'}
                         </span>
                       </button>
                     ) : (
@@ -1623,7 +1610,7 @@ export const CandidateCertifications: React.FC = () => {
                         className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl sm:rounded-lg shadow-sm transition-all flex items-center justify-center whitespace-nowrap cursor-pointer"
                       >
                         {isExhaustedMax
-                          ? 'Re-Enroll Now'
+                          ? 'Re-Enroll / Retake Exam'
                           : failedPayment
                             ? 'Retry Payment >'
                             : pendingPayment

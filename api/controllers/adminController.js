@@ -10,7 +10,12 @@ import {
   deleteDocFromFirestore,
 } from '../config/firebase.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
-import { matchesCandidateEnrollment } from '../services/examEnrollmentService.js';
+import {
+  matchesCandidateEnrollment,
+  isVerifiedPaidEnrollmentRecord,
+  isExamFailedStatus,
+  isExamPassedStatus,
+} from '../services/examEnrollmentService.js';
 
 export async function getDashboardStats(req, res) {
   try {
@@ -137,11 +142,11 @@ export async function getDashboardStats(req, res) {
     const validAttempts = filteredAttempts.filter(isCandidateRecord);
     const validResults = filteredResults.filter(isCandidateRecord);
     const validCertificates = filteredCertificates.filter(isCandidateRecord);
-    const validEnrollments = enrollments.filter(isCandidateRecord);
+    const validEnrollments = enrollments.filter(e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && !e.supersededByEnrollmentId);
 
     // 1. Candidate & Payment conversion (100% REAL & DYNAMIC from candidates collection)
     const successfulPayments = filteredPayments.filter(
-      p => p.paymentStatus === 'success' || p.status === 'Successful'
+      p => p.paymentStatus === 'success' || p.payment_status === 'successful' || String(p.paymentStatus || p.status || '').toLowerCase() === 'paid'
     );
     const paidCandidateIds = new Set(
       successfulPayments
@@ -159,17 +164,19 @@ export async function getDashboardStats(req, res) {
       p => p.paymentStatus === 'pending' || p.payment_status === 'pending' || p.status === 'Pending'
     ).length;
     const failedPaymentsCount = filteredPayments.filter(
-      p => p.paymentStatus === 'failed' || p.payment_status === 'failed' || p.status === 'Failed'
+      p => ['failed', 'unpaid'].includes(String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase())
     ).length;
     const successfulPaymentsCount = successfulPayments.length;
-    const totalRegistrationsCount = examRegistrations.filter(isCandidateRecord).length;
+    const totalRegistrationsCount = examRegistrations.filter(r => isCandidateRecord(r) && isVerifiedPaidEnrollmentRecord(r)).length;
     const activeEnrollmentsList = examEnrollments.filter(
-      e => isCandidateRecord(e) && String(e.paymentStatus || '').toUpperCase() === 'PAID' && ['ACTIVE', 'ENROLLED'].includes(String(e.enrollmentStatus || '').toUpperCase())
+      e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && !isExamFailedStatus(e) && !isExamPassedStatus(e)
     );
-    const activeEnrollmentsCount = activeEnrollmentsList.length > 0 ? activeEnrollmentsList.length : validEnrollments.length;
+    const activeEnrollmentsCount = activeEnrollmentsList.length > 0
+      ? activeEnrollmentsList.length
+      : validEnrollments.filter(e => !isExamFailedStatus(e) && !isExamPassedStatus(e)).length;
     const upcomingExamsCount = examSchedules.filter(
-      s => isCandidateRecord(s) && s.status !== 'completed'
-    ).length || activeEnrollmentsList.filter(e => !['COMPLETED', 'PASSED'].includes(String(e.examStatus || '').toUpperCase())).length;
+      s => isCandidateRecord(s) && s.status !== 'completed' && !isExamFailedStatus(s) && isVerifiedPaidEnrollmentRecord(s)
+    ).length || activeEnrollmentsList.length;
 
     const paymentConversion = totalCandidates > 0 ? Math.min(100, Math.round((totalPaidCandidates / totalCandidates) * 100)) : 0;
 
@@ -443,9 +450,9 @@ export async function getCandidates(req, res) {
       const failedAttempts = Math.max(0, totalAttempts - passedAttempts);
 
       const maxAttemptsReached =
-        candSchedules.some(s => s.status === 'exhausted' || Number(s.attemptsRemaining) === 0 || s.reEnrollRequired === true) ||
-        candEnrollments.some(e => String(e.status || '').toLowerCase() === 'exhausted' || String(e.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS') ||
-        candEe.some(ee => ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(String(ee.examStatus || '').toUpperCase()));
+        candSchedules.some(s => isExamFailedStatus(s) || Number(s.attemptsRemaining) === 0 || s.reEnrollRequired === true) ||
+        candEnrollments.some(e => !e.supersededByEnrollmentId && isExamFailedStatus(e)) ||
+        candEe.some(ee => isExamFailedStatus(ee));
 
       const reEnrollmentCount = Math.max(
         0,
@@ -455,13 +462,13 @@ export async function getCandidates(req, res) {
       );
 
       const reEnrollEnrollments = candEnrollments.filter(
-        e => e.isReEnrollment || Number(e.reEnrollmentCount || 0) > 0 || Number(e.attemptCycle || 1) > 1
+        e => isVerifiedPaidEnrollmentRecord(e) && (e.isReEnrollment || Number(e.reEnrollmentCount || 0) > 0 || Number(e.attemptCycle || 1) > 1)
       );
       const activeReEnrollmentsCount = reEnrollEnrollments.filter(
-        e => !['completed', 'exhausted'].includes(String(e.status || '').toLowerCase()) && !e.supersededByEnrollmentId
+        e => !isExamPassedStatus(e) && !isExamFailedStatus(e) && !e.supersededByEnrollmentId
       ).length;
       const completedReEnrollmentsCount = reEnrollEnrollments.filter(
-        e => String(e.status || '').toLowerCase() === 'completed' || String(e.examStatus || '').toUpperCase() === 'PASSED'
+        e => isExamPassedStatus(e)
       ).length;
       const reEnrollmentPayments = candPayments.filter(p => p.isReEnrollment);
       const latestReEnrollPayment = reEnrollmentPayments[reEnrollmentPayments.length - 1] || null;
@@ -469,37 +476,39 @@ export async function getCandidates(req, res) {
 
       let reEnrollmentStatus = 'Not Required';
       if (maxAttemptsReached) {
-        reEnrollmentStatus = 'Re-Enrollment Required';
+        reEnrollmentStatus = 'Exam Failed • Re-Enroll Required';
       } else if (reEnrollmentCount > 0) {
-        reEnrollmentStatus = completedReEnrollmentsCount > 0 ? `Re-Enrolled • Passed (Cycle ${reEnrollmentCount + 1})` : `Re-Enrolled • Active (Cycle ${reEnrollmentCount + 1})`;
+        reEnrollmentStatus = completedReEnrollmentsCount > 0 ? `Re-Enrolled • Passed (Cycle ${reEnrollmentCount + 1})` : `Re-Enrolled (Cycle ${reEnrollmentCount + 1})`;
       }
 
       const paidPayments = candPayments.filter(p => {
         const ps = String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
         return ps === 'success' || ps === 'successful' || ps === 'paid' || ps === 'captured';
       });
-      const pendingPayments = candPayments.filter(p => String(p.paymentStatus || p.status || '').toLowerCase() === 'pending');
-      const failedPayments = candPayments.filter(p => String(p.paymentStatus || p.status || '').toLowerCase() === 'failed');
+      const pendingPayments = candPayments.filter(p => String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase() === 'pending');
+      const failedPayments = candPayments.filter(p => String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase() === 'failed');
+      const unpaidPayments = candPayments.filter(p => String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase() === 'unpaid');
 
-      let paymentStatusSummary = 'No Payments';
+      let paymentStatusSummary = 'Unpaid';
       if (paidPayments.length > 0) paymentStatusSummary = `Paid (${paidPayments.length})`;
       else if (pendingPayments.length > 0) paymentStatusSummary = `Pending (${pendingPayments.length})`;
       else if (failedPayments.length > 0) paymentStatusSummary = `Failed (${failedPayments.length})`;
+      else if (unpaidPayments.length > 0) paymentStatusSummary = `Unpaid (${unpaidPayments.length})`;
 
-      const activeEnrollments = candEe.length > 0
-        ? candEe.filter(ee => ['ACTIVE', 'ENROLLED', 'PAID', 'IN_PROGRESS', 'COMPLETED'].includes(String(ee.enrollmentStatus || ee.examStatus || '').toUpperCase()))
-        : candEnrollments.filter(e => ['paid', 'enrolled', 'active', 'in-progress', 'completed'].includes(String(e.status || '').toLowerCase()));
+      const verifiedPaidEe = candEe.filter(ee => isVerifiedPaidEnrollmentRecord(ee));
+      const verifiedPaidEnr = candEnrollments.filter(e => !e.supersededByEnrollmentId && isVerifiedPaidEnrollmentRecord(e));
+      const activeEnrollments = verifiedPaidEe.length > 0
+        ? verifiedPaidEe
+        : verifiedPaidEnr;
 
       const hasPassedAny = passedAttempts > 0 || candResults.some(r => r.passed === true);
-      let certificateEligibility = 'Not Enrolled';
+      let certificateEligibility = 'Unpaid';
       if (candCerts.length > 0) {
         certificateEligibility = `Issued (${candCerts.length})`;
       } else if (hasPassedAny) {
         certificateEligibility = 'Eligible';
-      } else if (maxAttemptsReached) {
-        certificateEligibility = 'Blocked (Max Attempts)';
-      } else if (failedAttempts > 0) {
-        certificateEligibility = 'Blocked (Failed)';
+      } else if (maxAttemptsReached || failedAttempts > 0) {
+        certificateEligibility = 'Blocked (Exam Failed)';
       } else if (activeEnrollments.length > 0) {
         certificateEligibility = 'In Progress';
       }
@@ -897,9 +906,10 @@ export async function getCandidateDetails(req, res) {
     const user = db.findOne('users', u => u.uid === candidate.uid || (u.email && candidate.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
     const belongs = (rec) => matchesCandidateEnrollment(rec, candidate.uid || user?.uid, candidate.candidateId, candidate.email);
 
-    const enrollments = (db.getCollection('enrollments') || []).filter(belongs);
-    const examEnrollments = (db.getCollection('examEnrollments') || []).filter(belongs);
-    const examSchedules = (db.getCollection('examSchedules') || []).filter(belongs);
+    // Never expose unpaid/pending/failed payment docs inside Enrollment History or Enrollments
+    const enrollments = (db.getCollection('enrollments') || []).filter(r => belongs(r) && isVerifiedPaidEnrollmentRecord(r));
+    const examEnrollments = (db.getCollection('examEnrollments') || []).filter(r => belongs(r) && isVerifiedPaidEnrollmentRecord(r));
+    const examSchedules = (db.getCollection('examSchedules') || []).filter(r => belongs(r) && isVerifiedPaidEnrollmentRecord(r));
     const payments = (db.getCollection('payments') || []).filter(belongs);
     const invoices = (db.getCollection('invoices') || []).filter(belongs);
     const examAttempts = (db.getCollection('examAttempts') || []).filter(belongs);

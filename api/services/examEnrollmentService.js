@@ -7,17 +7,93 @@ import {
 } from '../config/firebase.js';
 
 export const EXAM_STATUS_RANK = {
+  UNPAID: 0,
   NOT_PURCHASED: 0,
   PAYMENT_FAILED: 0,
   FAILED: 0,
+  PENDING: 1,
   PAYMENT_PENDING: 1,
   PAID: 2,
+  'EXAM FAILED': 2,
+  EXAM_FAILED: 2,
   FAILED_MAX_ATTEMPTS: 2,
   EXHAUSTED: 2,
   ENROLLED: 3,
+  'RE-ENROLLED': 3,
+  RE_ENROLLED: 3,
   IN_PROGRESS: 4,
+  PASSED: 5,
   COMPLETED: 5,
 };
+
+export function isVerifiedPaidEnrollmentRecord(rec) {
+  if (!rec) return false;
+  if (rec.supersededByEnrollmentId) return false;
+
+  const payTokens = [rec.paymentStatus, rec.payment_status]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toUpperCase());
+  const stTokens = [rec.status, rec.enrollmentStatus, rec.examStatus]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toUpperCase());
+
+  if (
+    payTokens.some((t) =>
+      ['UNPAID', 'PENDING', 'PAYMENT_PENDING', 'FAILED', 'PAYMENT_FAILED', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'NOT_PURCHASED', 'REJECTED'].includes(t)
+    )
+  ) {
+    return false;
+  }
+
+  if (
+    stTokens.some((t) =>
+      ['UNPAID', 'NOT_ENROLLED', 'NOT_PURCHASED', 'PENDING', 'PAYMENT_PENDING', 'PAYMENT_FAILED', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED', 'REJECTED'].includes(t)
+    )
+  ) {
+    return false;
+  }
+
+  // Payment itself failed or pending before enrollment was ever activated
+  if (
+    stTokens.includes('FAILED') &&
+    !payTokens.some((t) => ['PAID', 'SUCCESS', 'SUCCESSFUL', 'CAPTURED'].includes(t))
+  ) {
+    return false;
+  }
+
+  if (payTokens.some((t) => ['PAID', 'SUCCESS', 'SUCCESSFUL', 'CAPTURED'].includes(t))) {
+    return true;
+  }
+
+  return stTokens.some((t) =>
+    ['PAID', 'ACTIVE', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS', 'IN-PROGRESS', 'PASSED', 'COMPLETED', 'EXAM FAILED', 'EXAM_FAILED', 'EXAM_FAILED_REENROLL', 'EXHAUSTED', 'FAILED_MAX_ATTEMPTS'].includes(t)
+  );
+}
+
+export function isExamFailedStatus(rec) {
+  if (!rec) return false;
+  if (rec.reEnrollRequired === true || rec.isExhausted === true) return true;
+  if (rec.attemptsRemaining !== undefined && rec.attemptsRemaining !== null && Number(rec.attemptsRemaining) === 0 && !rec.passed && String(rec.examStatus || '').toUpperCase() !== 'PASSED' && String(rec.examStatus || '').toUpperCase() !== 'COMPLETED') {
+    return true;
+  }
+  const ex = String(rec.examStatus || '').trim().toUpperCase();
+  const enr = String(rec.enrollmentStatus || '').trim().toUpperCase();
+  const st = String(rec.status || '').trim().toUpperCase();
+  return [ex, enr, st].some((t) =>
+    ['EXAM FAILED', 'EXAM_FAILED', 'EXAM_FAILED_REENROLL', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED', 'FAILED – MAXIMUM ATTEMPTS REACHED', 'RE_ENROLL_REQUIRED'].includes(t)
+  );
+}
+
+export function isExamPassedStatus(rec) {
+  if (!rec) return false;
+  const ex = String(rec.examStatus || '').trim().toUpperCase();
+  const st = String(rec.status || '').trim().toUpperCase();
+  if (rec.passed === true || rec.result?.passed === true) return true;
+  if (ex === 'PASSED') return true;
+  if (st === 'COMPLETED' && rec.passed !== false && rec.result?.passed !== false && !rec.reEnrollRequired) return true;
+  if (ex === 'COMPLETED' && rec.result?.passed !== false && !rec.reEnrollRequired) return true;
+  return false;
+}
 
 const normVal = (v) => (v || '').toString().replace(/®/g, '').trim().toLowerCase();
 
@@ -134,43 +210,59 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
   // Never downgrade a captured/paid/enrolled/completed exam (unless explicit retake/re-enroll reset OR reset from pending/failed)
   const isProtectedPaid =
     existingPayStatus === 'PAID' ||
-    ['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(existingExamStatus);
+    ['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS', 'PASSED', 'COMPLETED', 'EXAM FAILED', 'EXAM_FAILED'].includes(existingExamStatus);
 
   const allowDowngrade =
     Boolean(payload.allowResetForRetake) ||
     Boolean(payload.isReEnrollment) ||
-    (Boolean(payload.allowResetFromPending) && !isProtectedPaid && ['PAYMENT_PENDING', 'PAYMENT_FAILED', 'NOT_PURCHASED', 'FAILED'].includes(existingExamStatus));
+    (Boolean(payload.allowResetFromPending) && !isProtectedPaid && ['PAYMENT_PENDING', 'PENDING', 'PAYMENT_FAILED', 'NOT_PURCHASED', 'UNPAID', 'FAILED'].includes(existingExamStatus));
 
   const existingRank = EXAM_STATUS_RANK[existingExamStatus] ?? 0;
   const incomingRank = EXAM_STATUS_RANK[incomingExamStatus] ?? 0;
-  const finalExamStatus =
+  const finalExamStatusRaw =
     allowDowngrade
       ? incomingExamStatus
-      : existingRank > incomingRank && !['FAILED', 'PAYMENT_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(existingExamStatus)
+      : existingRank > incomingRank && !['FAILED', 'PAYMENT_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED', 'EXAM FAILED', 'EXAM_FAILED'].includes(existingExamStatus)
         ? existingExamStatus
         : incomingExamStatus;
 
+  const preserveExactDisplayLabel = (rawUpper, incomingOrig, existingOrig) => {
+    const candidate = incomingOrig || existingOrig || '';
+    if (String(candidate).toUpperCase() === rawUpper) return candidate;
+    if (rawUpper === 'EXAM FAILED' || rawUpper === 'EXAM_FAILED' || rawUpper === 'FAILED_MAX_ATTEMPTS' || rawUpper === 'EXHAUSTED') return 'Exam Failed';
+    if (rawUpper === 'RE-ENROLLED' || rawUpper === 'RE_ENROLLED') return 'Re-Enrolled';
+    if (rawUpper === 'PASSED' || rawUpper === 'COMPLETED') return 'Passed';
+    return rawUpper;
+  };
+
+  const finalExamStatus = preserveExactDisplayLabel(finalExamStatusRaw, payload.examStatus, existing?.examStatus);
+  const finalExamUpper = String(finalExamStatus).toUpperCase();
+
   const finalPaymentStatus =
     payload.paymentStatus ||
-    (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamStatus)
-      ? 'PAID'
-      : finalExamStatus === 'PAYMENT_PENDING'
-        ? 'PAYMENT_PENDING'
-        : finalExamStatus === 'PAYMENT_FAILED'
-          ? 'PAYMENT_FAILED'
-          : existing?.paymentStatus || 'NOT_PURCHASED');
+    (['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS', 'PASSED', 'COMPLETED', 'EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamUpper)
+      ? 'Paid'
+      : ['PAYMENT_PENDING', 'PENDING'].includes(finalExamUpper)
+        ? 'Pending'
+        : ['PAYMENT_FAILED', 'FAILED'].includes(finalExamUpper)
+          ? 'Failed'
+          : existing?.paymentStatus || 'Unpaid');
 
   const finalEnrollmentStatus =
     payload.enrollmentStatus ||
-    (['PAID', 'ENROLLED', 'IN_PROGRESS', 'COMPLETED'].includes(finalExamStatus)
-      ? 'ACTIVE'
-      : ['FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamStatus)
-        ? 'FAILED_MAX_ATTEMPTS'
-        : finalExamStatus === 'PAYMENT_PENDING'
-          ? 'PENDING'
-          : finalExamStatus === 'PAYMENT_FAILED'
-            ? 'FAILED'
-            : existing?.enrollmentStatus || 'NOT_ENROLLED');
+    (['PASSED', 'COMPLETED'].includes(finalExamUpper)
+      ? 'Passed'
+      : ['RE-ENROLLED', 'RE_ENROLLED'].includes(finalExamUpper)
+        ? 'Re-Enrolled'
+        : ['PAID', 'ENROLLED', 'IN_PROGRESS'].includes(finalExamUpper)
+          ? (payload.isReEnrollment || existing?.isReEnrollment ? 'Re-Enrolled' : 'Paid')
+          : ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamUpper)
+            ? 'Exam Failed'
+            : ['PAYMENT_PENDING', 'PENDING'].includes(finalExamUpper)
+              ? 'Pending'
+              : ['PAYMENT_FAILED', 'FAILED'].includes(finalExamUpper)
+                ? 'Failed'
+                : existing?.enrollmentStatus || 'Unpaid');
 
   const nowIso = new Date().toISOString();
   const examCode = payload.examCode || getLevelExamCode(payload.certificationCode || existing?.certificationCode || rawBaseCertId, levelKey);
@@ -217,8 +309,9 @@ function buildExamEnrollmentPayload(payload = {}, existing = null) {
     cycleStartedAt: payload.cycleStartedAt || existing?.cycleStartedAt || existing?.purchasedAt || nowIso,
     reEnrollmentCount: Number(payload.reEnrollmentCount ?? existing?.reEnrollmentCount ?? 0),
     attemptsCompleted: Number(payload.attemptsCompleted ?? existing?.attemptsCompleted ?? 0),
-    attemptsRemaining: Number(payload.attemptsRemaining ?? existing?.attemptsRemaining ?? 3),
-    totalAttemptsAllowed: Number(payload.totalAttemptsAllowed ?? existing?.totalAttemptsAllowed ?? 3),
+    attemptsRemaining: Number(payload.attemptsRemaining ?? existing?.attemptsRemaining ?? 1),
+    totalAttemptsAllowed: Number(payload.totalAttemptsAllowed ?? existing?.totalAttemptsAllowed ?? 1),
+    reEnrollRequired: payload.reEnrollRequired !== undefined ? Boolean(payload.reEnrollRequired) : (['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(finalExamUpper) ? true : Boolean(existing?.reEnrollRequired)),
     result: payload.isReEnrollment ? null : (payload.result !== undefined ? payload.result : (existing?.result ?? null)),
     createdAt: existing?.createdAt || payload.createdAt || nowIso,
     updatedAt: nowIso,
@@ -431,9 +524,9 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
     }
   }
 
-  // Backfill legacy enrollments chronologically (oldest -> newest, skipping superseded cycles)
+  // Backfill legacy enrollments chronologically (oldest -> newest, skipping superseded cycles and unpaid/pending/failed records)
   const enrollments = db
-    .find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email) && !e.supersededByEnrollmentId)
+    .find('enrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email) && !e.supersededByEnrollmentId && isVerifiedPaidEnrollmentRecord(e))
     .sort((a, b) => new Date(a.purchasedAt || a.createdAt || 0).getTime() - new Date(b.purchasedAt || b.createdAt || 0).getTime());
   const payments = db.find('payments', p => matchesCandidateEnrollment(p, uid, candidateId, email));
   const schedules = db.find('examSchedules', s => matchesCandidateEnrollment(s, uid, candidateId, email));
@@ -474,15 +567,11 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
       enrStatusLower === 'completed' ||
       enrExUpper === 'PASSED' ||
       (enrExUpper === 'COMPLETED' && !enr.reEnrollRequired);
-    const isExhaustedEnr =
+    const isFailedEnr =
       !isDone &&
-      (enrStatusLower === 'exhausted' ||
-        String(enr.enrollmentStatus || '').toUpperCase() === 'FAILED_MAX_ATTEMPTS' ||
-        enrExUpper === 'FAILED_MAX_ATTEMPTS' ||
-        enrExUpper === 'EXHAUSTED' ||
-        enr.reEnrollRequired === true ||
-        Number(enr.attemptsRemaining) === 0);
-    const isInProg = !isDone && !isExhaustedEnr && enrExUpper === 'IN_PROGRESS';
+      (isExamFailedStatus(enr) || enrStatusLower === 'exhausted' || enrStatusLower === 'exam_failed');
+    const isInProg = !isDone && !isFailedEnr && enrExUpper === 'IN_PROGRESS';
+    const isReEnr = Boolean(enr.isReEnrollment || enr.reEnrolled || Number(enr.reEnrollmentCount || 0) > 0);
 
     upsertExamEnrollment({
       enrollmentId: enr.enrollmentId || enr.id,
@@ -502,15 +591,16 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
       razorpayOrderId: matchedPay?.razorpayOrderId || matchedPay?.razorpay_order_id,
       razorpayPaymentId: matchedPay?.razorpayPaymentId || matchedPay?.razorpay_payment_id,
       paymentId: matchedPay?.paymentId || enr.paymentId,
-      paymentStatus: 'PAID',
-      enrollmentStatus: isExhaustedEnr ? 'FAILED_MAX_ATTEMPTS' : 'ACTIVE',
-      examStatus: isDone ? 'COMPLETED' : isExhaustedEnr ? 'FAILED_MAX_ATTEMPTS' : isInProg ? 'IN_PROGRESS' : 'ENROLLED',
+      paymentStatus: 'Paid',
+      enrollmentStatus: isDone ? 'Passed' : isFailedEnr ? 'Exam Failed' : isReEnr ? 'Re-Enrolled' : 'Paid',
+      examStatus: isDone ? 'Passed' : isFailedEnr ? 'Exam Failed' : isInProg ? 'IN_PROGRESS' : isReEnr ? 'Re-Enrolled' : 'ENROLLED',
+      reEnrollRequired: isFailedEnr,
       attemptCycle: Number(enr.attemptCycle || matchedSched?.attemptCycle || 1),
       cycleStartedAt: enr.cycleStartedAt || matchedSched?.cycleStartedAt || enr.purchasedAt,
       reEnrollmentCount: Number(enr.reEnrollmentCount || 0),
-      attemptsCompleted: Number(enr.attemptsCompleted ?? (isExhaustedEnr ? 3 : 0)),
-      attemptsRemaining: Number(enr.attemptsRemaining ?? (isExhaustedEnr ? 0 : 3)),
-      totalAttemptsAllowed: Number(enr.totalAttemptsAllowed || 3),
+      attemptsCompleted: Number(enr.attemptsCompleted ?? (isFailedEnr ? 1 : 0)),
+      attemptsRemaining: Number(enr.attemptsRemaining ?? (isFailedEnr ? 0 : 1)),
+      totalAttemptsAllowed: Number(enr.totalAttemptsAllowed || 1),
       amount: enr.amount || matchedPay?.amount || 0,
       currency: enr.currency || matchedPay?.currency || 'INR',
       purchasedAt: enr.purchasedAt || enr.enrollmentDate || enr.createdAt || matchedPay?.paidAt,
@@ -522,7 +612,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
   }
 
   // Recovery sweep: ensure every verified PAID payment has an ACTIVE examEnrollment even if initial write failed transiently
-  const verifiedPayments = payments.filter(p => p.payment_status === 'successful' || p.paymentStatus === 'success');
+  const verifiedPayments = payments.filter(p => p.payment_status === 'successful' || p.paymentStatus === 'success' || String(p.paymentStatus || '').toUpperCase() === 'PAID');
   for (const pay of verifiedPayments) {
     const cId = pay.certificationId || pay.certification_id;
     const cCode = pay.certificationCode;
@@ -531,7 +621,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
     const scopedId = getScopedExamId(cId || cCode, pLevel);
     const alreadyEe = db.findOne(
       'examEnrollments',
-      e => matchesCandidateEnrollment(e, uid, candidateId, email) && e.examId === scopedId && e.paymentStatus === 'PAID'
+      e => matchesCandidateEnrollment(e, uid, candidateId, email) && e.examId === scopedId && String(e.paymentStatus || '').toUpperCase() === 'PAID'
     );
     if (!alreadyEe) {
       await upsertExamEnrollmentAtomic({
@@ -553,9 +643,13 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
         razorpayOrderId: pay.razorpayOrderId || pay.razorpay_order_id,
         razorpayPaymentId: pay.razorpayPaymentId || pay.razorpay_payment_id,
         paymentId: pay.paymentId || pay.id,
-        paymentStatus: 'PAID',
-        enrollmentStatus: 'ACTIVE',
-        examStatus: 'ENROLLED',
+        paymentStatus: 'Paid',
+        enrollmentStatus: pay.isReEnrollment ? 'Re-Enrolled' : 'Paid',
+        examStatus: pay.isReEnrollment ? 'Re-Enrolled' : 'ENROLLED',
+        isReEnrollment: Boolean(pay.isReEnrollment),
+        attemptsCompleted: 0,
+        attemptsRemaining: 1,
+        totalAttemptsAllowed: 1,
         amount: pay.amount || 0,
         currency: pay.currency || 'INR',
         purchasedAt: pay.paidAt || pay.createdAt,
@@ -564,7 +658,7 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
     }
   }
 
-  return db.find('examEnrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email));
+  return db.find('examEnrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email) && isVerifiedPaidEnrollmentRecord(e));
 }
 
 function decodeFirestoreRestValue(val) {

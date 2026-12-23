@@ -1716,7 +1716,7 @@ export const AdminExaminations: React.FC = () => {
                           {isPass ? (
                             <span className="font-mono font-bold text-[#F47716]">{r.certificateNo || 'Pending Issuance'}</span>
                           ) : (
-                            <span className="text-amber-700 font-semibold text-[11px]">Retake Chance Active</span>
+                            <span className="text-red-700 font-semibold text-[11px]">Exam Failed • Re-Enroll Payment Required</span>
                           )}
                         </td>
 
@@ -3209,7 +3209,7 @@ export const AdminExaminations: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-3">
                               <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">
-                                {r.paymentStatus || 'PAID'}
+                                {r.paymentStatus || 'Paid'}
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-slate-600 text-[11px]">
@@ -3217,7 +3217,7 @@ export const AdminExaminations: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-3">
                               <span className="px-1.5 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 rounded text-[10px] font-semibold">
-                                {r.examStatus || r.examinationStatus || 'scheduled'}
+                                {r.examStatus || r.examinationStatus || 'Paid'}
                               </span>
                             </td>
                           </tr>

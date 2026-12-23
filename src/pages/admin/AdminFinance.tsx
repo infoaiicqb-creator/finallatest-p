@@ -140,8 +140,8 @@ export const AdminFinance: React.FC = () => {
     if (!matchesSearch) return false;
 
     const status = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
-    const isSuccess = status === 'success' || status === 'successful';
-    const isFailed = status === 'failed';
+    const isSuccess = status === 'success' || status === 'successful' || status === 'paid';
+    const isFailed = status === 'failed' || status === 'unpaid';
     const isPending = status === 'pending';
     const isINR = (p.currency || 'INR').toUpperCase() === 'INR' || (p.country || '').toLowerCase() === 'india';
     const isUSD = (p.currency || '').toUpperCase() === 'USD' || (p.country && p.country.toLowerCase() !== 'india');
@@ -542,8 +542,9 @@ export const AdminFinance: React.FC = () => {
               .slice((currentPage - 1) * pageSize, currentPage * pageSize)
               .map((p: any, idx: number) => {
                 const status = (p.paymentStatus || p.payment_status || p.status || 'pending').toLowerCase();
-                const isSuccess = status === 'success' || status === 'successful';
-                const isFailed = status === 'failed';
+                const isSuccess = status === 'success' || status === 'successful' || status === 'paid';
+                const isUnpaid = status === 'unpaid';
+                const isFailed = status === 'failed' || isUnpaid;
                 const cur = (p.currency || 'INR').toUpperCase();
                 const symbol = cur === 'INR' ? '₹' : '$';
 
@@ -571,12 +572,12 @@ export const AdminFinance: React.FC = () => {
                         {isSuccess ? (
                           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-green-50 text-green-700 border border-green-200 inline-flex items-center space-x-1">
                             <CheckCircle2 className="w-3 h-3 text-green-600" />
-                            <span>Successful</span>
+                            <span>Paid</span>
                           </span>
                         ) : isFailed ? (
                           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 inline-flex items-center space-x-1">
                             <XCircle className="w-3 h-3 text-red-600" />
-                            <span>Failed</span>
+                            <span>{isUnpaid ? 'Unpaid' : 'Failed'}</span>
                           </span>
                         ) : (
                           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center space-x-1">
@@ -704,8 +705,9 @@ export const AdminFinance: React.FC = () => {
                   .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                   .map((p: any, idx: number) => {
                     const status = (p.paymentStatus || p.payment_status || p.status || 'pending').toLowerCase();
-                    const isSuccess = status === 'success' || status === 'successful';
-                    const isFailed = status === 'failed';
+                    const isSuccess = status === 'success' || status === 'successful' || status === 'paid';
+                    const isUnpaid = status === 'unpaid';
+                    const isFailed = status === 'failed' || isUnpaid;
                     const isPending = status === 'pending';
                     const cur = (p.currency || 'INR').toUpperCase();
                     const symbol = cur === 'INR' ? '₹' : '$';
@@ -763,12 +765,12 @@ export const AdminFinance: React.FC = () => {
                             {isSuccess ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-700 border border-green-200 inline-flex items-center space-x-1">
                                 <CheckCircle2 className="w-3 h-3 text-green-600" />
-                                <span>Successful</span>
+                                <span>Paid</span>
                               </span>
                             ) : isFailed ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 inline-flex items-center space-x-1">
                                 <XCircle className="w-3 h-3 text-red-600" />
-                                <span>Failed</span>
+                                <span>{isUnpaid ? 'Unpaid' : 'Failed'}</span>
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center space-x-1">

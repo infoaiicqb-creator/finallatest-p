@@ -405,7 +405,7 @@ export const AdminCandidates: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3.5 px-4 align-top space-y-1">
-                          <span className="block font-bold text-[#10264B]">{c.paymentStatusSummary || 'No Payments'}</span>
+                          <span className="block font-bold text-[#10264B]">{c.paymentStatusSummary || 'Unpaid'}</span>
                           <span className="text-[11px] text-slate-500 block">
                             Active Enrollments: <strong>{c.activeEnrollmentsCount ?? 0}</strong>
                           </span>
@@ -831,11 +831,11 @@ export const AdminCandidates: React.FC = () => {
                               )}
                             </span>
                             <span className="font-mono text-[11px] text-slate-500 block">
-                              {enr.enrollmentId || enr.id} • Cycle {enr.attemptCycle || 1} • Remaining Attempts: {enr.attemptsRemaining ?? 3}/{enr.totalAttemptsAllowed ?? 3}
+                              {enr.enrollmentId || enr.id} • Cycle {enr.attemptCycle || 1} • Remaining Attempts: {enr.attemptsRemaining ?? 1}/{enr.totalAttemptsAllowed ?? 1}
                             </span>
                             {(enr.isReEnrollment || Number(enr.previousAttemptCount || 0) > 0) && (
                               <span className="text-[10.5px] text-slate-600 block mt-0.5">
-                                Prev Failed Attempts: {enr.previousAttemptCount ?? 3} • Order: {enr.razorpayOrderId || 'N/A'} • Payment: {enr.paymentId || 'N/A'}
+                                Prev Failed Attempts: {enr.previousAttemptCount ?? 1} • Order: {enr.razorpayOrderId || 'N/A'} • Payment: {enr.paymentId || 'N/A'}
                               </span>
                             )}
                           </div>

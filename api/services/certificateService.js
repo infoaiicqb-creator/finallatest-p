@@ -438,7 +438,7 @@ export async function ensureCandidateCertificates({ uid, email, candidateId, ful
   const isResultTrulyPassed = (r) => {
     if (!r || r.passed !== true) return false;
     const st = String(r.examStatus || r.status || 'Passed').toLowerCase();
-    if (['failed', 'incomplete', 'pending', 'in-progress', 'exhausted', 'failed_max_attempts'].includes(st)) {
+    if (['failed', 'exam failed', 'exam_failed', 'incomplete', 'pending', 'in-progress', 'exhausted', 'failed_max_attempts'].includes(st)) {
       return false;
     }
     const rScore = Number(r.percentage ?? r.score ?? -1);
