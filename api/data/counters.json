@@ -34,31 +34,31 @@
   {
     "id": "candidate_serial",
     "name": "candidate_serial",
-    "currentVal": 1012956,
-    "updatedAt": "2026-12-23T05:51:54.497Z"
+    "currentVal": 1012948,
+    "updatedAt": "2026-12-23T05:53:38.666Z"
   },
   {
     "id": "certificate_serial",
     "name": "certificate_serial",
     "currentVal": 75,
-    "updatedAt": "2026-12-22T18:18:48.399Z"
+    "updatedAt": "2026-12-23T05:53:38.668Z"
   },
   {
     "id": "enrollment_serial",
     "name": "enrollment_serial",
     "currentVal": 100004,
-    "updatedAt": "2026-12-22T18:18:48.401Z"
+    "updatedAt": "2026-12-23T05:53:38.669Z"
   },
   {
     "id": "invoice_serial",
     "name": "invoice_serial",
     "currentVal": 1003,
-    "updatedAt": "2026-12-22T18:18:48.402Z"
+    "updatedAt": "2026-12-23T05:53:38.672Z"
   },
   {
     "id": "registration_serial",
     "name": "registration_serial",
     "currentVal": 285542,
-    "updatedAt": "2026-12-22T18:18:48.406Z"
+    "updatedAt": "2026-12-23T05:53:38.673Z"
   }
 ]

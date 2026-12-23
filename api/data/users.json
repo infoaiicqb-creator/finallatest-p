@@ -186,29 +186,5 @@
     "email": "sachinkumar@gmail.com",
     "activeDeviceInfo": "Chrome on Windows",
     "activeSessionId": "sess_1797927255828_5hps76fa"
-  },
-  {
-    "uid": "bu2shvcEkdet0Aortp2Wdo28LlC2",
-    "id": "bu2shvcEkdet0Aortp2Wdo28LlC2",
-    "email": "persist_e2e_1798005111509@aiicqb.org",
-    "fullName": "Persist E2E Candidate",
-    "phoneNumber": "+91 9876543215",
-    "country": "India",
-    "organization": "",
-    "employeeId": "",
-    "password": "$2b$10$fBX1fjwPIW.KrWbxHXFheOpR6ey19RvcEV/qEexPVs.zUIuhL4TSq",
-    "role": "Candidate",
-    "candidateId": "AIICQB-1012956",
-    "status": "Active",
-    "accountStatus": "active",
-    "emailVerified": true,
-    "activeSessionId": "sess_1798005141279_17925c9582446aee8fce",
-    "activeDeviceId": "dev_1798005118236_5y508he3",
-    "activeDeviceInfo": "Chrome on Windows",
-    "activeSessionAt": "2026-12-23T05:52:21.280Z",
-    "lastLoginAt": "2026-12-23T05:52:21.280Z",
-    "createdAt": "2026-12-23T05:51:54.726Z",
-    "updatedAt": "2026-12-23T05:52:21.280Z",
-    "sessionRevokedAt": null
   }
 ]
