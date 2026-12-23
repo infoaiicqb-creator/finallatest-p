@@ -200,7 +200,8 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
         (res.status === 401 && data.code === 'SESSION_REPLACED') ||
         (res.status === 403 && data.code === 'ACCOUNT_DEACTIVATED')
       ) {
-        if (typeof window !== 'undefined' && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
+        const isSameActiveAuth = (!token || token === getAuthToken()) && (!sessionId || sessionId === getSessionId());
+        if (isSameActiveAuth && typeof window !== 'undefined' && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
           window.dispatchEvent(
             new CustomEvent('aicqb:session-invalidated', {
               detail: {

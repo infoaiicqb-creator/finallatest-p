@@ -291,6 +291,8 @@ export async function login(req, res) {
     const cleanInput = email.trim().toLowerCase();
     const cleanDigits = cleanInput.replace(/\D/g, '');
 
+    await db.hydrateCollections(['users', 'deletedAccounts']);
+
     // Allow login by email or phone number (check Firestore if missing on cold Vercel container)
     let user = db.findOne('users', u => {
       if (u.email && u.email.toLowerCase() === cleanInput) return true;
@@ -384,7 +386,7 @@ export async function login(req, res) {
     await syncIfServerless([
       syncDocToFirestore('users', user.uid || user.id, user),
       ...(candidateProfile ? [syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)] : []),
-    ]);
+    ], 2500);
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
     const token = jwt.sign(
@@ -582,7 +584,7 @@ export async function syncFirebaseSession(req, res) {
     await syncIfServerless([
       syncDocToFirestore('users', user.uid || user.id, user),
       ...(candidate ? [syncDocToFirestore('candidates', candidate.uid || candidate.id, candidate)] : []),
-    ]);
+    ], 2500);
     invalidateAuthUserCache(user.uid || user.id);
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
@@ -1052,7 +1054,7 @@ export async function verifyEmail(req, res) {
 
 export async function googleLogin(req, res) {
   try {
-    const { email, fullName, photoUrl, firebaseUid, emailVerified, deviceId, deviceInfo, forceLogoutOtherDevice } = req.body;
+    const { email, fullName, photoUrl, firebaseUid, emailVerified, deviceId, deviceInfo, forceLogoutOtherDevice, sessionId: clientSessionId } = req.body;
     if (!email) {
       return res.status(400).json({ success: false, message: 'Google account email is required.' });
     }
@@ -1075,7 +1077,7 @@ export async function googleLogin(req, res) {
     }
     let candidate = null;
 
-    const sessionId = generateSessionId();
+    const sessionId = clientSessionId || generateSessionId();
     const nowIso = new Date().toISOString();
 
     if (!user) {

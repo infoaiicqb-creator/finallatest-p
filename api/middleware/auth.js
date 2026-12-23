@@ -260,7 +260,7 @@ export async function authenticate(req, res, next) {
           const fsData = snap.data() || {};
           const localTime = userDoc?.updatedAt ? new Date(userDoc.updatedAt).getTime() : 0;
           const remoteTime = fsData.updatedAt ? new Date(fsData.updatedAt).getTime() : 0;
-          if (!userDoc || remoteTime >= localTime) {
+          if (!userDoc || remoteTime > localTime + 500) {
             userDoc = { ...(userDoc || {}), id: snap.id, ...fsData };
             db.hydrateDoc('users', userDoc.id || userDoc.uid || targetFsUid, userDoc);
           }
