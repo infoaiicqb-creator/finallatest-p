@@ -1194,5 +1194,44 @@
     "id": "auditLogs_1797964230228_raof2",
     "createdAt": "2026-12-22T18:30:30.228Z",
     "updatedAt": "2026-12-22T18:30:30.228Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "REGISTRATION",
+    "module": "Candidate Management",
+    "details": "New candidate registered: Persist E2E Candidate (AIICQB-1012956)",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-23T05:51:54.855Z",
+    "id": "auditLogs_1798005114859_yczml",
+    "createdAt": "2026-12-23T05:51:54.859Z",
+    "updatedAt": "2026-12-23T05:51:54.859Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: persist_e2e_1798005111509@aiicqb.org (Candidate) on Chrome on Windows",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-23T05:52:00.620Z",
+    "id": "auditLogs_1798005120621_cac12",
+    "createdAt": "2026-12-23T05:52:00.621Z",
+    "updatedAt": "2026-12-23T05:52:00.621Z"
+  },
+  {
+    "userId": "system",
+    "userEmail": "system",
+    "userRole": "System",
+    "action": "LOGIN",
+    "module": "Authentication",
+    "details": "User logged in: persist_e2e_1798005111509@aiicqb.org (Candidate) on Chrome on Windows",
+    "ipAddress": "::1",
+    "timestamp": "2026-12-23T05:52:21.528Z",
+    "id": "auditLogs_1798005141528_orqse",
+    "createdAt": "2026-12-23T05:52:21.528Z",
+    "updatedAt": "2026-12-23T05:52:21.528Z"
   }
 ]
