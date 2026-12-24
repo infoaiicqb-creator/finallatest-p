@@ -464,16 +464,16 @@ export const AdminSettings: React.FC = () => {
               <Loader2 className="w-6 h-6 animate-spin text-[#F47716] mx-auto" />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <div className="w-full">
+              <table className="w-full table-fixed text-left text-[11px]">
                 <thead className="bg-slate-50 text-gray-600 uppercase text-[10px] font-bold border-b">
                   <tr>
-                    <th className="py-2.5 px-4">Action</th>
-                    <th className="py-2.5 px-4">Module</th>
-                    <th className="py-2.5 px-4">Details</th>
-                    <th className="py-2.5 px-4">User</th>
-                    <th className="py-2.5 px-4">IP Address</th>
-                    <th className="py-2.5 px-4 text-right">Timestamp</th>
+                    <th className="py-2.5 px-3 w-[16%]">Action</th>
+                    <th className="py-2.5 px-3 w-[12%]">Module</th>
+                    <th className="py-2.5 px-3 w-[28%]">Details</th>
+                    <th className="py-2.5 px-3 w-[16%]">User</th>
+                    <th className="py-2.5 px-3 w-[12%]">IP Address</th>
+                    <th className="py-2.5 px-3 text-right w-[16%]">Timestamp</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">

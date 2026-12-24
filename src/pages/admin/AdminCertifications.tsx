@@ -881,19 +881,19 @@ export const AdminCertifications: React.FC = () => {
 
         {/* Table */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
+          <div className="w-full">
+            <table className="w-full table-fixed text-left text-[11px]">
+              <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                 <tr>
-                  <th className="py-3.5 px-4 text-center w-10">#</th>
-                  <th className="py-3.5 px-4">Certification Code</th>
-                  <th className="py-3.5 px-4">Certification Name</th>
-                  <th className="py-3.5 px-4">Domain</th>
-                  <th className="py-3.5 px-4">Levels</th>
-                  <th className="py-3.5 px-4">Exam Fee (INR / USD)</th>
-                  <th className="py-3.5 px-4 text-center">Status</th>
-                  <th className="py-3.5 px-4">Created Date</th>
-                  <th className="py-3.5 px-4 text-right">Actions</th>
+                  <th className="py-3 px-2 text-center w-[4%]">#</th>
+                  <th className="py-3 px-2 w-[13%]">Certification Code</th>
+                  <th className="py-3 px-2 w-[15%]">Certification Name</th>
+                  <th className="py-3 px-2 w-[14%]">Domain</th>
+                  <th className="py-3 px-2 w-[12%]">Levels</th>
+                  <th className="py-3 px-2 w-[13%]">Exam Fee (INR / USD)</th>
+                  <th className="py-3 px-2 text-center w-[9%]">Status</th>
+                  <th className="py-3 px-2 w-[10%]">Created Date</th>
+                  <th className="py-3 px-2 text-right w-[10%]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -930,31 +930,31 @@ export const AdminCertifications: React.FC = () => {
                       return (
                         <tr key={cert.id} className="hover:bg-slate-50/80 transition-colors">
                           {/* # */}
-                          <td className="py-4 px-4 font-bold text-slate-600 text-center">
+                          <td className="py-3.5 px-2 font-bold text-slate-600 text-center">
                             {(currentPage - 1) * pageSize + index + 1}
                           </td>
 
                           {/* CERTIFICATION CODE */}
-                          <td className="py-4 px-4 whitespace-nowrap">
-                            <span className="inline-block px-3 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[11px]">
+                          <td className="py-3.5 px-2">
+                            <span className="inline-block max-w-full truncate px-2 py-0.5 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[10.5px]" title={cert.code}>
                               {cert.code}
                             </span>
                           </td>
 
                           {/* CERTIFICATION NAME */}
-                          <td className="py-4 px-4 font-bold text-[#0A1F3D] max-w-xs text-[12.5px]">
+                          <td className="py-3.5 px-2 font-bold text-[#0A1F3D] text-[11.5px]" title={cert.name}>
                             {cert.name}
                           </td>
 
                           {/* DOMAIN */}
-                          <td className="py-4 px-4">
-                            <span className="inline-flex items-center px-3 py-1 rounded-lg bg-[#F8FAFC] border border-slate-200 text-slate-700 font-semibold text-[11px]">
+                          <td className="py-3.5 px-2">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#F8FAFC] border border-slate-200 text-slate-700 font-semibold text-[10.5px] max-w-full truncate" title={cert.domain}>
                               {cert.domain}
                             </span>
                           </td>
 
                           {/* LEVELS */}
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-2">
                             <div className="space-y-1.5">
                               {certLevels.map((lvl: any, lIdx: number) => {
                                 const ln = String(lvl.levelName || '').toLowerCase();
@@ -981,8 +981,8 @@ export const AdminCertifications: React.FC = () => {
                           </td>
 
                           {/* EXAM FEE (INR / USD) */}
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <div className="space-y-1.5 text-[11px] font-bold text-[#0A1D37] font-mono">
+                          <td className="py-3 px-2 whitespace-nowrap">
+                            <div className="space-y-1.5 text-[10.5px] font-bold text-[#0A1D37] font-mono">
                               {certLevels.map((lvl: any, lIdx: number) => {
                                 const inr = Number(lvl.examFeeINR ?? lvl.examFee ?? 0);
                                 const usd = Number(lvl.examFeeUSD ?? (inr / 85));
@@ -996,11 +996,11 @@ export const AdminCertifications: React.FC = () => {
                           </td>
 
                           {/* STATUS */}
-                          <td className="py-4 px-4 text-center whitespace-nowrap">
+                          <td className="py-3.5 px-2 text-center whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => handleToggleStatus(cert.id)}
-                              className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                              className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
                                 cert.status === 'Active'
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
                                   : String(cert.status || '').toLowerCase() === 'draft'
@@ -1015,7 +1015,7 @@ export const AdminCertifications: React.FC = () => {
                           </td>
 
                           {/* CREATED DATE */}
-                          <td className="py-4 px-4 text-slate-600 font-medium text-[11.5px] whitespace-nowrap">
+                          <td className="py-3.5 px-2 text-slate-600 font-medium text-[11px] whitespace-nowrap">
                             {cert.createdAt
                               ? new Date(cert.createdAt).toLocaleDateString('en-GB', {
                                   day: '2-digit',
@@ -1026,12 +1026,12 @@ export const AdminCertifications: React.FC = () => {
                           </td>
 
                           {/* ACTIONS */}
-                          <td className="py-4 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="py-3.5 px-2 text-right">
+                            <div className="inline-flex items-center gap-1 flex-wrap justify-end">
                               <button
                                 type="button"
                                 onClick={() => handleOpenEdit(cert)}
-                                className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer"
                                 title="Edit Certification"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
@@ -1042,7 +1042,7 @@ export const AdminCertifications: React.FC = () => {
                                   navigator.clipboard?.writeText(cert.code || '');
                                   showFeedback(`Copied certification code ${cert.code}`);
                                 }}
-                                className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
                                 title="Copy Code"
                               >
                                 <Copy className="w-3.5 h-3.5" />
@@ -1050,7 +1050,7 @@ export const AdminCertifications: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteCertification(cert.id, cert.code)}
-                                className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
                                 title="Delete Certification"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />

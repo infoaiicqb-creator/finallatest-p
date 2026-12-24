@@ -790,18 +790,18 @@ export const AdminVerification: React.FC = () => {
         </div>
 
         {/* Table Content */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0A1D37] text-white font-bold text-[11px]">
+        <div className="w-full">
+          <table className="w-full table-fixed text-left text-[11px]">
+            <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
               <tr>
-                <th className="py-3.5 px-3 text-center w-10">#</th>
-                <th className="py-3.5 px-4">Certificate ID &amp; Number</th>
-                <th className="py-3.5 px-4">Candidate Details</th>
-                <th className="py-3.5 px-4">Certification &amp; Level</th>
-                <th className="py-3.5 px-4">Score &amp; Grade</th>
-                <th className="py-3.5 px-4">Issue &amp; Expiry</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-4 text-right">Super Admin Actions</th>
+                <th className="py-3 px-2 text-center w-[4%]">#</th>
+                <th className="py-3 px-2 w-[16%]">Certificate ID &amp; Number</th>
+                <th className="py-3 px-2 w-[17%]">Candidate Details</th>
+                <th className="py-3 px-2 w-[18%]">Certification &amp; Level</th>
+                <th className="py-3 px-2 w-[9%]">Score &amp; Grade</th>
+                <th className="py-3 px-2 w-[12%]">Issue &amp; Expiry</th>
+                <th className="py-3 px-2 w-[9%]">Status</th>
+                <th className="py-3 px-2 text-right w-[15%]">Super Admin Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -901,8 +901,8 @@ export const AdminVerification: React.FC = () => {
                       </td>
 
                       {/* Super Admin Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
+                      <td className="py-3 px-2 text-right">
+                        <div className="flex items-center justify-end gap-0.5 flex-wrap">
                           {/* View Detail & QR Modal */}
                           <button
                             onClick={() => setSelectedCertDetail(cert)}
@@ -1018,16 +1018,16 @@ export const AdminVerification: React.FC = () => {
           <span className="text-[11px] text-gray-400">Cryptographically Recorded</span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="w-full">
+          <table className="w-full table-fixed text-left text-[11px]">
             <thead className="bg-slate-50 text-gray-500 font-bold border-b border-gray-200">
               <tr>
-                <th className="py-2.5 px-3">Certificate Number</th>
-                <th className="py-2.5 px-3">Candidate Queried</th>
-                <th className="py-2.5 px-3">Action Performed</th>
-                <th className="py-2.5 px-3">Inspection IP</th>
-                <th className="py-2.5 px-3">Timestamp</th>
-                <th className="py-2.5 px-3">Outcome</th>
+                <th className="py-2.5 px-2.5 w-[20%]">Certificate Number</th>
+                <th className="py-2.5 px-2.5 w-[18%]">Candidate Queried</th>
+                <th className="py-2.5 px-2.5 w-[16%]">Action Performed</th>
+                <th className="py-2.5 px-2.5 w-[14%]">Inspection IP</th>
+                <th className="py-2.5 px-2.5 w-[18%]">Timestamp</th>
+                <th className="py-2.5 px-2.5 w-[14%]">Outcome</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 font-mono text-[11px]">

@@ -1152,20 +1152,20 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Desktop Table View (>= md) */}
           <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
+            <div className="w-full">
+              <table className="w-full table-fixed text-left text-[11px]">
+                <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                   <tr>
-                    <th className="py-3.5 px-4 text-center w-10">#</th>
-                    <th className="py-3.5 px-4">Exam Code</th>
-                    <th className="py-3.5 px-4">Examination Title</th>
-                    <th className="py-3.5 px-4">Certification</th>
-                    <th className="py-3.5 px-4">Level</th>
-                    <th className="py-3.5 px-4">Scheduled Date &amp; Time</th>
-                    <th className="py-3.5 px-4">Duration</th>
-                    <th className="py-3.5 px-4">Candidates</th>
-                    <th className="py-3.5 px-4">Status</th>
-                    <th className="py-3.5 px-4 text-right">Actions</th>
+                    <th className="py-3 px-2 text-center w-[4%]">#</th>
+                    <th className="py-3 px-2 w-[12%]">Exam Code</th>
+                    <th className="py-3 px-2 w-[16%]">Examination Title</th>
+                    <th className="py-3 px-2 w-[12%]">Certification</th>
+                    <th className="py-3 px-2 w-[9%]">Level</th>
+                    <th className="py-3 px-2 w-[15%]">Scheduled Date &amp; Time</th>
+                    <th className="py-3 px-2 w-[7%]">Duration</th>
+                    <th className="py-3 px-2 w-[8%]">Candidates</th>
+                    <th className="py-3 px-2 w-[9%]">Status</th>
+                    <th className="py-3 px-2 text-right w-[8%]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1211,57 +1211,57 @@ export const AdminExaminations: React.FC = () => {
                                 : 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]';
                         return (
                           <tr key={exam.id || exam.examCode} className="hover:bg-slate-50/80 transition-colors">
-                            <td className="py-3.5 px-4 text-center font-bold text-slate-600">
+                            <td className="py-3 px-2 text-center font-bold text-slate-600">
                               {(examPage - 1) * examPageSize + idx + 1}
                             </td>
-                            <td className="py-3.5 px-4">
-                              <span className="inline-block px-2.5 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[11px] whitespace-nowrap">
+                            <td className="py-3 px-2">
+                              <span className="inline-block max-w-full truncate px-2 py-0.5 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[10px]" title={exam.examCode}>
                                 {exam.examCode}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4">
-                              <div className="font-bold text-[#0A1F3D] text-[12.5px] leading-snug">{exam.examName}</div>
+                            <td className="py-3 px-2">
+                              <div className="font-bold text-[#0A1F3D] text-[11.5px] leading-snug">{exam.examName}</div>
                             </td>
-                            <td className="py-3.5 px-4">
-                              <span className="inline-block px-2.5 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-semibold text-[#0A1F3D] text-[11px] whitespace-nowrap">
+                            <td className="py-3 px-2">
+                              <span className="inline-block max-w-full truncate px-2 py-0.5 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-semibold text-[#0A1F3D] text-[10px]" title={exam.certificationCode || 'AIICQB-CERT'}>
                                 {exam.certificationCode || 'AIICQB-CERT'}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4">
-                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${lvlClass}`}>
+                            <td className="py-3 px-2">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${lvlClass}`}>
                                 <span className={`w-1.5 h-1.5 rounded-full ${lvlDot}`} />
                                 <span>{rowLvl.replace(' Level', '')}</span>
                               </span>
                             </td>
-                            <td className="py-3.5 px-4 text-slate-700 font-medium whitespace-nowrap">
-                              <div className="flex items-center gap-1.5">
-                                <CalendarCheck className="w-3.5 h-3.5 text-slate-400" />
-                                <span>{exam.dateFormatted || exam.scheduledDate}</span>
+                            <td className="py-3 px-2 text-slate-700 font-medium">
+                              <div className="flex items-center gap-1">
+                                <CalendarCheck className="w-3 h-3 text-slate-400 flex-shrink-0" />
+                                <span className="truncate">{exam.dateFormatted || exam.scheduledDate}</span>
                               </div>
-                              <div className="text-[10.5px] text-slate-400 pl-5 font-mono">
+                              <div className="text-[10px] text-slate-400 pl-4 font-mono truncate">
                                 {exam.timeFormatted || exam.scheduledTime}
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
+                            <td className="py-3 px-2 font-bold text-slate-700 whitespace-nowrap">
                               {exam.durationMinutes || 90} min
                             </td>
-                            <td className="py-3.5 px-4 font-bold text-[#0A1D37] whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5 text-slate-400" />
+                            <td className="py-3 px-2 font-bold text-[#0A1D37] whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1">
+                                <Users className="w-3 h-3 text-slate-400" />
                                 <span>{exam.candidatesCount || 0}</span>
                               </span>
                             </td>
-                            <td className="py-3.5 px-4">
-                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${stPill}`}>
-                                <CheckCircle2 className="w-3 h-3" />
+                            <td className="py-3 px-2">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${stPill}`}>
+                                <CheckCircle2 className="w-3 h-3 flex-shrink-0" />
                                 <span>{exam.status || 'Scheduled'}</span>
                               </span>
                             </td>
-                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
+                            <td className="py-3 px-2 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
                                 <button
                                   onClick={() => handleOpenEditExam(exam)}
-                                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 text-blue-600 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 text-blue-600 inline-flex items-center justify-center transition-colors cursor-pointer"
                                   title="Edit Exam Window"
                                 >
                                   <Edit2 className="w-3.5 h-3.5" />
@@ -1269,7 +1269,7 @@ export const AdminExaminations: React.FC = () => {
                                 <button
                                   onClick={() => handleDeleteExamDirect(exam.id || exam._id || exam.examCode, exam.examCode)}
                                   disabled={deletingId === (exam.id || exam._id || exam.examCode)}
-                                  className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer"
                                   title="Delete Exam"
                                 >
                                   {deletingId === (exam.id || exam._id || exam.examCode) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
@@ -1499,15 +1499,15 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Desktop Table View (>= md) */}
           <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
+            <div className="w-full">
+              <table className="w-full table-fixed text-left text-[11px]">
+                <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                   <tr>
-                    <th className="py-3.5 px-6">ID &amp; Program</th>
-                    <th className="py-3.5 px-6">Assessment Question Prompt</th>
-                    <th className="py-3.5 px-6">Type & Points</th>
-                    <th className="py-3.5 px-6">Correct Answer Key</th>
-                    <th className="py-3.5 px-6 text-right">Actions (Direct CRUD)</th>
+                    <th className="py-3 px-3 w-[20%]">ID &amp; Program</th>
+                    <th className="py-3 px-3 w-[32%]">Assessment Question Prompt</th>
+                    <th className="py-3 px-3 w-[12%]">Type &amp; Points</th>
+                    <th className="py-3 px-3 w-[22%]">Correct Answer Key</th>
+                    <th className="py-3 px-3 text-right w-[14%]">Actions (Direct CRUD)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -1654,16 +1654,16 @@ export const AdminExaminations: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200">
+            <div className="w-full">
+              <table className="w-full table-fixed text-left text-[11px]">
+                <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[10px] border-b border-gray-200">
                   <tr>
-                    <th className="py-3.5 px-6">Candidate & Photo</th>
-                    <th className="py-3.5 px-6">Active Examination</th>
-                    <th className="py-3.5 px-6">Pre-Exam ID Verification</th>
-                    <th className="py-3.5 px-6">AI Proctoring Alerts</th>
-                    <th className="py-3.5 px-6">Review Verdict</th>
-                    <th className="py-3.5 px-6 text-right">Human Proctor Actions</th>
+                    <th className="py-3 px-3 w-[18%]">Candidate &amp; Photo</th>
+                    <th className="py-3 px-3 w-[18%]">Active Examination</th>
+                    <th className="py-3 px-3 w-[18%]">Pre-Exam ID Verification</th>
+                    <th className="py-3 px-3 w-[14%]">AI Proctoring Alerts</th>
+                    <th className="py-3 px-3 w-[14%]">Review Verdict</th>
+                    <th className="py-3 px-3 text-right w-[18%]">Human Proctor Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -1860,17 +1860,17 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Results Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
+            <div className="w-full">
+              <table className="w-full table-fixed text-left text-[11px]">
+                <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                   <tr>
-                    <th className="py-3.5 px-6">Candidate</th>
-                    <th className="py-3.5 px-6">Certification Exam</th>
-                    <th className="py-3.5 px-6">Score & Percentage</th>
-                    <th className="py-3.5 px-6">Passing Standard</th>
-                    <th className="py-3.5 px-6">Status</th>
-                    <th className="py-3.5 px-6">Certificate No.</th>
-                    <th className="py-3.5 px-6 text-right">Scorecard Action</th>
+                    <th className="py-3 px-3 w-[15%]">Candidate</th>
+                    <th className="py-3 px-3 w-[18%]">Certification Exam</th>
+                    <th className="py-3 px-3 w-[14%]">Score &amp; Percentage</th>
+                    <th className="py-3 px-3 w-[13%]">Passing Standard</th>
+                    <th className="py-3 px-3 w-[13%]">Status</th>
+                    <th className="py-3 px-3 w-[16%]">Certificate No.</th>
+                    <th className="py-3 px-3 text-right w-[11%]">Scorecard Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -2086,19 +2086,19 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Exam Levels Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+            <div className="w-full">
+              <table className="w-full table-fixed text-left border-collapse text-[11px]">
                 <thead>
-                  <tr className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
-                    <th className="py-3 px-4">Program & Code</th>
-                    <th className="py-3 px-4">Exam Level Tier</th>
-                    <th className="py-3 px-4">Examination Fee</th>
-                    <th className="py-3 px-4">Duration</th>
-                    <th className="py-3 px-4">Questions & Marks</th>
-                    <th className="py-3 px-4">Pass % / Attempts</th>
-                    <th className="py-3 px-4">Question Bank ID</th>
-                    <th className="py-3 px-4">Tier Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                  <tr className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
+                    <th className="py-3 px-2.5 w-[13%]">Program &amp; Code</th>
+                    <th className="py-3 px-2.5 w-[14%]">Exam Level Tier</th>
+                    <th className="py-3 px-2.5 w-[10%]">Examination Fee</th>
+                    <th className="py-3 px-2.5 w-[9%]">Duration</th>
+                    <th className="py-3 px-2.5 w-[12%]">Questions &amp; Marks</th>
+                    <th className="py-3 px-2.5 w-[12%]">Pass % / Attempts</th>
+                    <th className="py-3 px-2.5 w-[11%]">Question Bank ID</th>
+                    <th className="py-3 px-2.5 w-[10%]">Tier Status</th>
+                    <th className="py-3 px-2.5 text-right w-[9%]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -3362,18 +3362,18 @@ export const AdminExaminations: React.FC = () => {
 
             {/* Registrations List Table */}
             <div className="border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
+              <div className="w-full">
+                <table className="w-full table-fixed text-left border-collapse text-[11px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-gray-200 text-gray-500 font-bold uppercase text-[10px]">
-                      <th className="py-2.5 px-3">Candidate</th>
-                      <th className="py-2.5 px-3">Registration ID</th>
-                      <th className="py-2.5 px-3">Certification</th>
-                      <th className="py-2.5 px-3">Registered Level</th>
-                      <th className="py-2.5 px-3">Fee Paid</th>
-                      <th className="py-2.5 px-3">Payment</th>
-                      <th className="py-2.5 px-3">Scheduled Exam</th>
-                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-2 w-[16%]">Candidate</th>
+                      <th className="py-2.5 px-2 w-[17%]">Registration ID</th>
+                      <th className="py-2.5 px-2 w-[13%]">Certification</th>
+                      <th className="py-2.5 px-2 w-[14%]">Registered Level</th>
+                      <th className="py-2.5 px-2 w-[9%]">Fee Paid</th>
+                      <th className="py-2.5 px-2 w-[9%]">Payment</th>
+                      <th className="py-2.5 px-2 w-[12%]">Scheduled Exam</th>
+                      <th className="py-2.5 px-2 w-[10%]">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">

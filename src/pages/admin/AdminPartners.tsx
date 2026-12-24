@@ -425,16 +425,16 @@ export const AdminPartners: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[11px] border-b border-gray-200">
+          <div className="w-full">
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
                 <tr>
-                  <th className="py-3.5 px-6">Partner ID</th>
-                  <th className="py-3.5 px-6">Partner Details</th>
-                  <th className="py-3.5 px-6">Location</th>
-                  <th className="py-3.5 px-6">Programs</th>
-                  <th className="py-3.5 px-6">Status</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
+                  <th className="py-3 px-3 w-[14%]">Partner ID</th>
+                  <th className="py-3 px-3 w-[26%]">Partner Details</th>
+                  <th className="py-3 px-3 w-[20%]">Location</th>
+                  <th className="py-3 px-3 w-[16%]">Programs</th>
+                  <th className="py-3 px-3 w-[12%]">Status</th>
+                  <th className="py-3 px-3 text-right w-[12%]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">

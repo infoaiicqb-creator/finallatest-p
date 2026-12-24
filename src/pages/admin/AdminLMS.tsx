@@ -245,16 +245,16 @@ export const AdminLMS: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[11px] border-b border-gray-200">
+          <div className="w-full">
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
                 <tr>
-                  <th className="py-3.5 px-6">Course ID</th>
-                  <th className="py-3.5 px-6">Course Title</th>
-                  <th className="py-3.5 px-6">Domain</th>
-                  <th className="py-3.5 px-6">Type</th>
-                  <th className="py-3.5 px-6">Status</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
+                  <th className="py-3 px-4 w-[15%]">Course ID</th>
+                  <th className="py-3 px-4 w-[28%]">Course Title</th>
+                  <th className="py-3 px-4 w-[21%]">Domain</th>
+                  <th className="py-3 px-4 w-[14%]">Type</th>
+                  <th className="py-3 px-4 w-[12%]">Status</th>
+                  <th className="py-3 px-4 text-right w-[10%]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">

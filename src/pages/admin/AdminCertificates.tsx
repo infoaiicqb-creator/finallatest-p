@@ -559,16 +559,16 @@ export const AdminCertificates: React.FC = () => {
 
       {/* DESKTOP TABLE VIEW (>= md screens) */}
       <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0A1F3D] text-white font-bold text-[11px]">
+        <div className="w-full">
+          <table className="w-full table-fixed text-left text-[11px]">
+            <thead className="bg-[#0A1F3D] text-white font-bold text-[10.5px]">
               <tr>
-                <th className="py-3.5 px-6">Certificate No.</th>
-                <th className="py-3.5 px-6">Candidate Name</th>
-                <th className="py-3.5 px-6">Certification</th>
-                <th className="py-3.5 px-6">Issued On</th>
-                <th className="py-3.5 px-6">Status</th>
-                <th className="py-3.5 px-6 text-right">Actions (Direct CRUD)</th>
+                <th className="py-3 px-3 w-[20%]">Certificate No.</th>
+                <th className="py-3 px-3 w-[19%]">Candidate Name</th>
+                <th className="py-3 px-3 w-[21%]">Certification</th>
+                <th className="py-3 px-3 w-[12%]">Issued On</th>
+                <th className="py-3 px-3 w-[11%]">Status</th>
+                <th className="py-3 px-3 text-right w-[17%]">Actions (Direct CRUD)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">

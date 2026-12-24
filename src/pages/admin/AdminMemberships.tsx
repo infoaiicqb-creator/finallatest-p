@@ -475,17 +475,17 @@ export const AdminMemberships: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[11px] border-b border-gray-200">
+          <div className="w-full">
+            <table className="w-full table-fixed text-left text-xs">
+              <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
                 <tr>
-                  <th className="py-3.5 px-6">Member ID</th>
-                  <th className="py-3.5 px-6">Name / Organization</th>
-                  <th className="py-3.5 px-6">Type</th>
-                  <th className="py-3.5 px-6">Plan</th>
-                  <th className="py-3.5 px-6">Valid Till</th>
-                  <th className="py-3.5 px-6">Status</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
+                  <th className="py-3 px-3 w-[13%]">Member ID</th>
+                  <th className="py-3 px-3 w-[23%]">Name / Organization</th>
+                  <th className="py-3 px-3 w-[14%]">Type</th>
+                  <th className="py-3 px-3 w-[13%]">Plan</th>
+                  <th className="py-3 px-3 w-[14%]">Valid Till</th>
+                  <th className="py-3 px-3 w-[12%]">Status</th>
+                  <th className="py-3 px-3 text-right w-[11%]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">

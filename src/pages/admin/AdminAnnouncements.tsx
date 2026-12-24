@@ -234,15 +234,15 @@ export const AdminAnnouncements: React.FC = () => {
 
       {/* Table with Global Pagination */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[11px] border-b border-gray-200">
+        <div className="w-full">
+          <table className="w-full table-fixed text-left text-xs">
+            <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
               <tr>
-                <th className="py-3.5 px-6">Title & Message</th>
-                <th className="py-3.5 px-6">Audience</th>
-                <th className="py-3.5 px-6">Scheduled / Sent</th>
-                <th className="py-3.5 px-6">Status</th>
-                <th className="py-3.5 px-6 text-right">Actions</th>
+                <th className="py-3 px-4 w-[38%]">Title &amp; Message</th>
+                <th className="py-3 px-4 w-[18%]">Audience</th>
+                <th className="py-3 px-4 w-[18%]">Scheduled / Sent</th>
+                <th className="py-3 px-4 w-[14%]">Status</th>
+                <th className="py-3 px-4 text-right w-[12%]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
