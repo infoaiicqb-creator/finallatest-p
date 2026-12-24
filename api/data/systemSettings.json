@@ -1,6 +1,5 @@
 [
   {
-    "id": "general",
     "verificationEmail": "verification@aiicqb.org",
     "supportWhatsApp": "+49 152 3456 7890",
     "directorTitle": "Director – Certification",
@@ -17,6 +16,7 @@
     "firebaseStatus": "Configured & Online",
     "certificatePrefix": "AIICQB",
     "ceoName": "Kalik sham",
+    "id": "general",
     "key": "general",
     "portalVersion": "2026.1.0-PROD",
     "satisfactionRate": 99,
@@ -24,6 +24,7 @@
     "baseExamsCount": 100000,
     "baseCountriesCount": 40,
     "baseCertificationsCount": 75,
-    "updatedAt": "2026-12-21T05:18:24.934Z"
+    "updatedAt": "2026-12-21T05:18:24.934Z",
+    "_firestoreDocId": "general"
   }
 ]

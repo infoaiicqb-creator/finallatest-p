@@ -50,46 +50,11 @@ export const CandidateExams: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'upcoming' | 'completed' | 'all'>('all');
   const [upcoming, setUpcoming] = useState<any[]>(() => {
-    try {
-      const stateSchedule = (location.state as any)?.newSchedule;
-      const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-      const parsed = raw ? JSON.parse(raw) : [];
-      const stored = Array.isArray(parsed) ? parsed : [];
-      if (stateSchedule) {
-        const stateLvl = normalizeLevelKey(stateSchedule.level || stateSchedule.examLevel || stateSchedule.certificationLevel);
-        const exists = stored.some(
-          (u: any) =>
-            u &&
-            (u.id === stateSchedule.id ||
-              (stateSchedule.certificationId &&
-                u.certificationId === stateSchedule.certificationId &&
-                normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === stateLvl))
-        );
-        return exists ? stored : [stateSchedule, ...stored];
-      }
-      return stored;
-    } catch (_) {
-      return [];
-    }
+    const stateSchedule = (location.state as any)?.newSchedule;
+    return stateSchedule ? [stateSchedule] : [];
   });
-  const [completed, setCompleted] = useState<any[]>(() => {
-    try {
-      const raw = localStorage.getItem('aicqb_my_completed');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [attemptHistory, setAttemptHistory] = useState<any[]>(() => {
-    try {
-      const raw = localStorage.getItem('aicqb_my_attempts');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (_) {
-      return [];
-    }
-  });
+  const [completed, setCompleted] = useState<any[]>([]);
+  const [attemptHistory, setAttemptHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string; certificationId?: string } | null>(null);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);

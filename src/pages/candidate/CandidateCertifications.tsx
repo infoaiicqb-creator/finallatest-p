@@ -39,25 +39,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 
-const safeReadArray = <T = any>(key: string): T[] => {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (_) {
-    return [];
-  }
-};
-
 export const CandidateCertifications: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, candidate, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
 
-  const [certifications, setCertifications] = useState<Certification[]>(() => safeReadArray<Certification>('aicqb_all_certifications'));
-  const [loading, setLoading] = useState(false);
+  const [certifications, setCertifications] = useState<Certification[]>([]);
+  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [activeTab, setActiveTab] = useState<'all' | 'enrolled' | 'completed'>('all');
@@ -75,13 +64,13 @@ export const CandidateCertifications: React.FC = () => {
   const [showMobileFilterMenu, setShowMobileFilterMenu] = useState(false);
 
   // Candidate status (Level-Scoped Enrolled, Pending, Failed & Completed)
-  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_enrolled_cert_ids'));
+  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>([]);
   const [pendingCertIds, setPendingCertIds] = useState<string[]>([]);
   const [failedCertIds, setFailedCertIds] = useState<string[]>([]);
-  const [completedCertIds, setCompletedCertIds] = useState<string[]>(() => safeReadArray<string>('aicqb_completed_cert_ids'));
+  const [completedCertIds, setCompletedCertIds] = useState<string[]>([]);
   const [candidateCertificates, setCandidateCertificates] = useState<Certificate[]>([]);
-  const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>(() => safeReadArray<any>('aicqb_my_enrollments'));
-  const [examEnrollments, setExamEnrollments] = useState<any[]>(() => safeReadArray<any>('aicqb_exam_enrollments'));
+  const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>([]);
+  const [examEnrollments, setExamEnrollments] = useState<any[]>([]);
 
   // Modals
   const [selectedForLevelModal, setSelectedForLevelModal] = useState<Certification | null>(null);

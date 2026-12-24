@@ -835,6 +835,7 @@ export async function enrollCertification(req, res) {
       action: 'Candidate Enrolled',
       updatedData: { enrollmentId: enrollment.id, candidateName, examFee: cert.examFee }
     });
+    await db.assertFirestoreSynced();
 
     return res.status(200).json({
       success: true,
@@ -1091,7 +1092,7 @@ export async function createCertification(req, res) {
     });
   } catch (err) {
     console.error('createCertification error:', err);
-    return res.status(500).json({ success: false, message: 'Failed to create certification' });
+    return res.status(err?.status || 500).json({ success: false, message: err?.message || 'Failed to create certification' });
   }
 }
 

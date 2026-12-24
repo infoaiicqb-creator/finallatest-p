@@ -2675,8 +2675,9 @@ export async function createExamAdmin(req, res) {
     const resolvedDate = (scheduledDate || dateFormatted || '').trim() || 'Nov 16, 2026';
     const resolvedTime = (scheduledTime || timeFormatted || '').trim() || '10:00 AM - 11:30 AM';
 
+    const newId = `exam_${Date.now()}`;
     const newExam = {
-      id: `exam_${Date.now()}`,
+      id: newId,
       examCode: cleanCode,
       examName: examName.trim(),
       certificationCode: (certificationCode || cleanCode).trim().toUpperCase(),
@@ -2693,8 +2694,13 @@ export async function createExamAdmin(req, res) {
       updatedAt: new Date().toISOString(),
     };
 
-    db.addDoc('exams', newExam);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('exams', newExam);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('exams', newId);
+      throw syncErr;
+    }
     logAudit(req, 'CREATE_EXAM', 'Examination Management', `Created exam: ${newExam.examCode} (${newExam.examName})`);
 
     return res.status(201).json({ success: true, message: 'Exam created successfully', exam: newExam });
@@ -2824,8 +2830,9 @@ export async function createQuestionAdmin(req, res) {
         ? Number(points)
         : Number(matchedCert?.examPatternConfig?.questionMarks) || (certCode === 'AIICQB-JD-CP-001' ? 2 : 10);
 
+    const qId = `q_${Date.now()}`;
     const newQuestion = {
-      id: `q_${Date.now()}`,
+      id: qId,
       certificationCode: matchedCert ? matchedCert.code : (certCode || 'AIICQB-ST-CP-001'),
       certificationId: matchedCert ? matchedCert.id : (certificationId || `cert_${certCode.toLowerCase().replace(/[^a-z0-9]/g, '_')}`),
       certificationName: matchedCert?.name || matchedCert?.certificationName || certCode,
@@ -2845,8 +2852,13 @@ export async function createQuestionAdmin(req, res) {
       updatedAt: new Date().toISOString(),
     };
 
-    db.addDoc('questions', newQuestion);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('questions', newQuestion);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('questions', qId);
+      throw syncErr;
+    }
     logAudit(req, 'CREATE_QUESTION', 'Examination Management', `Created question in ${newQuestion.certificationCode} [${resolvedLevel}]`);
 
     return res.status(201).json({ success: true, message: 'Question created successfully', question: newQuestion });

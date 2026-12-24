@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Settings,
   Users,
@@ -56,6 +57,11 @@ export const AdminSettings: React.FC = () => {
   });
 
   useEffect(() => {
+    loadSettings();
+    loadFirebaseStatus();
+  }, []);
+
+  useFirestoreRealtimeSync(['systemSettings', 'auditLogs'], () => {
     loadSettings();
     loadFirebaseStatus();
   }, []);

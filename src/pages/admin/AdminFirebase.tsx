@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { firebaseConfig } from '../../config/firebase';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Cloud,
   Database,
@@ -61,6 +62,14 @@ export const AdminFirebase: React.FC = () => {
   useEffect(() => {
     loadAll();
   }, []);
+
+  useFirestoreRealtimeSync(
+    ['candidates', 'certifications', 'certificates', 'exams', 'examEnrollments', 'payments', 'users', 'trainingPartners', 'auditLogs'],
+    () => {
+      loadAll();
+    },
+    []
+  );
 
   const loadAll = async () => {
     if (!status && collections.length === 0) setLoading(true);

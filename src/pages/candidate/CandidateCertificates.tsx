@@ -15,21 +15,9 @@ import { normalizeLevelKey, canonicalLevelName, getLevelExamCode } from '../../u
 export const CandidateCertificates: React.FC = () => {
   const { user, candidate, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
-  const [certificates, setCertificates] = useState<Certificate[]>(() => {
-    try {
-      const raw = localStorage.getItem('aicqb_my_certs');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (_) { return []; }
-  });
-  const [enrolledExams, setEnrolledExams] = useState<any[]>(() => {
-    try {
-      const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (_) { return []; }
-  });
-  const [loading, setLoading] = useState(false);
+  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [enrolledExams, setEnrolledExams] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [activeTab, setActiveTab] = useState<'earned' | 'progress'>('earned');
 
@@ -157,15 +145,7 @@ export const CandidateCertificates: React.FC = () => {
         try { localStorage.setItem('aicqb_my_certs', JSON.stringify(finalCerts)); } catch (_) { }
       }
 
-      const localUpcoming = (() => {
-        try {
-          const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-          const parsed = raw ? JSON.parse(raw) : [];
-          return Array.isArray(parsed) ? parsed : [];
-        } catch (_) { return []; }
-      })();
-
-      const rawUpcoming = resSched?.success && Array.isArray(resSched.upcoming) ? [...resSched.upcoming] : [...localUpcoming];
+      const rawUpcoming = resSched?.success && Array.isArray(resSched.upcoming) ? [...resSched.upcoming] : [];
       const freshUpcoming = rawUpcoming.filter(
         (u: any) =>
           !u?.reEnrollRequired &&

@@ -1,35 +1,38 @@
 [
   {
-    "id": "lvl_exp",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "levelCode": "EXP",
     "levelId": "lvl_exp",
     "name": "Expert Level",
     "description": "Complex enterprise workflows, scalability, optimization, and team leadership.",
     "defaultExamFeeINR": 1,
+    "id": "lvl_exp",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "lvl_exp"
   },
   {
-    "id": "lvl_fnd",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "levelCode": "FND",
     "levelId": "lvl_fnd",
     "name": "Foundation Level",
     "description": "Introductory principles, foundational taxonomy, and core domain definitions.",
     "defaultExamFeeINR": 1,
+    "id": "lvl_fnd",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "lvl_fnd"
   },
   {
-    "id": "lvl_prf",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "levelCode": "PRF",
     "levelId": "lvl_prf",
     "name": "Professional Level",
     "description": "Comprehensive practitioner expertise, architecture validation, and applied design.",
     "defaultExamFeeINR": 1,
+    "id": "lvl_prf",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "lvl_prf"
   }
 ]

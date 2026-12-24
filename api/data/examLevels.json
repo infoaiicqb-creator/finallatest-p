@@ -1,12 +1,11 @@
 [
   {
-    "id": "ex_lvl_exp_st_001",
     "examDuration": 120,
     "examEligibility": "Minimum 3+ years in QA engineering or architectural experience.",
     "intermediatePercentage": 40,
     "questionBankId": "qb_exp_st_001",
     "createdAt": "2026-01-15T10:00:00.000Z",
-    "passingPercentage": 50,
+    "passingPercentage": 75,
     "easyPercentage": 10,
     "levelId": "lvl_exp",
     "certificationDetails": "Elite credential demonstrating enterprise automation leadership and scalable framework design.",
@@ -16,6 +15,7 @@
       "Advanced telemetry, flaky test quarantine strategies, and security validation",
       "Enterprise AI-driven self-healing test automation and executive compliance"
     ],
+    "id": "ex_lvl_exp_st_001",
     "negativeMarkingValue": 0,
     "negativeMarkingEnabled": false,
     "certificationId": "cert_aiicqb_st_cp_001",
@@ -27,15 +27,15 @@
     "levelStatus": "Active",
     "totalQuestions": 50,
     "levelCode": "EL",
-    "passingThreshold": 50,
+    "passingThreshold": 75,
     "totalMarks": 100,
     "examFee": 1,
     "examFeeUSD": 0.01,
     "examFeeINR": 1,
-    "updatedAt": "2026-12-23T13:57:53.121Z"
+    "updatedAt": "2026-12-23T13:57:53.121Z",
+    "_firestoreDocId": "ex_lvl_exp_st_001"
   },
   {
-    "id": "ex_lvl_exp_wd_001",
     "totalQuestions": 50,
     "examFee": 1,
     "examFeeUSD": 0.01,
@@ -46,7 +46,7 @@
     "questionBankId": "qb_exp_cert_aiicqb_wd_cp_001",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "levelCode": "EL",
-    "passingPercentage": 50,
+    "passingPercentage": 75,
     "easyPercentage": 10,
     "levelId": "lvl_exp",
     "certificationDetails": "Expert Java Architect and Specialist credential for distributed enterprise solutions.",
@@ -55,6 +55,7 @@
       "Distributed transactions, Kafka stream processing, and event sourcing",
       "Enterprise security, zero-trust services, and cloud-native architecture"
     ],
+    "id": "ex_lvl_exp_wd_001",
     "examFeeINR": 1,
     "updatedAt": "2026-12-07T17:42:34.259Z",
     "negativeMarkingValue": 0,
@@ -65,10 +66,10 @@
     "certificationCode": "AIICQB-JD-CP-001",
     "hardPercentage": 50,
     "allowedAttempts": 3,
-    "levelStatus": "Active"
+    "levelStatus": "Active",
+    "_firestoreDocId": "ex_lvl_exp_wd_001"
   },
   {
-    "id": "ex_lvl_fnd_st_001",
     "totalQuestions": 50,
     "examDuration": 60,
     "totalMarks": 100,
@@ -76,7 +77,7 @@
     "intermediatePercentage": 30,
     "questionBankId": "qb_fnd_st_001",
     "createdAt": "2026-01-15T10:00:00.000Z",
-    "passingPercentage": 50,
+    "passingPercentage": 70,
     "easyPercentage": 60,
     "levelId": "lvl_fnd",
     "certificationDetails": "Globally recognized Foundation Certification validating core automation principles with Playwright.",
@@ -86,6 +87,7 @@
       "Locators, page object models, and test reporting",
       "Debugging, traces, and CI/CD basics"
     ],
+    "id": "ex_lvl_fnd_st_001",
     "negativeMarkingValue": 0,
     "negativeMarkingEnabled": false,
     "certificationId": "cert_aiicqb_st_cp_001",
@@ -96,14 +98,14 @@
     "allowedAttempts": 3,
     "levelStatus": "Active",
     "levelCode": "FL",
-    "passingThreshold": 50,
+    "passingThreshold": 70,
     "examFee": 1,
     "examFeeUSD": 0.01,
     "examFeeINR": 1,
-    "updatedAt": "2026-12-23T13:57:53.111Z"
+    "updatedAt": "2026-12-23T13:57:53.111Z",
+    "_firestoreDocId": "ex_lvl_fnd_st_001"
   },
   {
-    "id": "ex_lvl_fnd_wd_001",
     "totalQuestions": 50,
     "examFee": 1,
     "examFeeUSD": 0.01,
@@ -114,7 +116,7 @@
     "questionBankId": "qb_fnd_cert_aiicqb_wd_cp_001",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "levelCode": "FL",
-    "passingPercentage": 50,
+    "passingPercentage": 70,
     "easyPercentage": 60,
     "levelId": "lvl_fnd",
     "certificationDetails": "Foundation credential for Java developers verifying core language and standard library proficiency.",
@@ -123,6 +125,7 @@
       "Exception handling, unit testing, and build tools",
       "Basic SQL, JDBC, and REST API consumption"
     ],
+    "id": "ex_lvl_fnd_wd_001",
     "examFeeINR": 1,
     "updatedAt": "2026-12-07T17:42:34.236Z",
     "negativeMarkingValue": 0,
@@ -133,16 +136,16 @@
     "certificationCode": "AIICQB-JD-CP-001",
     "hardPercentage": 10,
     "allowedAttempts": 3,
-    "levelStatus": "Active"
+    "levelStatus": "Active",
+    "_firestoreDocId": "ex_lvl_fnd_wd_001"
   },
   {
-    "id": "ex_lvl_prf_st_001",
     "examDuration": 90,
     "examEligibility": "Minimum 1+ years in automation testing or completion of Foundation level.",
     "intermediatePercentage": 50,
     "questionBankId": "qb_prf_st_001",
     "createdAt": "2026-01-15T10:00:00.000Z",
-    "passingPercentage": 50,
+    "passingPercentage": 70,
     "easyPercentage": 30,
     "levelId": "lvl_prf",
     "certificationDetails": "Industry standard practitioner credential demonstrating production-ready automation architecture.",
@@ -152,6 +155,7 @@
       "Custom reporters, authentication reuse, and multi-tenant test suites",
       "Performance testing, visual regression testing, and CI pipeline gating"
     ],
+    "id": "ex_lvl_prf_st_001",
     "negativeMarkingValue": 0,
     "negativeMarkingEnabled": false,
     "certificationId": "cert_aiicqb_st_cp_001",
@@ -163,15 +167,15 @@
     "levelStatus": "Active",
     "totalQuestions": 50,
     "levelCode": "PL",
-    "passingThreshold": 50,
+    "passingThreshold": 70,
     "totalMarks": 100,
     "examFee": 1,
     "examFeeUSD": 0.01,
     "examFeeINR": 1,
-    "updatedAt": "2026-12-23T13:57:53.116Z"
+    "updatedAt": "2026-12-23T13:57:53.116Z",
+    "_firestoreDocId": "ex_lvl_prf_st_001"
   },
   {
-    "id": "ex_lvl_prf_wd_001",
     "totalQuestions": 50,
     "examFee": 1,
     "examFeeUSD": 0.01,
@@ -182,7 +186,7 @@
     "questionBankId": "qb_prf_cert_aiicqb_wd_cp_001",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "levelCode": "PL",
-    "passingPercentage": 50,
+    "passingPercentage": 70,
     "easyPercentage": 30,
     "levelId": "lvl_prf",
     "certificationDetails": "Professional Java developer credential for building enterprise microservices.",
@@ -191,6 +195,7 @@
       "Concurrency, JVM performance profiling, and design patterns",
       "Dockerization, security integration, and reactive programming"
     ],
+    "id": "ex_lvl_prf_wd_001",
     "examFeeINR": 1,
     "updatedAt": "2026-12-07T17:42:34.254Z",
     "negativeMarkingValue": 0,
@@ -201,6 +206,7 @@
     "certificationCode": "AIICQB-JD-CP-001",
     "hardPercentage": 20,
     "allowedAttempts": 3,
-    "levelStatus": "Active"
+    "levelStatus": "Active",
+    "_firestoreDocId": "ex_lvl_prf_wd_001"
   }
 ]

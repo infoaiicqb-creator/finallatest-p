@@ -3,6 +3,7 @@ import { api } from '../../services/api';
 import { Certificate } from '../../types';
 import { CertificateModal } from '../../components/CertificateModal';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   ShieldCheck,
   Search,
@@ -97,6 +98,10 @@ export const AdminVerification: React.FC = () => {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   useEffect(() => {
+    fetchData();
+  }, []);
+
+  useFirestoreRealtimeSync(['certificates', 'certificateVerification'], () => {
     fetchData();
   }, []);
 

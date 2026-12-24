@@ -2417,13 +2417,18 @@ export async function createPaymentAdmin(req, res) {
       updatedAt: now,
     };
 
-    db.addDoc('payments', newPayment);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('payments', newPayment);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('payments', newPayment.id);
+      throw syncErr;
+    }
     logAudit(req, 'RECORD_PAYMENT', 'Finance & Payments', `Manually recorded payment: ${newPayment.paymentId} (₹${newPayment.amount})`);
 
     return res.status(201).json({ success: true, message: 'Payment recorded successfully', payment: newPayment });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to create payment record' });
+    return res.status(err?.status || 500).json({ success: false, message: err?.message || 'Failed to create payment record' });
   }
 }
 

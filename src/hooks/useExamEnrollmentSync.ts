@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
+import { subscribeRealtimeCollections } from './useFirestoreRealtimeSync';
 
 /**
  * Keeps Candidate Portal UI synchronized in real-time across mobile/desktop devices
@@ -30,6 +31,11 @@ export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
     window.addEventListener('aicqb:certificate-earned', triggerSafe);
     window.addEventListener('aicqb:data-synced', triggerSafe);
     document.addEventListener('visibilitychange', onVisibility);
+
+    const unsubscribeStream = subscribeRealtimeCollections(
+      ['examEnrollments', 'enrollments', 'certificates', 'payments', 'examSchedules', 'examAttempts', 'results', 'certifications', 'examLevels', 'candidates', 'users'],
+      triggerSafe
+    );
 
     let bc: BroadcastChannel | null = null;
     try {
@@ -88,6 +94,7 @@ export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
     }
 
     return () => {
+      unsubscribeStream();
       window.removeEventListener('focus', triggerSafe);
       window.removeEventListener('aicqb:certificate-earned', triggerSafe);
       window.removeEventListener('aicqb:data-synced', triggerSafe);

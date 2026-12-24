@@ -1243,8 +1243,13 @@ export async function addPartner(req, res) {
       updatedAt: new Date().toISOString(),
     };
 
-    db.addDoc('trainingPartners', newPartner);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('trainingPartners', newPartner);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('trainingPartners', newPartner.id);
+      throw syncErr;
+    }
     logAudit(req, 'ADD_PARTNER', 'Training Partner Management', `Added partner: ${newPartner.name} (${partnerId})`);
 
     return res.status(201).json({ success: true, message: 'Partner registered successfully', partner: newPartner });
@@ -1360,8 +1365,13 @@ export async function addMembership(req, res) {
       updatedAt: new Date().toISOString(),
     };
 
-    db.addDoc('memberships', newMember);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('memberships', newMember);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('memberships', newMember.id);
+      throw syncErr;
+    }
     logAudit(req, 'ADD_MEMBERSHIP', 'Membership Management', `Created membership: ${memberId} - ${newMember.name}`);
 
     return res.status(201).json({ success: true, message: 'Membership registered successfully', member: newMember });
@@ -1453,8 +1463,13 @@ export async function addLMSCourse(req, res) {
       createdAt: new Date().toISOString(),
     };
 
-    db.addDoc('learningMaterials', newCourse);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('learningMaterials', newCourse);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('learningMaterials', newCourse.id);
+      throw syncErr;
+    }
     logAudit(req, 'ADD_COURSE', 'Content & Learning Management (LMS)', `Created content: ${newCourse.title}`);
 
     return res.status(201).json({ success: true, message: 'Learning content added', course: newCourse });
@@ -1538,8 +1553,13 @@ export async function createAnnouncement(req, res) {
       createdAt: new Date().toISOString(),
     };
 
-    db.addDoc('announcements', newAnnouncement);
-    await db.assertFirestoreSynced();
+    try {
+      db.addDoc('announcements', newAnnouncement);
+      await db.assertFirestoreSynced();
+    } catch (syncErr) {
+      db.rollbackDoc('announcements', newAnnouncement.id);
+      throw syncErr;
+    }
     logAudit(req, 'CREATE_ANNOUNCEMENT', 'Communication & Announcements', `Announcement created: ${newAnnouncement.title}`);
 
     return res.status(201).json({ success: true, message: 'Announcement created', announcement: newAnnouncement });

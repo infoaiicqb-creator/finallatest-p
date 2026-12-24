@@ -17,6 +17,7 @@ import certificateRoutes from './routes/certificateRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
 import contentRoutes from './routes/contentRoutes.js';
+import realtimeRoutes from './routes/realtimeRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -192,6 +193,7 @@ const createApiRouter = () => {
   router.use('/admin', adminRoutes);
   router.use('/support', supportRoutes);
   router.use('/content', contentRoutes);
+  router.use('/realtime', realtimeRoutes);
   return router;
 };
 

@@ -1,90 +1,98 @@
 [
   {
-    "id": "dom_ai_ml",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "AI",
     "name": "AI & Machine Learning",
     "description": "Artificial intelligence, machine learning, deep learning, LLMs, and intelligent automation systems.",
+    "id": "dom_ai_ml",
     "domainId": "dom_ai_ml",
     "slug": "ai-ml",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_ai_ml"
   },
   {
-    "id": "dom_cloud",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "CL",
     "name": "Cloud Computing",
     "description": "Multi-cloud architecture, infrastructure as code, serverless computing, and enterprise cloud reliability.",
+    "id": "dom_cloud",
     "domainId": "dom_cloud",
     "slug": "cloud-computing",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_cloud"
   },
   {
-    "id": "dom_cybersecurity",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "CY",
     "name": "Cybersecurity",
     "description": "Information security, threat modeling, vulnerability management, ethical hacking, and defense operations.",
+    "id": "dom_cybersecurity",
     "domainId": "dom_cybersecurity",
     "slug": "cybersecurity",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_cybersecurity"
   },
   {
-    "id": "dom_data_science",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "DS",
     "name": "Data Science & Analytics",
     "description": "Data analytics, statistical modeling, machine learning pipelines, visualization, and big data architectures.",
+    "id": "dom_data_science",
     "domainId": "dom_data_science",
     "slug": "data-science",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_data_science"
   },
   {
-    "id": "dom_devops",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "DO",
     "name": "DevOps & SRE",
     "description": "CI/CD pipelines, container orchestration, Kubernetes, Site Reliability Engineering, and observability.",
+    "id": "dom_devops",
     "domainId": "dom_devops",
     "slug": "devops",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_devops"
   },
   {
-    "id": "dom_general",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "GEN",
     "name": "Other",
     "description": "Cross-disciplinary technology, business analysis, and product management qualifications.",
+    "id": "dom_general",
     "domainId": "dom_general",
     "slug": "other",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_general"
   },
   {
-    "id": "dom_software_testing",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "ST",
     "name": "Software Testing & Quality Engineering",
     "description": "Quality assurance, manual testing, test automation, Playwright, Selenium, and performance engineering.",
+    "id": "dom_software_testing",
     "domainId": "dom_software_testing",
     "slug": "software-testing",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_software_testing"
   },
   {
-    "id": "dom_web_dev",
     "createdAt": "2026-01-15T10:00:00.000Z",
     "codePrefix": "WD",
     "name": "Web Development",
     "description": "Full-stack web application development, modern frontend frameworks, backend APIs, and distributed systems.",
+    "id": "dom_web_dev",
     "domainId": "dom_web_dev",
     "slug": "web-dev",
     "status": "Active",
-    "updatedAt": "2026-01-15T10:00:00.000Z"
+    "updatedAt": "2026-01-15T10:00:00.000Z",
+    "_firestoreDocId": "dom_web_dev"
   }
 ]

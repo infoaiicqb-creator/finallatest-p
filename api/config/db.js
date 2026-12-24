@@ -1,8 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import { EventEmitter } from 'events';
 import { fileURLToPath } from 'url';
 import {
   getFirebaseStatus,
+  getFirestore,
   syncDocToFirestore,
   deleteDocFromFirestore,
   syncCollectionToFirestore,
@@ -35,6 +37,74 @@ const firestoreHydratedAt = {};
 const inFlightHydrations = new Map();
 const pendingLocalMutations = {};
 const pendingFirestoreWrites = new Set();
+
+export const realtimeEvents = new EventEmitter();
+realtimeEvents.setMaxListeners(200);
+const collectionVersions = {};
+let versionPushTimer = null;
+
+function notifyCollectionChange(name, op, id = null) {
+  if (!name) return;
+  const now = Date.now();
+  const prev = Number(collectionVersions[name] || 0);
+  const nextVersion = now > prev ? now : prev + 1;
+  collectionVersions[name] = nextVersion;
+  realtimeEvents.emit('change', {
+    collection: name,
+    op,
+    id: id ? String(id) : null,
+    version: nextVersion,
+    at: new Date(now).toISOString(),
+  });
+
+  // Persist lightweight cross-instance sync versions doc to Firestore (debounced, never blocks mutations)
+  if (name !== '_system_health' && process.env.NODE_ENV !== 'test') {
+    const fbStatus = getFirebaseStatus();
+    if (fbStatus.isConnected) {
+      if (versionPushTimer) clearTimeout(versionPushTimer);
+      versionPushTimer = setTimeout(() => {
+        versionPushTimer = null;
+        try {
+          const fsDb = getFirestore();
+          if (fsDb) {
+            fsDb
+              .collection('_system_health')
+              .doc('realtime_sync')
+              .set({ versions: { ...collectionVersions }, updatedAt: new Date().toISOString() }, { merge: true })
+              .catch(() => {});
+          }
+        } catch (_) {}
+      }, 150);
+    }
+  }
+}
+
+export function getLocalCollectionVersions() {
+  return { ...collectionVersions };
+}
+
+export async function getGlobalCollectionVersions() {
+  const merged = { ...collectionVersions };
+  try {
+    const fsDb = getFirestore();
+    if (fsDb && getFirebaseStatus().isConnected) {
+      const snap = await Promise.race([
+        fsDb.collection('_system_health').doc('realtime_sync').get(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      if (snap && snap.exists) {
+        const remote = snap.data()?.versions || {};
+        for (const [k, v] of Object.entries(remote)) {
+          const num = Number(v || 0);
+          if (num > Number(merged[k] || 0)) {
+            merged[k] = num;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+  return merged;
+}
 
 function trackFirestoreWrite(promise) {
   if (!promise || typeof promise.then !== 'function') return;
@@ -296,6 +366,7 @@ export const db = {
     });
     trackLocalMutation(name, docData.id, 'upsert', docData);
     trackFirestoreWrite(syncDocToFirestore(name, docData.id, docData));
+    notifyCollectionChange(name, 'upsert', docData.id);
     return docData;
   },
 
@@ -350,6 +421,7 @@ export const db = {
     saveCollection(name, list);
     trackLocalMutation(name, docData.id, 'upsert', docData);
     trackFirestoreWrite(syncDocToFirestore(name, docData.id, docData));
+    notifyCollectionChange(name, 'create', docData.id);
     return docData;
   },
 
@@ -438,6 +510,7 @@ export const db = {
       const docKey = list[index]._firestoreDocId || list[index].id || id;
       trackLocalMutation(name, docKey, 'upsert', list[index]);
       trackFirestoreWrite(syncDocToFirestore(name, docKey, list[index]));
+      notifyCollectionChange(name, 'update', docKey);
       return list[index];
     }
     return null;
@@ -469,6 +542,9 @@ export const db = {
     for (const docId of docIdsToDelete) {
       trackLocalMutation(name, docId, 'delete');
       trackFirestoreWrite(deleteDocFromFirestore(name, docId));
+    }
+    if (targets.length > 0 || docIdsToDelete.size > 0) {
+      notifyCollectionChange(name, 'delete', id);
     }
     return targets.length > 0;
   },
@@ -507,10 +583,11 @@ export const db = {
    * Hydrate a collection directly from Firebase Firestore (single source of truth).
    * On Vercel serverless, defaults to 0ms TTL so multi-instance reads never serve stale /tmp caches.
    */
-  async hydrateCollection(name, { force = false, maxAgeMs, strict = false } = {}) {
+  async hydrateCollection(name, { force = false, maxAgeMs, strict } = {}) {
+    const isStrict = strict !== undefined ? strict : Boolean(process.env.VERCEL && process.env.NODE_ENV !== 'test');
     const fbStatus = getFirebaseStatus();
     if (!fbStatus.isConnected) {
-      if (strict && process.env.VERCEL && process.env.NODE_ENV !== 'test') {
+      if (isStrict && process.env.VERCEL && process.env.NODE_ENV !== 'test') {
         const err = new Error('Firebase Firestore is not connected on this server deployment. Configure FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT) environment variables.');
         err.code = 'FIREBASE_NOT_CONFIGURED';
         err.status = 503;
@@ -533,7 +610,7 @@ export const db = {
     if (name === 'candidates' || name === 'users') {
       const delLastSync = firestoreHydratedAt.deletedAccounts || 0;
       if (force || !delLastSync || Date.now() - delLastSync >= resolvedMaxAge) {
-        await this.hydrateCollection('deletedAccounts', { force, maxAgeMs, strict });
+        await this.hydrateCollection('deletedAccounts', { force, maxAgeMs, strict: isStrict });
       }
     }
 
@@ -559,7 +636,7 @@ export const db = {
         }
         return loadCollection(name);
       } catch (err) {
-        if (strict) throw err;
+        if (isStrict) throw err;
         return loadCollection(name);
       } finally {
         inFlightHydrations.delete(name);
