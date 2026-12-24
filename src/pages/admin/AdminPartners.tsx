@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Building2,
   Plus,
@@ -39,15 +40,8 @@ interface TrainingPartner {
 }
 
 export const AdminPartners: React.FC = () => {
-  const [partners, setPartners] = useState<TrainingPartner[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_partners');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [partners, setPartners] = useState<TrainingPartner[]>([]);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   // Filters
@@ -94,7 +88,6 @@ export const AdminPartners: React.FC = () => {
       const res = await api.getAdminPartners();
       if (res.success && Array.isArray(res.partners)) {
         setPartners(res.partners);
-        try { localStorage.setItem('aicqb_admin_partners', JSON.stringify(res.partners)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load training partners:', err);
@@ -107,6 +100,10 @@ export const AdminPartners: React.FC = () => {
   useEffect(() => {
     fetchPartners();
   }, []);
+
+  useFirestoreRealtimeSync(['trainingPartners'], () => {
+    fetchPartners();
+  });
 
   const openAddModal = () => {
     setEditingPartner(null);
@@ -198,11 +195,7 @@ export const AdminPartners: React.FC = () => {
         return;
       }
       setConfirmDeletePartner(null);
-      setPartners((prev) => {
-        const next = prev.filter((p) => p.id !== partner.id && p.partnerId !== partner.partnerId);
-        try { localStorage.setItem('aicqb_admin_partners', JSON.stringify(next)); } catch (_) { }
-        return next;
-      });
+      setPartners((prev) => prev.filter((p) => p.id !== partner.id && p.partnerId !== partner.partnerId));
       showToast(`Partner "${partner.name}" permanently deleted.`);
       await fetchPartners();
     } catch (err: any) {

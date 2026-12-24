@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { SupportTicket } from '../../types';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Headphones,
   MessageSquare,
@@ -35,6 +36,10 @@ export const CandidateSupport: React.FC = () => {
     loadTickets();
   }, []);
 
+  useFirestoreRealtimeSync(['supportTickets'], () => {
+    loadTickets();
+  });
+
   const loadTickets = async () => {
     try {
       setLoading(true);
@@ -59,11 +64,13 @@ export const CandidateSupport: React.FC = () => {
     try {
       setSubmitting(true);
       const res = await api.createTicket({ subject, category, message });
-      if (res.success) {
+      if (res && res.success) {
         setShowCreateModal(false);
         setSubject('');
         setMessage('');
-        loadTickets();
+        await loadTickets();
+      } else {
+        alert(res?.message || 'Failed to raise ticket.');
       }
     } catch (err: any) {
       alert(err.message || 'Failed to raise ticket.');

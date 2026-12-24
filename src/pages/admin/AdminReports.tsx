@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   BarChart3,
   Users,
@@ -19,15 +20,8 @@ import {
 } from 'lucide-react';
 
 export const AdminReports: React.FC = () => {
-  const [data, setData] = useState<any>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_reports');
-      return c ? JSON.parse(c) : null;
-    } catch (_) {
-      return null;
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [hoveredBar, setHoveredBar] = useState<any | null>(null);
@@ -35,6 +29,11 @@ export const AdminReports: React.FC = () => {
   useEffect(() => {
     loadReportsData();
   }, []);
+
+  useFirestoreRealtimeSync(
+    ['candidates', 'users', 'deletedAccounts', 'examAttempts', 'results', 'certificates', 'enrollments', 'payments'],
+    () => loadReportsData(true)
+  );
 
   const loadReportsData = async (silent = false) => {
     try {
@@ -44,7 +43,6 @@ export const AdminReports: React.FC = () => {
       const res = await api.getReportsAnalytics();
       if (res && res.success && res.data) {
         setData(res.data);
-        try { localStorage.setItem('aicqb_admin_reports', JSON.stringify(res.data)); } catch (_) { }
         setLastUpdated(new Date());
       }
     } catch (err) {

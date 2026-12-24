@@ -12,6 +12,7 @@ const getGeneralSettings = () => {
 export async function getSiteConfig(_req, res) {
   try {
     await db.hydrateCollections([
+      'deletedAccounts',
       'systemSettings',
       'certifications',
       'candidates',
@@ -20,15 +21,19 @@ export async function getSiteConfig(_req, res) {
       'examEnrollments',
       'trainingPartners',
       'certification_domains',
-    ]);
+    ], { force: true });
 
     const settings = getGeneralSettings();
     const rateSetting = db.findOne('systemSettings', s => s.id === 'exchangeRate' || s.key === 'exchangeRate');
     const exchangeRate = Number(settings.exchangeRate || rateSetting?.value || 0) || null;
 
-    const certs = db.find('certifications', c => !c.status || c.status === 'Active');
+    const deletedAccounts = db.getCollection('deletedAccounts') || [];
+    const deletedUids = new Set(deletedAccounts.map(d => String(d?.uid || d?.id || '')).filter(Boolean));
+    const certs = db.find('certifications', c => !c.isDeleted && (!c.status || c.status === 'Active'));
     const domains = db.getCollection('certification_domains');
-    const candidates = db.getCollection('candidates');
+    const candidates = (db.getCollection('candidates') || []).filter(
+      c => c && !deletedUids.has(String(c.uid || c.id || '')) && String(c.status || '').toLowerCase() !== 'deleted'
+    );
     const certificates = db.getCollection('certificates');
     const attempts = db.getCollection('examAttempts');
     const enrollments = db.getCollection('examEnrollments');
@@ -81,7 +86,7 @@ export async function getSiteConfig(_req, res) {
 
 export async function getPricingPlans(_req, res) {
   try {
-    await db.hydrateCollections(['pricingPlans', 'systemSettings']);
+    await db.hydrateCollections(['pricingPlans', 'systemSettings'], { force: true });
     const plans = db
       .find('pricingPlans', p => !p.status || p.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -94,7 +99,7 @@ export async function getPricingPlans(_req, res) {
 
 export async function getCareers(_req, res) {
   try {
-    await db.hydrateCollection('careers');
+    await db.hydrateCollection('careers', { force: true });
     const jobs = db
       .find('careers', j => !j.status || j.status === 'Active' || j.status === 'Open')
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
@@ -123,6 +128,7 @@ export async function applyCareer(req, res) {
       status: 'Submitted',
       appliedAt: new Date().toISOString(),
     });
+    await db.assertFirestoreSynced();
     res.status(201).json({ success: true, application, message: 'Application submitted successfully.' });
   } catch (err) {
     console.error('[Content] applyCareer error:', err.message);
@@ -132,7 +138,7 @@ export async function applyCareer(req, res) {
 
 export async function getEvents(_req, res) {
   try {
-    await db.hydrateCollection('events');
+    await db.hydrateCollection('events', { force: true });
     const events = db
       .find('events', e => !e.status || e.status === 'Active' || e.status === 'Upcoming')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -159,6 +165,7 @@ export async function registerEvent(req, res) {
       status: 'Registered',
       registeredAt: new Date().toISOString(),
     });
+    await db.assertFirestoreSynced();
     res.status(201).json({ success: true, registration, message: 'Successfully registered for the event.' });
   } catch (err) {
     console.error('[Content] registerEvent error:', err.message);
@@ -168,7 +175,7 @@ export async function registerEvent(req, res) {
 
 export async function getBlogPosts(_req, res) {
   try {
-    await db.hydrateCollection('blogPosts');
+    await db.hydrateCollection('blogPosts', { force: true });
     const posts = db
       .find('blogPosts', p => !p.status || p.status === 'Published' || p.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -181,7 +188,7 @@ export async function getBlogPosts(_req, res) {
 
 export async function getResources(_req, res) {
   try {
-    await db.hydrateCollection('resources');
+    await db.hydrateCollection('resources', { force: true });
     const resources = db
       .find('resources', r => !r.status || r.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -194,7 +201,7 @@ export async function getResources(_req, res) {
 
 export async function getFaqs(_req, res) {
   try {
-    await db.hydrateCollection('faqs');
+    await db.hydrateCollection('faqs', { force: true });
     const faqs = db
       .find('faqs', f => !f.status || f.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -207,7 +214,7 @@ export async function getFaqs(_req, res) {
 
 export async function getPublicPartners(_req, res) {
   try {
-    await db.hydrateCollection('trainingPartners');
+    await db.hydrateCollection('trainingPartners', { force: true });
     const partners = db
       .find('trainingPartners', p => !p.status || p.status === 'Active' || p.status === 'Verified')
       .map(p => ({
@@ -244,6 +251,7 @@ export async function applyPartner(req, res) {
       status: 'Pending Review',
       submittedAt: new Date().toISOString(),
     });
+    await db.assertFirestoreSynced();
     res.status(201).json({ success: true, inquiry, message: 'Partner accreditation inquiry submitted.' });
   } catch (err) {
     console.error('[Content] applyPartner error:', err.message);
@@ -253,7 +261,7 @@ export async function applyPartner(req, res) {
 
 export async function getPublicLearning(_req, res) {
   try {
-    await db.hydrateCollections(['learningMaterials', 'certifications', 'certification_domains']);
+    await db.hydrateCollections(['learningMaterials', 'certifications', 'certification_domains'], { force: true });
     const materials = db.find('learningMaterials', m => !m.status || m.status === 'Active' || m.status === 'Published');
     const certifications = db.find('certifications', c => !c.status || c.status === 'Active');
     const domains = db.getCollection('certification_domains');

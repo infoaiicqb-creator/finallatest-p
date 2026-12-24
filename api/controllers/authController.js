@@ -977,6 +977,7 @@ export async function getMe(req, res) {
 
 export async function updateProfile(req, res) {
   try {
+    await db.hydrateCollections(['users', 'candidates'], { force: true });
     const { fullName, phoneNumber, country, address, gender, dateOfBirth, panNumber, aboutMe, organization, designation, preferences } = req.body;
     const uid = req.user.uid;
     const cleanPan = panNumber !== undefined ? String(panNumber).trim().toUpperCase() : undefined;
@@ -1030,6 +1031,7 @@ export async function updateProfile(req, res) {
     const updatedCandidate = db.updateDoc('candidates', uid, candidateUpdates);
 
     logAudit(req, 'UPDATE_PROFILE', 'Candidate Management', `Profile updated by candidate: ${req.user.email}`);
+    await db.assertFirestoreSynced();
 
     return res.json({
       success: true,
@@ -1043,9 +1045,11 @@ export async function updateProfile(req, res) {
 
 export async function verifyEmail(req, res) {
   try {
+    await db.hydrateCollections(['users', 'candidates'], { force: true });
     const uid = req.user.uid;
     db.updateDoc('users', uid, { emailVerified: true });
     db.updateDoc('candidates', uid, { emailVerified: true });
+    await db.assertFirestoreSynced();
     return res.json({ success: true, message: 'Email address successfully verified!' });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to verify email' });
@@ -1308,7 +1312,7 @@ export async function verifyOtp(req, res) {
 
 export async function revokeOtherSessions(req, res) {
   try {
-    await db.hydrateCollection('users');
+    await db.hydrateCollection('users', { force: true });
     const uid = req.user?.uid;
     if (!uid) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
@@ -1321,6 +1325,7 @@ export async function revokeOtherSessions(req, res) {
         sessionsRevokedAt: new Date().toISOString(),
       });
     }
+    await db.assertFirestoreSynced();
     return res.json({
       success: true,
       sessionId: newSessionId,

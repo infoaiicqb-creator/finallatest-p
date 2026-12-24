@@ -59,7 +59,7 @@ export async function getCertifications(req, res) {
         'examLevels',
         'systemSettings',
       ],
-      { force: isAdminView }
+      { force: true }
     );
     const { domain, level, search, status, includeArchived, sortBy, sortOrder } = req.query;
     let allList = db.getCollection('certifications');
@@ -180,8 +180,8 @@ export async function getCertifications(req, res) {
               examDuration: Number(ml.examDuration) || 90,
               totalQuestions: Number(ml.totalQuestions) || 60,
               totalMarks: Number(ml.totalMarks) || 100,
-              passingPercentage: Number(ml.passingPercentage) || 70,
-              passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 70,
+              passingPercentage: Number(ml.passingPercentage) || 50,
+              passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 50,
               allowedAttempts: Number(ml.allowedAttempts) || 1,
               easyPercentage: ml.easyPercentage ?? 30,
               intermediatePercentage: ml.intermediatePercentage ?? 50,
@@ -220,7 +220,7 @@ export async function getCertifications(req, res) {
 
 export async function getCertificationById(req, res) {
   try {
-    await db.hydrateCollections(['certifications', 'syllabi', 'questions', 'examLevels']);
+    await db.hydrateCollections(['certifications', 'syllabi', 'questions', 'examLevels'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code.toLowerCase() === id.toLowerCase());
     if (!cert) {
@@ -242,7 +242,7 @@ export async function getCertificationById(req, res) {
           examFeeINR: Number(ml.examFeeINR ?? ml.examFee ?? 0),
           examFeeUSD: Number(ml.examFeeUSD ?? 0),
           examDuration: Number(ml.examDuration) || 90,
-          passingPercentage: Number(ml.passingPercentage) || 70,
+          passingPercentage: Number(ml.passingPercentage) || 50,
           passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 70,
           levelStatus: ml.levelStatus || 'Active',
         }))
@@ -1082,6 +1082,7 @@ export async function createCertification(req, res) {
       action: 'Certification Created',
       updatedData: newCert
     });
+    await db.assertFirestoreSynced();
 
     return res.status(201).json({
       success: true,
@@ -1238,6 +1239,7 @@ export async function updateCertification(req, res) {
       previousData,
       updatedData: updated
     });
+    await db.assertFirestoreSynced();
 
     return res.json({
       success: true,
@@ -1276,6 +1278,7 @@ export async function toggleStatus(req, res) {
       previousData: { status: currentStatus },
       updatedData: { status: newStatus }
     });
+    await db.assertFirestoreSynced();
 
     return res.json({
       success: true,
@@ -1290,6 +1293,7 @@ export async function toggleStatus(req, res) {
 // 5. ARCHIVE CERTIFICATION (SOFT DELETE)
 export async function archiveCertification(req, res) {
   try {
+    await db.hydrateCollections(['certifications'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code === id);
     if (!cert) {
@@ -1311,6 +1315,7 @@ export async function archiveCertification(req, res) {
       previousData: { isDeleted: false, status: cert.status },
       updatedData: { isDeleted: true, status: 'Archived' }
     });
+    await db.assertFirestoreSynced();
 
     return res.json({
       success: true,
@@ -1325,6 +1330,7 @@ export async function archiveCertification(req, res) {
 // 5. RESTORE ARCHIVED CERTIFICATION
 export async function restoreCertification(req, res) {
   try {
+    await db.hydrateCollections(['certifications'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code === id);
     if (!cert) {
@@ -1346,6 +1352,7 @@ export async function restoreCertification(req, res) {
       previousData: { isDeleted: true, status: 'Archived' },
       updatedData: { isDeleted: false, status: 'Active' }
     });
+    await db.assertFirestoreSynced();
 
     return res.json({
       success: true,
@@ -1381,6 +1388,7 @@ export async function deleteCertification(req, res) {
       action: 'Certification Deleted',
       previousData: cert
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: `Certification "${cert.code}" deleted successfully.` });
   } catch (err) {
@@ -1394,7 +1402,7 @@ export async function deleteCertification(req, res) {
 
 export async function getDomains(req, res) {
   try {
-    await db.hydrateCollection('certification_domains');
+    await db.hydrateCollection('certification_domains', { force: true });
     const { search, status } = req.query;
     let domains = db.getCollection('certification_domains');
 
@@ -1457,6 +1465,7 @@ export async function createDomain(req, res) {
       action: 'Domain Created',
       updatedData: newDomain
     });
+    await db.assertFirestoreSynced();
 
     return res.status(201).json({ success: true, message: `Domain "${cleanName}" created successfully.`, domain: newDomain });
   } catch (err) {
@@ -1487,6 +1496,7 @@ export async function updateDomain(req, res) {
       previousData: domain,
       updatedData: updated
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: 'Domain updated successfully', domain: updated });
   } catch (err) {
@@ -1517,6 +1527,7 @@ export async function toggleDomainStatus(req, res) {
       previousData: { status: currentStatus },
       updatedData: { status: newStatus }
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: `Domain status changed to ${newStatus}`, domain: updated });
   } catch (err) {
@@ -1555,6 +1566,7 @@ export async function deleteDomain(req, res) {
       action: 'Domain Deleted',
       previousData: domain
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: `Domain "${domain.name}" deleted successfully.` });
   } catch (err) {
@@ -1568,7 +1580,7 @@ export async function deleteDomain(req, res) {
 
 export async function getLevels(req, res) {
   try {
-    await db.hydrateCollection('certification_levels');
+    await db.hydrateCollection('certification_levels', { force: true });
     const { status } = req.query;
     let levels = db.getCollection('certification_levels');
     if (status && status !== 'All') {
@@ -1616,6 +1628,7 @@ export async function createLevel(req, res) {
       action: 'Level Created',
       updatedData: newLevel
     });
+    await db.assertFirestoreSynced();
 
     return res.status(201).json({ success: true, message: `Level "${cleanName}" created successfully.`, level: newLevel });
   } catch (err) {
@@ -1646,6 +1659,7 @@ export async function updateLevel(req, res) {
       previousData: level,
       updatedData: updated
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: 'Level updated successfully', level: updated });
   } catch (err) {
@@ -1676,6 +1690,7 @@ export async function toggleLevelStatus(req, res) {
       previousData: { status: currentStatus },
       updatedData: { status: newStatus }
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: `Level status changed to ${newStatus}`, level: updated });
   } catch (err) {
@@ -1713,6 +1728,7 @@ export async function deleteLevel(req, res) {
       action: 'Level Deleted',
       previousData: level
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: `Level "${level.name}" deleted successfully.` });
   } catch (err) {
@@ -1726,7 +1742,7 @@ export async function deleteLevel(req, res) {
 
 export async function getAuditLogs(req, res) {
   try {
-    await db.hydrateCollection('certification_audit_logs');
+    await db.hydrateCollection('certification_audit_logs', { force: true });
     const logs = db.getCollection('certification_audit_logs');
     // Return latest 100 logs
     const sorted = [...logs].sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()).slice(0, 100);
@@ -1742,7 +1758,7 @@ export async function getAuditLogs(req, res) {
 
 export async function getPricingConfig(req, res) {
   try {
-    await db.hydrateCollection('systemSettings');
+    await db.hydrateCollection('systemSettings', { force: true });
     const rate = getExchangeRate();
     return res.json({
       success: true,
@@ -1778,6 +1794,7 @@ export async function updatePricingConfig(req, res) {
       action: 'Examination Fee Exchange Rate Updated',
       updatedData: { usdInrRate: rate }
     });
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: `Exchange rate updated to 1 USD = ₹${rate} INR`, exchangeRate: rate });
   } catch (err) {

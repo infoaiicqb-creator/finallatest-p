@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Megaphone,
   Plus,
@@ -48,6 +49,10 @@ export const AdminAnnouncements: React.FC = () => {
     loadAnnouncements();
   }, []);
 
+  useFirestoreRealtimeSync(['announcements'], () => {
+    loadAnnouncements();
+  });
+
   const loadAnnouncements = async () => {
     try {
       setLoading(true);
@@ -55,8 +60,9 @@ export const AdminAnnouncements: React.FC = () => {
       if (res && res.success && Array.isArray(res.announcements)) {
         setAnnouncements(res.announcements);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load announcements:', err);
+      showToast(err.message || 'Failed to load announcements from Firebase', 'error');
     } finally {
       setLoading(false);
     }

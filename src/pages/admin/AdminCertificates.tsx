@@ -3,6 +3,7 @@ import { api } from '../../services/api';
 import { Certificate } from '../../types';
 import { CertificateModal } from '../../components/CertificateModal';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   FileCheck2,
   Plus,
@@ -93,14 +94,17 @@ export const AdminCertificates: React.FC = () => {
     setTimeout(() => setNotification(null), 3500);
   };
 
+  useFirestoreRealtimeSync(['certificates', 'certificateVerification'], () => {
+    loadCertificates();
+  });
+
   const loadCertificates = async () => {
     try {
       if (certificates.length === 0) setLoading(true);
       const res = await api.getAdminCertificates();
       if (res.success && Array.isArray(res.certificates)) {
         setCertificates(res.certificates);
-        try { localStorage.setItem('aicqb_admin_certificates', JSON.stringify(res.certificates)); } catch (_) { }
-      } else if (certificates.length === 0) {
+      } else {
         setCertificates([]);
       }
     } catch (err: any) {
@@ -259,11 +263,7 @@ export const AdminCertificates: React.FC = () => {
         return;
       }
       setConfirmDeleteCert(null);
-      setCertificates((prev) => {
-        const next = prev.filter((c: any) => c.id !== id && c.certificateNo !== certNo);
-        try { localStorage.setItem('aicqb_admin_certificates', JSON.stringify(next)); } catch (_) { }
-        return next;
-      });
+      setCertificates((prev) => prev.filter((c: any) => c.id !== id && c.certificateNo !== certNo));
       showToast('success', `Permanently deleted certificate ${certNo}`);
       await loadCertificates();
     } catch (err: any) {

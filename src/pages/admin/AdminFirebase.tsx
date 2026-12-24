@@ -30,23 +30,9 @@ import {
 } from 'lucide-react';
 
 export const AdminFirebase: React.FC = () => {
-  const [status, setStatus] = useState<any>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_fb_status');
-      return c ? JSON.parse(c) : null;
-    } catch (_) {
-      return null;
-    }
-  });
-  const [collections, setCollections] = useState<any[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_fb_cols');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<any>(null);
+  const [collections, setCollections] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncingSingle, setSyncingSingle] = useState<string | null>(null);
@@ -86,7 +72,6 @@ export const AdminFirebase: React.FC = () => {
 
       if (statusRes?.success) {
         setStatus(statusRes.status);
-        try { localStorage.setItem('aicqb_admin_fb_status', JSON.stringify(statusRes.status)); } catch (_) { }
         setManualForm((prev) => ({
           ...prev,
           projectId: statusRes.status.projectId || prev.projectId,
@@ -96,7 +81,6 @@ export const AdminFirebase: React.FC = () => {
 
       if (colRes?.success && colRes.collections) {
         setCollections(colRes.collections);
-        try { localStorage.setItem('aicqb_admin_fb_cols', JSON.stringify(colRes.collections)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load Firebase status:', err);

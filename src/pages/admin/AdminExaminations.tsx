@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { downloadQuestionsPdf } from '../../utils/generateQuestionsPdf';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   CalendarCheck,
   Plus,
@@ -104,41 +105,13 @@ const generateSampleJson = (certCode: string, level: string) => {
 
 export const AdminExaminations: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'schedules' | 'questions' | 'monitoring' | 'results' | 'levels'>('schedules');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   // Real Database Collections
-  const [exams, setExams] = useState<any[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_exams');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [questions, setQuestions] = useState<any[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_questions');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [monitoringSessions, setMonitoringSessions] = useState<any[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_monitoring');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [resultsList, setResultsList] = useState<any[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_results');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
+  const [exams, setExams] = useState<any[]>([]);
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [monitoringSessions, setMonitoringSessions] = useState<any[]>([]);
+  const [resultsList, setResultsList] = useState<any[]>([]);
 
   // Search & Filter States
   const [examSearch, setExamSearch] = useState('');
@@ -311,23 +284,19 @@ export const AdminExaminations: React.FC = () => {
 
       if (examsRes.success && Array.isArray(examsRes.exams)) {
         setExams(examsRes.exams);
-        try { localStorage.setItem('aicqb_admin_exams', JSON.stringify(examsRes.exams)); } catch (_) { }
       }
 
       if (questionsRes.success && Array.isArray(questionsRes.questions)) {
         setQuestions(questionsRes.questions);
-        try { localStorage.setItem('aicqb_admin_questions', JSON.stringify(questionsRes.questions)); } catch (_) { }
       }
 
       if (monitoringRes.success) {
         const sessionList = monitoringRes.sessions || monitoringRes.attempts || [];
         setMonitoringSessions(sessionList);
-        try { localStorage.setItem('aicqb_admin_monitoring', JSON.stringify(sessionList)); } catch (_) { }
       }
 
       if (resultsRes.success && Array.isArray(resultsRes.results)) {
         setResultsList(resultsRes.results);
-        try { localStorage.setItem('aicqb_admin_results', JSON.stringify(resultsRes.results)); } catch (_) { }
       }
     } catch (err: any) {
       console.error('Failed to load examinations data:', err);
@@ -340,6 +309,10 @@ export const AdminExaminations: React.FC = () => {
   useEffect(() => {
     loadAllData();
   }, []);
+
+  useFirestoreRealtimeSync(['exams', 'questions', 'examLevels', 'examAttempts', 'results', 'examRegistrations'], () => {
+    loadAllData();
+  });
 
   // Admin Proctoring Audit Handlers (Requirement 10)
   const handleOpenAuditModal = (session: any) => {
@@ -538,11 +511,7 @@ export const AdminExaminations: React.FC = () => {
           return;
         }
         setConfirmDeleteItem(null);
-        setExams((prev) => {
-          const next = prev.filter((e) => e.id !== id && e.examCode !== id);
-          try { localStorage.setItem('aicqb_admin_exams', JSON.stringify(next)); } catch (_) { }
-          return next;
-        });
+        setExams((prev) => prev.filter((e) => e.id !== id && e.examCode !== id));
         showToast(`Permanently deleted exam ${label}`);
       } else {
         const res = await api.deleteAdminQuestion(id);
@@ -551,11 +520,7 @@ export const AdminExaminations: React.FC = () => {
           return;
         }
         setConfirmDeleteItem(null);
-        setQuestions((prev) => {
-          const next = prev.filter((q) => q.id !== id);
-          try { localStorage.setItem('aicqb_admin_questions', JSON.stringify(next)); } catch (_) { }
-          return next;
-        });
+        setQuestions((prev) => prev.filter((q) => q.id !== id));
         showToast(`Permanently deleted question ${label}`);
       }
       await loadAllData();

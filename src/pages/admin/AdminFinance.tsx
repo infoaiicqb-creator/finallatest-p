@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { CountryFlag } from '../../components/CountryFlag';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   CreditCard,
   DollarSign,
@@ -33,15 +34,8 @@ import {
 } from 'lucide-react';
 
 export const AdminFinance: React.FC = () => {
-  const [financeData, setFinanceData] = useState<any>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_finance');
-      return c ? JSON.parse(c) : null;
-    } catch (_) {
-      return null;
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [financeData, setFinanceData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filterTab, setFilterTab] = useState<'all' | 'success' | 'failed' | 'pending' | 'inr' | 'usd'>('all');
@@ -109,7 +103,6 @@ export const AdminFinance: React.FC = () => {
       const res = await api.getAdminPayments();
       if (res.success) {
         setFinanceData(res);
-        try { localStorage.setItem('aicqb_admin_finance', JSON.stringify(res)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load finance data:', err);
@@ -119,6 +112,10 @@ export const AdminFinance: React.FC = () => {
       setRefreshing(false);
     }
   };
+
+  useFirestoreRealtimeSync(['payments', 'refunds', 'enrollments'], () => {
+    loadFinance(true);
+  });
 
   const rawPayments = financeData?.payments || [];
 
@@ -378,9 +375,7 @@ export const AdminFinance: React.FC = () => {
             p.razorpayOrderId !== targetId &&
             p.razorpayPaymentId !== targetId
         );
-        const nextData = { ...(prev || {}), payments: nextPayments };
-        try { localStorage.setItem('aicqb_admin_finance', JSON.stringify(nextData)); } catch (_) { }
-        return nextData;
+        return { ...(prev || {}), payments: nextPayments };
       });
       showToast(`Payment record ${payment.razorpayPaymentId || targetId} permanently deleted.`);
       await loadFinance(true);

@@ -47,6 +47,7 @@ export async function createTicket(req, res) {
     db.addDoc('supportTickets', newTicket);
 
     logAudit(req, 'CREATE_TICKET', 'Help Center & Support', `Ticket ${ticketId} raised: ${newTicket.subject}`);
+    await db.assertFirestoreSynced();
 
     return res.status(201).json({ success: true, message: 'Support ticket raised successfully.', ticket: newTicket });
   } catch (err) {
@@ -56,7 +57,7 @@ export async function createTicket(req, res) {
 
 export async function getCandidateTickets(req, res) {
   try {
-    await db.hydrateCollection('supportTickets');
+    await db.hydrateCollection('supportTickets', { force: true });
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
 
@@ -73,7 +74,7 @@ export async function getCandidateTickets(req, res) {
 
 export async function getAllTicketsAdmin(req, res) {
   try {
-    await db.hydrateCollection('supportTickets');
+    await db.hydrateCollection('supportTickets', { force: true });
     const list = db.getCollection('supportTickets');
     return res.json({ success: true, count: list.length, tickets: list.reverse() });
   } catch (err) {
@@ -83,7 +84,7 @@ export async function getAllTicketsAdmin(req, res) {
 
 export async function replyTicket(req, res) {
   try {
-    await db.hydrateCollection('supportTickets');
+    await db.hydrateCollection('supportTickets', { force: true });
     const { id } = req.params;
     const { message, status } = req.body;
 
@@ -106,6 +107,7 @@ export async function replyTicket(req, res) {
     const updated = db.updateDoc('supportTickets', ticket.id, updates);
 
     logAudit(req, 'REPLY_TICKET', 'Help Center & Support', `Replied to ticket ${ticket.ticketId}`);
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: 'Reply sent', ticket: updated });
   } catch (err) {
@@ -115,7 +117,7 @@ export async function replyTicket(req, res) {
 
 export async function submitContactForm(req, res) {
   try {
-    await db.hydrateCollection('supportTickets');
+    await db.hydrateCollection('supportTickets', { force: true });
     const { name, email, subject, message } = req.body;
     if (!name || !email || !message) {
       return res.status(400).json({ success: false, message: 'Name, email, and message are required' });
@@ -148,6 +150,7 @@ export async function submitContactForm(req, res) {
     };
 
     db.addDoc('supportTickets', inquiry);
+    await db.assertFirestoreSynced();
 
     return res.json({
       success: true,

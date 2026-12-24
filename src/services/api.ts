@@ -238,6 +238,17 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
       throw err;
     }
 
+    if (method !== 'GET' && !endpoint.startsWith('/exams/save-answers') && !endpoint.startsWith('/exams/proctoring')) {
+      try {
+        window.dispatchEvent(new CustomEvent('aicqb:data-synced', { detail: { endpoint, at: Date.now() } }));
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel('aicqb_realtime_sync');
+          bc.postMessage({ endpoint, at: Date.now() });
+          bc.close();
+        }
+      } catch (_) {}
+    }
+
     if (method === 'GET' && isCacheableGet(endpoint)) {
       getResponseCache.set(cacheKey, { data, expiresAt: Date.now() + GET_CACHE_TTL_MS });
     }

@@ -184,7 +184,7 @@ function isAttemptInActiveCycle(attempt, scheduleOrEnrollment) {
 
 export async function getExams(req, res) {
   try {
-    await db.hydrateCollection('exams');
+    await db.hydrateCollection('exams', { force: true });
     const list = db.getCollection('exams');
     return res.json({ success: true, count: list.length, exams: list });
   } catch (err) {
@@ -207,6 +207,20 @@ export async function getCandidateSchedules(req, res) {
 
     // Strictly scope schedules, payments, enrollments, results & certificates to this authenticated user (NEVER match another user's email/UID).
     const isMatch = (item) => matchesCandidateEnrollment(item, req.user.uid, req.user.candidateId, req.user.email);
+
+    // Always hydrate latest Firestore collections before assembling My Exams (single source of truth)
+    await db.hydrateCollections([
+      'examSchedules',
+      'examRegistrations',
+      'payments',
+      'enrollments',
+      'examEnrollments',
+      'examAttempts',
+      'results',
+      'certificates',
+      'certifications',
+      'examLevels',
+    ], { force: true });
 
     // Reconcile pending payments with Razorpay & hydrate latest Firestore records before assembling My Exams
     await reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0);
@@ -2633,7 +2647,7 @@ export async function submitExam(req, res) {
 
 export async function createExamAdmin(req, res) {
   try {
-    await db.hydrateCollections(['exams', 'certifications']);
+    await db.hydrateCollections(['exams', 'certifications'], { force: true });
     const {
       examCode,
       examName,
@@ -2680,7 +2694,7 @@ export async function createExamAdmin(req, res) {
     };
 
     db.addDoc('exams', newExam);
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'CREATE_EXAM', 'Examination Management', `Created exam: ${newExam.examCode} (${newExam.examName})`);
 
     return res.status(201).json({ success: true, message: 'Exam created successfully', exam: newExam });
@@ -2691,7 +2705,7 @@ export async function createExamAdmin(req, res) {
 
 export async function updateExamAdmin(req, res) {
   try {
-    await db.hydrateCollection('exams');
+    await db.hydrateCollection('exams', { force: true });
     const { id } = req.params;
     const exam = db.findOne('exams', e => e.id === id || e._id === id || e.examCode === id);
     if (!exam) {
@@ -2718,7 +2732,7 @@ export async function updateExamAdmin(req, res) {
     if (updates.candidatesCount !== undefined && updates.candidatesCount !== '') updates.candidatesCount = Number(updates.candidatesCount) || 0;
 
     const updated = db.updateDoc('exams', exam.id || exam._id || exam.examCode, updates);
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'UPDATE_EXAM', 'Examination Management', `Updated exam: ${updated?.examCode || exam.examCode}`);
 
     return res.json({ success: true, message: 'Exam updated successfully', exam: updated });
@@ -2738,7 +2752,7 @@ export async function deleteExamAdmin(req, res) {
 
     db.deleteDoc('exams', exam.id || exam._id || exam.examCode);
     db.invalidateCache('exams');
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_EXAM', 'Examination Management', `Deleted exam: ${exam.examCode}`);
 
     return res.json({ success: true, message: 'Exam deleted successfully' });
@@ -2749,7 +2763,7 @@ export async function deleteExamAdmin(req, res) {
 
 export async function getQuestionsAdmin(req, res) {
   try {
-    await db.hydrateCollection('questions');
+    await db.hydrateCollection('questions', { force: true });
     const { certificationCode, level } = req.query;
     let questions = db.getCollection('questions');
 
@@ -2774,7 +2788,7 @@ export async function getQuestionsAdmin(req, res) {
 
 export async function createQuestionAdmin(req, res) {
   try {
-    await db.hydrateCollections(['questions', 'certifications']);
+    await db.hydrateCollections(['questions', 'certifications'], { force: true });
     const {
       certificationCode,
       certificationId,
@@ -2832,7 +2846,7 @@ export async function createQuestionAdmin(req, res) {
     };
 
     db.addDoc('questions', newQuestion);
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'CREATE_QUESTION', 'Examination Management', `Created question in ${newQuestion.certificationCode} [${resolvedLevel}]`);
 
     return res.status(201).json({ success: true, message: 'Question created successfully', question: newQuestion });
@@ -2843,7 +2857,7 @@ export async function createQuestionAdmin(req, res) {
 
 export async function bulkImportQuestionsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['questions', 'certifications']);
+    await db.hydrateCollections(['questions', 'certifications'], { force: true });
     let {
       questions,
       defaultCertificationCode = 'AIICQB-ST-CP-001',
@@ -2958,7 +2972,7 @@ export async function bulkImportQuestionsAdmin(req, res) {
       addedQuestions.push(newQ);
     }
 
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(
       req,
       'BULK_IMPORT_QUESTIONS',
@@ -2984,7 +2998,7 @@ export async function bulkImportQuestionsAdmin(req, res) {
 
 export async function updateQuestionAdmin(req, res) {
   try {
-    await db.hydrateCollections(['questions', 'certifications']);
+    await db.hydrateCollections(['questions', 'certifications'], { force: true });
     const { id } = req.params;
     const q = db.findOne('questions', item => item.id === id);
     if (!q) {
@@ -3033,7 +3047,7 @@ export async function updateQuestionAdmin(req, res) {
     }
 
     const updated = db.updateDoc('questions', q.id, updates);
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'UPDATE_QUESTION', 'Examination Management', `Updated question ${q.id}`);
 
     return res.json({ success: true, message: 'Question updated successfully', question: updated });
@@ -3053,7 +3067,7 @@ export async function deleteQuestionAdmin(req, res) {
 
     db.deleteDoc('questions', q.id);
     db.invalidateCache('questions');
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_QUESTION', 'Examination Management', `Deleted question ${q.id}`);
 
     return res.json({ success: true, message: 'Question deleted successfully' });
@@ -3320,7 +3334,7 @@ export async function reviewSessionAdmin(req, res) {
 
 export async function getExamMonitoringAdmin(req, res) {
   try {
-    await db.hydrateCollections(['examAttempts', 'examSchedules', 'identityVerifications', 'examProctoringLogs']);
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'identityVerifications', 'examProctoringLogs'], { force: true });
     const attempts = db.getCollection('examAttempts');
     const schedules = db.getCollection('examSchedules');
     const allVerifications = db.getCollection('identityVerifications') || [];
@@ -3387,7 +3401,7 @@ export async function getExamMonitoringAdmin(req, res) {
 
 export async function getResultsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['results', 'certificates', 'examAttempts']);
+    await db.hydrateCollections(['results', 'certificates', 'examAttempts'], { force: true });
     const rawResults = db.getCollection('results');
     const certificates = db.getCollection('certificates');
     const allAttempts = db.getCollection('examAttempts');
@@ -3443,7 +3457,7 @@ export async function getResultsAdmin(req, res) {
 
 export async function getExamLevels(req, res) {
   try {
-    await db.hydrateCollections(['examLevels', 'certifications']);
+    await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
     const { certificationId, status } = req.query;
     let list = db.getCollection('examLevels') || [];
 
@@ -3575,7 +3589,7 @@ export async function createExamLevel(req, res) {
         ],
       });
     }
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     db.invalidateCache('examLevels');
     db.invalidateCache('certifications');
 
@@ -3660,7 +3674,7 @@ export async function updateExamLevel(req, res) {
       );
       db.updateDoc('certifications', parentCert.id, { levels: updatedLevels });
     }
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     db.invalidateCache('examLevels');
     db.invalidateCache('certifications');
 
@@ -3693,7 +3707,7 @@ export async function deleteExamLevel(req, res) {
         levels: parentCert.levels.filter(l => l.id !== existing.id && normalizeLevelKey(l.levelName) !== normalizeLevelKey(existing.levelName)),
       });
     }
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     db.invalidateCache('examLevels');
     db.invalidateCache('certifications');
 
@@ -3712,7 +3726,7 @@ export async function deleteExamLevel(req, res) {
 
 export async function getExamRegistrations(req, res) {
   try {
-    await db.hydrateCollection('examRegistrations');
+    await db.hydrateCollection('examRegistrations', { force: true });
     const norm = (str) => (str || '').toString().trim().toLowerCase();
     const userUid = norm(req.user.uid);
     const userEmail = norm(req.user.email);
@@ -3735,7 +3749,7 @@ export async function getExamRegistrations(req, res) {
 
 export async function getExamRegistrationsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['examRegistrations', 'payments']);
+    await db.hydrateCollections(['examRegistrations', 'payments'], { force: true });
     const { levelName, certificationId, paymentStatus } = req.query;
     const allPayments = db.getCollection('payments') || [];
     let list = (db.getCollection('examRegistrations') || []).filter((r) => {

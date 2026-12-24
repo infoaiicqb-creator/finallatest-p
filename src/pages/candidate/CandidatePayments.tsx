@@ -18,18 +18,11 @@ import {
 import { downloadInvoicePdf } from '../../utils/generateInvoicePdf';
 import { formatUsd } from '../../utils/currency';
 import { fetchCandidatePaymentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
+import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 
 export const CandidatePayments: React.FC = () => {
   const { user, candidate } = useAuth();
-  const [payments, setPayments] = useState<Payment[]>(() => {
-    try {
-      const p = localStorage.getItem('aicqb_my_payments');
-      const parsed = p ? JSON.parse(p) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (_) {
-      return [];
-    }
-  });
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'history' | 'invoices' | 'methods'>('history');
   const [companyInfo, setCompanyInfo] = useState<{ gstin?: string; verificationEmail?: string; boardName?: string }>({});
@@ -60,6 +53,10 @@ export const CandidatePayments: React.FC = () => {
     window.addEventListener('aicqb:exam-enrolled', onEnrolled);
     return () => window.removeEventListener('aicqb:exam-enrolled', onEnrolled);
   }, [candidateId]);
+
+  useExamEnrollmentSync(() => {
+    if (candidateId) loadPayments();
+  }, user?.uid || (user as any)?.id);
 
   const loadPayments = async () => {
     try {

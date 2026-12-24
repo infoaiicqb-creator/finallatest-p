@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { CountryFlag } from '../../components/CountryFlag';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Users,
   Award,
@@ -32,15 +33,8 @@ import {
 
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
-  const [stats, setStats] = useState<any>(() => {
-    try {
-      const s = localStorage.getItem('aicqb_admin_stats');
-      return s ? JSON.parse(s) : null;
-    } catch (_) {
-      return null;
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [stats, setStats] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
   const [dateFilter, setDateFilter] = useState<string>('all');
@@ -71,7 +65,6 @@ export const AdminDashboard: React.FC = () => {
       if (res && res.success && res.stats) {
         setStats(res.stats);
         setLastRefreshed(new Date());
-        try { localStorage.setItem('aicqb_admin_stats', JSON.stringify(res.stats)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load admin stats:', err);
@@ -80,6 +73,12 @@ export const AdminDashboard: React.FC = () => {
       setIsRefreshing(false);
     }
   };
+
+  useFirestoreRealtimeSync(
+    ['candidates', 'users', 'deletedAccounts', 'certifications', 'payments', 'certificates', 'examAttempts', 'examEnrollments'],
+    () => loadDashboard(true),
+    [dateFilter, startDate, endDate]
+  );
 
   // Real Enterprise Metrics from Backend Firestore/Database Collections
   const totalCandidates = stats?.totalCandidates ?? 0;

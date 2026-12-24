@@ -242,10 +242,11 @@ export async function syncDocToFirestore(collectionName, docId, data) {
   const dbInstance = getFirestore();
   if (!dbInstance || !connectionStatus.isConnected) return false;
   try {
+    const { _firestoreDocId, ...cleanData } = data || {};
     const docRef = dbInstance.collection(collectionName).doc(String(docId));
     await docRef.set(
       {
-        ...data,
+        ...cleanData,
         syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -290,12 +291,13 @@ export async function syncCollectionToFirestore(collectionName, items) {
       const chunk = list.slice(i, i + 400);
       const batch = dbInstance.batch();
       for (const item of chunk) {
-        const docId = String(item.id || item.uid || item.candidateId || item.certificateNo || `item_${count}`);
+        const { _firestoreDocId, ...cleanItem } = item || {};
+        const docId = String(_firestoreDocId || item.id || item.uid || item.candidateId || item.certificateNo || `item_${count}`);
         const docRef = colRef.doc(docId);
         batch.set(
           docRef,
           {
-            ...item,
+            ...cleanItem,
             syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
           },
           { merge: true }
@@ -362,7 +364,10 @@ export async function fetchCollectionFromFirestore(collectionName, queryBuilder 
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Firestore read timeout (${collectionName})`)), timeoutMs)),
     ]);
     if (!snap || snap.empty) return [];
-    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    return snap.docs.map(doc => {
+      const data = doc.data() || {};
+      return { ...data, id: data.id || doc.id, _firestoreDocId: doc.id };
+    });
   } catch (err) {
     console.warn(`[Firebase] Read ${collectionName} fallback:`, err.message);
     if (strict) throw err;

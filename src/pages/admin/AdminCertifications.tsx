@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { Certification, CertificationDomain, CertificationLevel } from '../../types';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Award,
   Plus,
@@ -36,14 +37,7 @@ export interface CertificationLevelRow {
 
 export const AdminCertifications: React.FC = () => {
   // Main Data States
-  const [certifications, setCertifications] = useState<Certification[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_certifications');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
+  const [certifications, setCertifications] = useState<Certification[]>([]);
 
   const [domains, setDomains] = useState<CertificationDomain[]>([]);
   const [levels, setLevels] = useState<CertificationLevel[]>([]);
@@ -156,6 +150,11 @@ export const AdminCertifications: React.FC = () => {
     loadCertifications();
   }, [searchTerm, selectedDomain, selectedLevel, selectedStatus, sortBy, sortOrder]);
 
+  useFirestoreRealtimeSync(['certifications', 'examLevels', 'certification_domains', 'certification_levels'], () => {
+    loadCertifications();
+    loadDomains();
+  }, [searchTerm, selectedDomain, selectedLevel, selectedStatus, sortBy, sortOrder]);
+
   // Load Certifications from Database
   const loadCertifications = async () => {
     try {
@@ -185,12 +184,12 @@ export const AdminCertifications: React.FC = () => {
             setExchangeRate(res.stats.usdExchangeRate);
           }
         }
-        try {
-          localStorage.setItem('aicqb_admin_certifications', JSON.stringify(res.certifications));
-        } catch (_) { }
+      } else if (!res.success) {
+        showFeedback(res.message || 'Failed to load certifications', 'error');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load certifications:', err);
+      showFeedback(err.message || 'Failed to load certifications from Firebase', 'error');
     } finally {
       setLoading(false);
     }
@@ -324,48 +323,20 @@ export const AdminCertifications: React.FC = () => {
     setModalLevels((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  // Toggle Status (Instant 0ms reflection without refresh)
+  // Toggle Status (Confirmed by Firebase before reporting success)
   const handleToggleStatus = async (id: string) => {
     try {
-      let nextStatus: 'Active' | 'Inactive' = 'Active';
-
-      setCertifications((prev) =>
-        prev.map((c) => {
-          if (c.id === id || c.code === id) {
-            nextStatus = c.status === 'Active' ? 'Inactive' : 'Active';
-            return { ...c, status: nextStatus };
-          }
-          return c;
-        })
-      );
-
-      setStats((prev) => ({
-        ...prev,
-        active: nextStatus === 'Active' ? prev.active + 1 : Math.max(0, prev.active - 1),
-        inactive: nextStatus === 'Inactive' ? prev.inactive + 1 : Math.max(0, prev.inactive - 1),
-      }));
-
-      try {
-        const current = JSON.parse(localStorage.getItem('aicqb_admin_certifications') || '[]');
-        const updatedCache = current.map((c: any) =>
-          c.id === id || c.code === id ? { ...c, status: nextStatus } : c
-        );
-        localStorage.setItem('aicqb_admin_certifications', JSON.stringify(updatedCache));
-      } catch (_) { }
-
-      showFeedback(`Status updated to ${nextStatus}.`);
-
       const res = await api.toggleCertificationStatus(id);
-      if (res.success && res.certification) {
-        setCertifications((prev) => {
-          const next = prev.map((c) => (c.id === id || c.code === id ? res.certification : c));
-          try {
-            localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
-          } catch (_) { }
-          return next;
-        });
+      if (res && res.success && res.certification) {
+        const nextStatus = res.certification.status || 'Active';
+        setCertifications((prev) =>
+          prev.map((c) => (c.id === id || c.code === id ? res.certification : c))
+        );
+        showFeedback(`Status updated to ${nextStatus}.`);
         window.dispatchEvent(new CustomEvent('aicqb_certifications_updated', { detail: res.certification }));
         await loadCertifications();
+      } else {
+        showFeedback(res?.message || 'Failed to update certification status', 'error');
       }
     } catch (err: any) {
       showFeedback(err.message || 'Failed to toggle status', 'error');
@@ -386,13 +357,7 @@ export const AdminCertifications: React.FC = () => {
       }
 
       setDeleteTarget(null);
-      setCertifications((prev) => {
-        const next = prev.filter((c) => c.id !== id && c.code !== certCode);
-        try {
-          localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
-        } catch (_) { }
-        return next;
-      });
+      setCertifications((prev) => prev.filter((c) => c.id !== id && c.code !== certCode));
       showFeedback(`Certification "${certCode}" permanently deleted.`);
       await loadCertifications();
     } catch (err: any) {

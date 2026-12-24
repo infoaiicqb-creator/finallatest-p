@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { CandidateProfile } from '../../types';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   Users,
   Plus,
@@ -26,15 +27,8 @@ import {
 } from 'lucide-react';
 
 export const AdminCandidates: React.FC = () => {
-  const [candidates, setCandidates] = useState<CandidateProfile[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_candidates');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [candidates, setCandidates] = useState<CandidateProfile[]>([]);
+  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('All');
   const [selectedDomain, setSelectedDomain] = useState('All Domains');
@@ -85,16 +79,20 @@ export const AdminCandidates: React.FC = () => {
       });
       if (res.success && Array.isArray(res.candidates)) {
         setCandidates(res.candidates);
-        try {
-          localStorage.setItem('aicqb_admin_candidates', JSON.stringify(res.candidates));
-        } catch (_) {}
+      } else if (!res.success) {
+        showToast(res.message || 'Failed to load candidates', 'error');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load candidates:', err);
+      showToast(err.message || 'Failed to load candidates from Firebase', 'error');
     } finally {
       setLoading(false);
     }
   };
+
+  useFirestoreRealtimeSync(['candidates', 'users', 'deletedAccounts', 'payments', 'examAttempts', 'certificates'], () => {
+    loadCandidates();
+  }, [searchTerm, selectedStatus, selectedDomain, reEnrollFilter]);
 
   const handleOpenAdd = () => {
     setFormData({
@@ -174,13 +172,11 @@ export const AdminCandidates: React.FC = () => {
       }
       setConfirmDeleteTarget(null);
       setActiveCandidateDetail(null);
-      setCandidates((prev) => {
-        const next = prev.filter((c) => c.candidateId !== target.candidateId && c.id !== target.candidateId);
-        try {
-          localStorage.setItem('aicqb_admin_candidates', JSON.stringify(next));
-        } catch (_) {}
-        return next;
-      });
+      setCandidates((prev) =>
+        prev.filter(
+          (c) => c.uid !== target.candidateId && c.id !== target.candidateId && c.candidateId !== target.candidateId
+        )
+      );
       showToast(`Candidate ${target.fullName || target.candidateId} deleted and sessions revoked.`);
       await loadCandidates();
     } catch (err: any) {
@@ -556,7 +552,7 @@ export const AdminCandidates: React.FC = () => {
                         <button
                           onClick={() =>
                             setConfirmDeleteTarget({
-                              candidateId: c.candidateId || c.uid || c.id,
+                              candidateId: c.uid || c.id || c.candidateId,
                               fullName: c.fullName,
                               email: c.email,
                             })
@@ -750,7 +746,7 @@ export const AdminCandidates: React.FC = () => {
                             <button
                               onClick={() =>
                                 setConfirmDeleteTarget({
-                                  candidateId: c.candidateId || c.uid || c.id,
+                                  candidateId: c.uid || c.id || c.candidateId,
                                   fullName: c.fullName,
                                   email: c.email,
                                 })
@@ -897,7 +893,7 @@ export const AdminCandidates: React.FC = () => {
                       type="button"
                       onClick={() =>
                         setConfirmDeleteTarget({
-                          candidateId: activeCandidateDetail.candidate.candidateId,
+                          candidateId: activeCandidateDetail.candidate.uid || activeCandidateDetail.candidate.id || activeCandidateDetail.candidate.candidateId,
                           fullName: activeCandidateDetail.candidate.fullName,
                           email: activeCandidateDetail.candidate.email,
                         })

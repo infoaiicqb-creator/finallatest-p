@@ -47,10 +47,10 @@ export const AdminLayout: React.FC = () => {
     navigate('/login');
   };
 
-  // Clear stale cached admin snapshots once so only fresh real backend data is shown
+  // Clear all legacy client-side admin caches so Firestore via API is always the single source of truth
   useEffect(() => {
     try {
-      const CACHE_VERSION = 'real_data_only_v1';
+      const CACHE_VERSION = 'firestore_single_source_v2';
       if (localStorage.getItem('aicqb_admin_cache_version') !== CACHE_VERSION) {
         Object.keys(localStorage).forEach((key) => {
           if (key.startsWith('aicqb_admin_')) {

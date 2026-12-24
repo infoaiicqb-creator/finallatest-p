@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   BookOpen,
   Plus,
@@ -71,6 +72,10 @@ export const AdminLMS: React.FC = () => {
   useEffect(() => {
     fetchCourses();
   }, []);
+
+  useFirestoreRealtimeSync(['learningMaterials'], () => {
+    fetchCourses();
+  });
 
   const openAddModal = () => {
     setEditingCourse(null);

@@ -124,7 +124,7 @@ async function formatVerifiedCertificate(cert) {
 
 export async function getCandidateCertificates(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'results', 'enrollments', 'examSchedules', 'systemSettings']);
+    await db.hydrateCollections(['certificates', 'results', 'enrollments', 'examSchedules', 'systemSettings'], { force: true });
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
     const email = req.user.email?.toLowerCase();
@@ -160,7 +160,7 @@ export async function verifyCertificate(req, res) {
       'examSchedules',
       'enrollments',
       'examEnrollments',
-    ]);
+    ], { force: true });
     const { certificateNo } = req.params;
     if (!certificateNo) {
       return res.status(400).json({ success: false, message: 'Certificate ID or Candidate ID is required' });
@@ -459,7 +459,7 @@ export async function verifyCertificate(req, res) {
 
 export async function getPublicCertificatesRegistry(req, res) {
   try {
-    await db.hydrateCollection('certificates');
+    await db.hydrateCollection('certificates', { force: true });
     const list = db.getCollection('certificates') || [];
     const publicList = list
       .filter(c => c && c.status === 'Issued')
@@ -484,7 +484,7 @@ export async function getPublicCertificatesRegistry(req, res) {
 
 export async function getAllCertificatesAdmin(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'certificateVerification']);
+    await db.hydrateCollections(['certificates', 'certificateVerification'], { force: true });
     const list = db.getCollection('certificates');
     const verifications = db.getCollection('certificateVerification');
 
@@ -569,6 +569,7 @@ export async function issueCertificateAdmin(req, res) {
     });
 
     logAudit(req, 'ISSUE_CERTIFICATE_MANUAL', 'Certificate Management', `Issued ${certificate.certificateNo} to ${candidateName || cleanEmail}`);
+    await db.assertFirestoreSynced();
 
     return res.status(201).json({ success: true, message: 'Certificate issued successfully', certificate });
   } catch (err) {
@@ -595,7 +596,7 @@ export async function revokeCertificate(req, res) {
       revokedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'REVOKE_CERTIFICATE', 'Certificate Management', `Revoked ${cert.certificateNo} - Reason: ${reason}`);
 
@@ -624,7 +625,7 @@ export async function reinstateCertificate(req, res) {
       reinstatedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'REINSTATE_CERTIFICATE', 'Certificate Management', `Reinstated ${cert.certificateNo} to Issued`);
 
@@ -649,7 +650,7 @@ export async function suspendCertificateAdmin(req, res) {
       suspendedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'SUSPEND_CERTIFICATE', 'Certificate Management', `Suspended ${cert.certificateNo} - Reason: ${reason}`);
     return res.json({ success: true, message: `Certificate ${cert.certificateNo} has been suspended.`, certificate: updated });
@@ -672,7 +673,7 @@ export async function approveCertificateAdmin(req, res) {
       approvedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'APPROVE_CERTIFICATE', 'Certificate Management', `Approved and verified ${cert.certificateNo}`);
     return res.json({ success: true, message: `Certificate ${cert.certificateNo} approved and verified.`, certificate: updated });
@@ -697,7 +698,7 @@ export async function rejectCertificateAdmin(req, res) {
       rejectedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'REJECT_CERTIFICATE', 'Certificate Management', `Rejected ${cert.certificateNo} - Reason: ${reason}`);
     return res.json({ success: true, message: `Certificate ${cert.certificateNo} marked as Rejected.`, certificate: updated });
@@ -708,7 +709,7 @@ export async function rejectCertificateAdmin(req, res) {
 
 export async function getVerificationStatsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'certificateVerification']);
+    await db.hydrateCollections(['certificates', 'certificateVerification'], { force: true });
     const list = db.getCollection('certificates') || [];
     const verifications = db.getCollection('certificateVerification') || [];
 
@@ -834,7 +835,7 @@ export async function updateCertificateAdmin(req, res) {
       qrCodeDataUrl,
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'UPDATE_CERTIFICATE', 'Certificate Management', `Updated certificate: ${cert.certificateNo}`);
     return res.json({ success: true, message: 'Certificate updated successfully', certificate: updated });
@@ -854,7 +855,7 @@ export async function deleteCertificateAdmin(req, res) {
 
     db.deleteDoc('certificates', cert.id);
     db.invalidateCache('certificates');
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_CERTIFICATE', 'Certificate Management', `Deleted certificate: ${cert.certificateNo}`);
     return res.json({ success: true, message: 'Certificate deleted successfully' });
   } catch (err) {
@@ -909,6 +910,7 @@ export async function reissueCertificateAdmin(req, res) {
       'Certificate Management',
       `Reissued certificate for ${oldCert.candidateName}. Old: ${oldCert.certificateNo}, New: ${newCert.certificateNo}`
     );
+    await db.assertFirestoreSynced();
 
     return res.status(201).json({
       success: true,
@@ -945,7 +947,7 @@ export async function regenerateQrAdmin(req, res) {
       qrCodeDataUrl,
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'REGENERATE_QR', 'Certificate Verification', `Regenerated QR code for ${certNo}`);
     return res.json({

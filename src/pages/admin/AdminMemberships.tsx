@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import {
   BadgeCheck,
   Plus,
@@ -42,15 +43,8 @@ interface Membership {
 }
 
 export const AdminMemberships: React.FC = () => {
-  const [memberships, setMemberships] = useState<Membership[]>(() => {
-    try {
-      const c = localStorage.getItem('aicqb_admin_memberships');
-      return c ? JSON.parse(c) : [];
-    } catch (_) {
-      return [];
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -97,13 +91,12 @@ export const AdminMemberships: React.FC = () => {
       const res = await api.getAdminMemberships();
       if (res && res.success && Array.isArray(res.memberships)) {
         setMemberships(res.memberships);
-        try { localStorage.setItem('aicqb_admin_memberships', JSON.stringify(res.memberships)); } catch (_) { }
       } else {
         setMemberships([]);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load memberships:', err);
-      setMemberships([]);
+      showToast(err.message || 'Failed to load memberships from Firebase', 'error');
     } finally {
       setLoading(false);
     }
@@ -112,6 +105,10 @@ export const AdminMemberships: React.FC = () => {
   useEffect(() => {
     fetchMemberships();
   }, []);
+
+  useFirestoreRealtimeSync(['memberships'], () => {
+    fetchMemberships();
+  });
 
   const openAddModal = () => {
     setEditingMember(null);
@@ -202,11 +199,7 @@ export const AdminMemberships: React.FC = () => {
       const res = await api.deleteAdminMembership(deleteTarget.id);
       if (res && res.success) {
         showToast(`Membership ${deleteTarget.memberId} (${deleteTarget.name}) deleted.`);
-        setMemberships((prev) => {
-          const next = prev.filter((m) => m.id !== deleteTarget.id);
-          try { localStorage.setItem('aicqb_admin_memberships', JSON.stringify(next)); } catch (_) { }
-          return next;
-        });
+        setMemberships((prev) => prev.filter((m) => m.id !== deleteTarget.id));
         setDeleteTarget(null);
         await fetchMemberships();
       } else {

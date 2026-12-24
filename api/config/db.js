@@ -39,7 +39,8 @@ const pendingFirestoreWrites = new Set();
 function trackFirestoreWrite(promise) {
   if (!promise || typeof promise.then !== 'function') return;
   const wrapped = Promise.resolve(promise)
-    .catch(() => {})
+    .then((res) => ({ ok: res !== false }))
+    .catch(() => ({ ok: false }))
     .finally(() => {
       pendingFirestoreWrites.delete(wrapped);
     });
@@ -80,15 +81,48 @@ function trackLocalMutation(name, id, op, doc = null) {
   firestoreHydratedAt[name] = Date.now();
 }
 
+function isTombstonedAccount(doc, deletedList) {
+  if (!doc || !Array.isArray(deletedList) || deletedList.length === 0) return false;
+  const docUid = String(doc.uid || '');
+  const docId = String(doc.id || '');
+  const docFsId = String(doc._firestoreDocId || '');
+  const docCandId = String(doc.candidateId || '');
+  const docEmail = String(doc.email || '').trim().toLowerCase();
+  const docCreatedMs = doc.createdAt ? new Date(doc.createdAt).getTime() : 0;
+
+  return deletedList.some((d) => {
+    if (!d) return false;
+    const tUid = String(d.uid || '');
+    const tId = String(d.id || '');
+    const tFsId = String(d._firestoreDocId || '');
+    if (docUid && (docUid === tUid || docUid === tId)) return true;
+    if (docId && (docId === tUid || docId === tId || (tFsId && docId === tFsId))) return true;
+    if (docFsId && (docFsId === tUid || docFsId === tId || (tFsId && docFsId === tFsId))) return true;
+
+    const delMs = d.deletedAt ? new Date(d.deletedAt).getTime() : 0;
+    const createdBeforeDelete = !docCreatedMs || !delMs || docCreatedMs <= delMs + 5000;
+    const tEmail = String(d.email || '').trim().toLowerCase();
+    if (docEmail && tEmail && docEmail === tEmail && createdBeforeDelete) return true;
+    const tCandId = String(d.candidateId || '');
+    if (docCandId && tCandId && docCandId === tCandId && !docUid && createdBeforeDelete) return true;
+    return false;
+  });
+}
+
 function mergeHydratedWithLocalMutations(name, remoteDocs) {
   const localList = loadCollection(name);
   const deletedList = name === 'users' || name === 'candidates' ? loadCollection('deletedAccounts') : [];
-  const deletedUids = new Set(deletedList.map(d => String(d?.uid || d?.id || '')).filter(Boolean));
 
   const byId = new Map();
   for (const r of remoteDocs) {
     if (!r || !r.id) continue;
-    byId.set(String(r.id), r);
+    if (name === 'candidates' && isTombstonedAccount(r, deletedList)) {
+      continue;
+    }
+    if (name === 'candidates' && (String(r.status || '').toLowerCase() === 'deleted' || String(r.accountStatus || '').toLowerCase() === 'deleted')) {
+      continue;
+    }
+    byId.set(String(r._firestoreDocId || r.id), r);
   }
 
   // Only merge local docs that also exist in remoteDocs when local copy is newer;
@@ -96,8 +130,8 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
   // Any brand-new local write still in flight is restored via pendingLocalMutations below.
   for (const localDoc of localList) {
     if (!localDoc || !localDoc.id) continue;
-    const key = String(localDoc.id);
-    if ((name === 'users' || name === 'candidates') && deletedUids.has(String(localDoc.uid || localDoc.id))) {
+    const key = String(localDoc._firestoreDocId || localDoc.id);
+    if ((name === 'users' || name === 'candidates') && isTombstonedAccount(localDoc, deletedList)) {
       continue;
     }
     const remoteDoc = byId.get(key);
@@ -381,23 +415,33 @@ export const db = {
 
   updateDoc(name, id, updates) {
     const list = loadCollection(name);
-    const index = list.findIndex(item => item.id === id || item._id === id || item.uid === id || item.candidateId === id);
+    const index = list.findIndex(
+      item =>
+        item &&
+        (item.id === id ||
+          item._id === id ||
+          item._firestoreDocId === id ||
+          item.uid === id ||
+          item.candidateId === id)
+    );
     if (index >= 0) {
       const existing = list[index];
       const safeUpdates = { ...(updates || {}) };
       delete safeUpdates.id;
       delete safeUpdates._id;
+      delete safeUpdates._firestoreDocId;
       delete safeUpdates.createdAt;
 
       list[index] = {
         ...existing,
         ...safeUpdates,
         id: existing.id || existing._id || id,
+        ...(existing._firestoreDocId ? { _firestoreDocId: existing._firestoreDocId } : {}),
         createdAt: existing.createdAt || safeUpdates.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
       saveCollection(name, list);
-      const docKey = list[index].id || id;
+      const docKey = list[index]._firestoreDocId || list[index].id || id;
       trackLocalMutation(name, docKey, 'upsert', list[index]);
       trackFirestoreWrite(syncDocToFirestore(name, docKey, list[index]));
       return list[index];
@@ -411,6 +455,7 @@ export const db = {
       item &&
       (item.id === id ||
         item._id === id ||
+        item._firestoreDocId === id ||
         item.uid === id ||
         item.candidateId === id ||
         item.paymentId === id ||
@@ -424,6 +469,7 @@ export const db = {
     for (const t of targets) {
       if (t.id) docIdsToDelete.add(String(t.id));
       if (t._id) docIdsToDelete.add(String(t._id));
+      if (t._firestoreDocId) docIdsToDelete.add(String(t._firestoreDocId));
     }
 
     for (const docId of docIdsToDelete) {
@@ -433,19 +479,39 @@ export const db = {
     return targets.length > 0;
   },
 
-  async flushFirestoreWrites({ timeoutMs = 4500 } = {}) {
-    if (pendingFirestoreWrites.size === 0) return;
+  async flushFirestoreWrites({ timeoutMs = 8000 } = {}) {
+    if (pendingFirestoreWrites.size === 0) {
+      return { ok: true, total: 0, succeeded: 0, failed: 0 };
+    }
     const batch = Array.from(pendingFirestoreWrites);
-    await Promise.race([
+    const outcomes = await Promise.race([
       Promise.allSettled(batch),
-      new Promise(resolve => setTimeout(resolve, timeoutMs)),
+      new Promise(resolve => setTimeout(() => resolve(null), timeoutMs)),
     ]);
+    if (!outcomes) {
+      return { ok: false, total: batch.length, succeeded: 0, failed: batch.length, timedOut: true };
+    }
+    let succeeded = 0;
+    let failed = 0;
+    for (const o of outcomes) {
+      if (o.status === 'fulfilled' && o.value?.ok !== false) succeeded += 1;
+      else failed += 1;
+    }
+    return { ok: failed === 0, total: batch.length, succeeded, failed };
+  },
+
+  async assertFirestoreSynced(opts = {}) {
+    const res = await this.flushFirestoreWrites(opts);
+    const fbStatus = getFirebaseStatus();
+    if (fbStatus.isConnected && process.env.NODE_ENV !== 'test' && res.failed > 0) {
+      throw new Error('Firebase Firestore synchronization failed. Please check connectivity and try again.');
+    }
+    return res;
   },
 
   /**
    * Hydrate a collection directly from Firebase Firestore (single source of truth).
-   * In-flight deduplication and collection-aware TTL prevent redundant round-trips while keeping
-   * Vercel containers and local runs strictly synchronized without dropping recent local writes.
+   * On Vercel serverless, defaults to 0ms TTL so multi-instance reads never serve stale /tmp caches.
    */
   async hydrateCollection(name, { force = false, maxAgeMs, strict = false } = {}) {
     const fbStatus = getFirebaseStatus();
@@ -454,9 +520,11 @@ export const db = {
     const resolvedMaxAge =
       maxAgeMs !== undefined
         ? maxAgeMs
-        : CATALOG_COLLECTIONS.has(name)
-          ? 10000
-          : 15000;
+        : process.env.VERCEL
+          ? 0
+          : CATALOG_COLLECTIONS.has(name)
+            ? 5000
+            : 8000;
 
     const now = Date.now();
     const lastSync = firestoreHydratedAt[name] || 0;
@@ -493,7 +561,12 @@ export const db = {
 
   async hydrateCollections(names = [], opts = {}) {
     const unique = Array.from(new Set((Array.isArray(names) ? names : [names]).filter(Boolean)));
-    await Promise.all(unique.map(col => this.hydrateCollection(col, opts)));
+    const needsDeletedFirst = unique.some(n => n === 'candidates' || n === 'users' || n === 'deletedAccounts');
+    if (needsDeletedFirst) {
+      await this.hydrateCollection('deletedAccounts', opts);
+    }
+    const rest = unique.filter(n => n !== 'deletedAccounts' || !needsDeletedFirst);
+    await Promise.all(rest.map(col => this.hydrateCollection(col, opts)));
     return true;
   },
 

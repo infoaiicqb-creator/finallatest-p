@@ -2134,7 +2134,7 @@ export async function handleRazorpayCallback(req, res) {
 
 export async function getCandidatePayments(req, res) {
   try {
-    await db.hydrateCollections(['payments', 'enrollments', 'invoices']);
+    await db.hydrateCollections(['payments', 'enrollments', 'invoices'], { force: true });
     const { candidateId } = req.params;
     // Security check: candidates can only see their own payments
     if (req.user.role === 'Candidate' && req.user.candidateId !== candidateId && req.user.uid !== candidateId) {
@@ -2227,7 +2227,7 @@ export async function getCandidatePayments(req, res) {
 
 export async function getPaymentById(req, res) {
   try {
-    await db.hydrateCollections(['payments', 'invoices']);
+    await db.hydrateCollections(['payments', 'invoices'], { force: true });
     const { paymentId } = req.params;
     const payment = db.findOne('payments', p => p.paymentId === paymentId || p.id === paymentId);
     if (!payment) {
@@ -2248,6 +2248,7 @@ export async function getPaymentById(req, res) {
 
 export async function processRefund(req, res) {
   try {
+    await db.hydrateCollections(['payments', 'refunds'], { force: true });
     const { paymentId, amount, reason } = req.body;
     const payment = db.findOne('payments', p => p.paymentId === paymentId || p.id === paymentId);
     if (!payment) {
@@ -2278,6 +2279,7 @@ export async function processRefund(req, res) {
     });
 
     logAudit(req, 'REFUND_PROCESSED', 'Finance & Payments', `Refund of ${payment.currency} ${refundAmount} for ${payment.paymentId}`);
+    await db.assertFirestoreSynced();
 
     return res.json({ success: true, message: 'Refund processed successfully.', refund: refundRecord });
   } catch (err) {
@@ -2287,7 +2289,7 @@ export async function processRefund(req, res) {
 
 export async function getAllPaymentsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['payments', 'refunds']);
+    await db.hydrateCollections(['payments', 'refunds'], { force: true });
     const payments = db.getCollection('payments');
     const refunds = db.getCollection('refunds');
 
@@ -2356,7 +2358,7 @@ export async function updatePaymentAdmin(req, res) {
       ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
 
     logAudit(req, 'UPDATE_PAYMENT', 'Finance & Payments', `Updated payment record: ${payment.paymentId || payment.id}`);
     return res.json({ success: true, message: 'Payment record updated successfully', payment: updated });
@@ -2416,7 +2418,7 @@ export async function createPaymentAdmin(req, res) {
     };
 
     db.addDoc('payments', newPayment);
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'RECORD_PAYMENT', 'Finance & Payments', `Manually recorded payment: ${newPayment.paymentId} (₹${newPayment.amount})`);
 
     return res.status(201).json({ success: true, message: 'Payment recorded successfully', payment: newPayment });
@@ -2436,7 +2438,7 @@ export async function deletePaymentAdmin(req, res) {
 
     db.deleteDoc('payments', payment.id);
     db.invalidateCache('payments');
-    await db.flushFirestoreWrites();
+    await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_PAYMENT', 'Finance & Payments', `Deleted/Voided payment: ${payment.paymentId || payment.id}`);
     return res.json({ success: true, message: 'Payment record deleted/voided successfully' });
   } catch (err) {
