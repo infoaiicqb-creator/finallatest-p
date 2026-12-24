@@ -125,14 +125,14 @@ export const AdminDashboard: React.FC = () => {
   const maxTrajectoryRevenue = Math.max(...trajectory.map((t) => t.revenue || 0), 1000);
 
   const formatRevenue = (amount: number) => {
-    if (!amount || amount === 0) return '₹0';
+    if (!amount || amount === 0) return 'â‚¹0';
     if (amount >= 10000000) {
-      return `₹${(amount / 10000000).toFixed(2)} Cr`;
+      return `â‚¹${(amount / 10000000).toFixed(2)} Cr`;
     }
     if (amount >= 100000) {
-      return `₹${(amount / 100000).toFixed(2)}L`;
+      return `â‚¹${(amount / 100000).toFixed(2)}L`;
     }
-    return `₹${amount.toLocaleString('en-IN')}`;
+    return `â‚¹${amount.toLocaleString('en-IN')}`;
   };
 
   const verificationUptime = stats?.verificationUptime || '100%';
@@ -159,7 +159,7 @@ export const AdminDashboard: React.FC = () => {
         {/* Date Filter & Refresh Controls */}
         <div className="flex flex-wrap items-center gap-2.5 self-start xl:self-auto">
           {/* Quick Date Filters */}
-          <div className="flex items-center bg-white border border-gray-200 rounded-xl p-1 shadow-xs text-xs font-semibold">
+          <div className="flex items-center bg-white border border-gray-200 rounded-xl p-1 shadow-sm text-xs font-semibold">
             <div className="flex items-center px-2 text-gray-400">
               <Calendar className="w-3.5 h-3.5 mr-1 text-[#F47716]" />
               <span className="hidden sm:inline text-[11px]">Period:</span>
@@ -182,7 +182,7 @@ export const AdminDashboard: React.FC = () => {
 
           {/* Custom Date Inputs if custom selected */}
           {dateFilter === 'custom' && (
-            <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl p-1 shadow-xs text-xs">
+            <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl p-1 shadow-sm text-xs">
               <input
                 type="date"
                 value={startDate}
@@ -202,7 +202,7 @@ export const AdminDashboard: React.FC = () => {
           <button
             onClick={() => loadDashboard(false)}
             disabled={loading || isRefreshing}
-            className="p-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-gray-600 hover:text-[#10264B] shadow-xs cursor-pointer transition-all"
+            className="p-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-gray-600 hover:text-[#10264B] shadow-sm cursor-pointer transition-all"
             title="Refresh Live Data"
           >
             <RefreshCw className={`w-4 h-4 ${loading || isRefreshing ? 'animate-spin text-[#F47716]' : ''}`} />
@@ -210,74 +210,74 @@ export const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Row 1: 4 Primary Executive KPIs (100% Real Database Metrics, Centered, Bold & Clickable) */}
+      {/* Row 1: 4 Primary Executive KPIs (100% Real Database Metrics, Pastel Theme & Clickable) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Candidates */}
         <div
           onClick={() => navigate('/admin/candidates')}
-          className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#F47716] hover:shadow-md transition-all group select-none"
+          className="bg-gradient-to-br from-[#FFF3E6] to-[#FFECD9] rounded-2xl border border-[#FDE2C8] p-5 shadow-sm flex items-center space-x-3.5 cursor-pointer hover:border-[#F47716] transition-all group select-none"
           title="Click to view Candidate Management page"
         >
-          <div className="w-12 h-12 rounded-2xl bg-orange-50 text-[#F47716] group-hover:bg-[#F47716] group-hover:text-white flex items-center justify-center mb-3 transition-all shadow-xs">
+          <div className="w-12 h-12 rounded-xl bg-white/90 border border-[#FDE2C8] text-[#F47716] group-hover:bg-[#F47716] group-hover:text-white flex items-center justify-center transition-all shadow-sm flex-shrink-0">
             <Users className="w-6 h-6" />
           </div>
-          <span className="text-3xl sm:text-4xl font-black text-[#10264B] block leading-tight font-mono group-hover:text-[#F47716] transition-colors text-center">
-            {totalCandidates.toLocaleString('en-IN')}
-          </span>
-          <span className="text-xs sm:text-sm text-gray-700 font-bold block mt-2 text-center group-hover:text-[#F47716] transition-colors">
-            Registered Candidates
-          </span>
+          <div>
+            <span className="text-[11px] text-[#0A1F3D] font-bold block">Registered Candidates</span>
+            <span className="text-2xl sm:text-3xl font-black text-[#0A1F3D] block leading-tight mt-0.5">
+              {totalCandidates.toLocaleString('en-IN')}
+            </span>
+          </div>
         </div>
 
         {/* Real Revenue */}
         <div
           onClick={() => navigate('/admin/finance')}
-          className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-emerald-500 hover:shadow-md transition-all group select-none"
+          className="bg-gradient-to-br from-[#EAFBF0] to-[#DFF7E8] rounded-2xl border border-[#CEF2DB] p-5 shadow-sm flex items-center space-x-3.5 cursor-pointer hover:border-[#16A34A] transition-all group select-none"
           title="Click to view Finance & Payments page"
         >
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center mb-3 shadow-xs transition-all">
+          <div className="w-12 h-12 rounded-xl bg-white/90 border border-[#CEF2DB] text-[#16A34A] group-hover:bg-[#16A34A] group-hover:text-white flex items-center justify-center shadow-sm transition-all flex-shrink-0">
             <CreditCard className="w-6 h-6" />
           </div>
-          <span className="text-3xl sm:text-4xl font-black text-[#10264B] block leading-tight font-mono group-hover:text-emerald-600 transition-colors text-center">
-            {formatRevenue(totalRevenue)}
-          </span>
-          <span className="text-xs sm:text-sm text-gray-700 font-bold block mt-2 text-center group-hover:text-emerald-600 transition-colors">
-            Total Platform Revenue
-          </span>
+          <div>
+            <span className="text-[11px] text-[#0A1F3D] font-bold block">Total Platform Revenue</span>
+            <span className="text-2xl sm:text-3xl font-black text-[#0A1F3D] block leading-tight mt-0.5">
+              {formatRevenue(totalRevenue)}
+            </span>
+          </div>
         </div>
 
         {/* Real Examinations */}
         <div
           onClick={() => navigate('/admin/examinations')}
-          className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-blue-500 hover:shadow-md transition-all group select-none"
+          className="bg-gradient-to-br from-[#EAF4FF] to-[#E0EEFF] rounded-2xl border border-[#D4E7FC] p-5 shadow-sm flex items-center space-x-3.5 cursor-pointer hover:border-[#2563EB] transition-all group select-none"
           title="Click to view Examinations page"
         >
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#10264B] group-hover:bg-[#10264B] group-hover:text-white flex items-center justify-center mb-3 shadow-xs transition-all">
+          <div className="w-12 h-12 rounded-xl bg-white/90 border border-[#D4E7FC] text-[#2563EB] group-hover:bg-[#2563EB] group-hover:text-white flex items-center justify-center shadow-sm transition-all flex-shrink-0">
             <CalendarCheck className="w-6 h-6" />
           </div>
-          <span className="text-3xl sm:text-4xl font-black text-[#10264B] block leading-tight font-mono group-hover:text-blue-600 transition-colors text-center">
-            {totalExams.toLocaleString('en-IN')}
-          </span>
-          <span className="text-xs sm:text-sm text-gray-700 font-bold block mt-2 text-center group-hover:text-blue-600 transition-colors">
-            Total Examinations
-          </span>
+          <div>
+            <span className="text-[11px] text-[#0A1F3D] font-bold block">Total Examinations</span>
+            <span className="text-2xl sm:text-3xl font-black text-[#0A1F3D] block leading-tight mt-0.5">
+              {totalExams.toLocaleString('en-IN')}
+            </span>
+          </div>
         </div>
 
         {/* Real Verified Certificates */}
         <div
           onClick={() => navigate('/admin/certificates')}
-          className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-purple-500 hover:shadow-md transition-all group select-none"
+          className="bg-gradient-to-br from-[#F3EEFF] to-[#ECE4FF] rounded-2xl border border-[#E4DAFC] p-5 shadow-sm flex items-center space-x-3.5 cursor-pointer hover:border-[#7C3AED] transition-all group select-none"
           title="Click to view Certificates Registry page"
         >
-          <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center mb-3 shadow-xs transition-all">
+          <div className="w-12 h-12 rounded-xl bg-white/90 border border-[#E4DAFC] text-[#7C3AED] group-hover:bg-[#7C3AED] group-hover:text-white flex items-center justify-center shadow-sm transition-all flex-shrink-0">
             <FileCheck2 className="w-6 h-6" />
           </div>
-          <span className="text-3xl sm:text-4xl font-black text-[#10264B] block leading-tight font-mono group-hover:text-purple-600 transition-colors text-center">
-            {certificatesIssued.toLocaleString('en-IN')}
-          </span>
-          <span className="text-xs sm:text-sm text-gray-700 font-bold block mt-2 text-center group-hover:text-purple-600 transition-colors">
-            Verified Certificates Issued
-          </span>
+          <div>
+            <span className="text-[11px] text-[#0A1F3D] font-bold block">Verified Certificates Issued</span>
+            <span className="text-2xl sm:text-3xl font-black text-[#0A1F3D] block leading-tight mt-0.5">
+              {certificatesIssued.toLocaleString('en-IN')}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -285,7 +285,7 @@ export const AdminDashboard: React.FC = () => {
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <div
           onClick={() => navigate('/admin/finance')}
-          className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-emerald-400 hover:shadow-xs transition-all group select-none"
+          className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col items-center justify-center text-center cursor-pointer hover:border-emerald-400 hover:shadow-sm transition-all group select-none"
           title="Click to view Paid Candidates in Finance"
         >
           <span className="text-xl sm:text-2xl font-black text-emerald-700 font-mono block group-hover:scale-105 transition-transform">
@@ -298,7 +298,7 @@ export const AdminDashboard: React.FC = () => {
 
         <div
           onClick={() => navigate('/admin/finance')}
-          className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-amber-400 hover:shadow-xs transition-all group select-none"
+          className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col items-center justify-center text-center cursor-pointer hover:border-amber-400 hover:shadow-sm transition-all group select-none"
           title="Click to view Pending Payments in Finance"
         >
           <span className="text-xl sm:text-2xl font-black text-amber-600 font-mono block group-hover:scale-105 transition-transform">
@@ -311,7 +311,7 @@ export const AdminDashboard: React.FC = () => {
 
         <div
           onClick={() => navigate('/admin/examinations')}
-          className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-emerald-400 hover:shadow-xs transition-all group select-none"
+          className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col items-center justify-center text-center cursor-pointer hover:border-emerald-400 hover:shadow-sm transition-all group select-none"
           title="Click to view Passed Candidates in Examinations"
         >
           <span className="text-xl sm:text-2xl font-black text-emerald-600 font-mono block group-hover:scale-105 transition-transform">
@@ -324,7 +324,7 @@ export const AdminDashboard: React.FC = () => {
 
         <div
           onClick={() => navigate('/admin/certifications')}
-          className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#10264B] hover:shadow-xs transition-all group select-none"
+          className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#10264B] hover:shadow-sm transition-all group select-none"
           title="Click to view Certification Catalog"
         >
           <span className="text-xl sm:text-2xl font-black text-[#10264B] font-mono block group-hover:scale-105 transition-transform">
@@ -337,7 +337,7 @@ export const AdminDashboard: React.FC = () => {
 
         <div
           onClick={() => navigate('/admin/examinations')}
-          className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-blue-400 hover:shadow-xs transition-all group select-none"
+          className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col items-center justify-center text-center cursor-pointer hover:border-blue-400 hover:shadow-sm transition-all group select-none"
           title="Click to view Completed Examinations"
         >
           <span className="text-xl sm:text-2xl font-black text-[#10264B] font-mono block group-hover:scale-105 transition-transform">
@@ -350,7 +350,7 @@ export const AdminDashboard: React.FC = () => {
 
         <div
           onClick={() => navigate('/admin/verification')}
-          className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#F47716] hover:shadow-xs transition-all group select-none"
+          className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col items-center justify-center text-center cursor-pointer hover:border-[#F47716] hover:shadow-sm transition-all group select-none"
           title="Click to view Certificate Verification Node"
         >
           <span className="text-xl sm:text-2xl font-black text-[#F47716] font-mono block group-hover:scale-105 transition-transform">
@@ -366,35 +366,35 @@ export const AdminDashboard: React.FC = () => {
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div
           onClick={() => navigate('/admin/examinations')}
-          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-[#10264B] transition-all"
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-sm text-center cursor-pointer hover:border-[#10264B] transition-all"
         >
           <span className="text-lg font-black text-[#10264B] font-mono block">{totalRegistrations.toLocaleString('en-IN')}</span>
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Total Registrations</span>
         </div>
         <div
           onClick={() => navigate('/admin/finance')}
-          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-emerald-400 transition-all"
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-sm text-center cursor-pointer hover:border-emerald-400 transition-all"
         >
           <span className="text-lg font-black text-emerald-600 font-mono block">{successfulPaymentsCount.toLocaleString('en-IN')}</span>
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Successful Payments</span>
         </div>
         <div
           onClick={() => navigate('/admin/finance')}
-          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-rose-400 transition-all"
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-sm text-center cursor-pointer hover:border-rose-400 transition-all"
         >
           <span className="text-lg font-black text-rose-600 font-mono block">{failedPaymentsCount.toLocaleString('en-IN')}</span>
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Failed Payments</span>
         </div>
         <div
           onClick={() => navigate('/admin/examinations')}
-          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-blue-400 transition-all"
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-sm text-center cursor-pointer hover:border-blue-400 transition-all"
         >
           <span className="text-lg font-black text-blue-700 font-mono block">{activeEnrollments.toLocaleString('en-IN')}</span>
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Active Enrollments</span>
         </div>
         <div
           onClick={() => navigate('/admin/examinations')}
-          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs text-center cursor-pointer hover:border-[#F47716] transition-all"
+          className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-sm text-center cursor-pointer hover:border-[#F47716] transition-all"
         >
           <span className="text-lg font-black text-[#F47716] font-mono block">{upcomingExams.toLocaleString('en-IN')}</span>
           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Upcoming Exams</span>
@@ -430,7 +430,7 @@ export const AdminDashboard: React.FC = () => {
                       {formatRevenue(bar.revenue)}
                     </span>
                     <div
-                      className="w-full bg-gradient-to-t from-[#10264B] to-[#F47716] rounded-t-lg group-hover:brightness-110 transition-all shadow-xs"
+                      className="w-full bg-gradient-to-t from-[#10264B] to-[#F47716] rounded-t-lg group-hover:brightness-110 transition-all shadow-sm"
                       style={{ height: `${heightPercent}%` }}
                       title={`${bar.candidateCount} candidates, ${formatRevenue(bar.revenue)}`}
                     ></div>

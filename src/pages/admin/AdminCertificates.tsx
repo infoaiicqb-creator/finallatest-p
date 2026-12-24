@@ -329,7 +329,7 @@ export const AdminCertificates: React.FC = () => {
           <button
             onClick={loadCertificates}
             disabled={loading}
-            className="p-2 sm:p-2.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-600 rounded-lg text-xs font-semibold shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+            className="p-2 sm:p-2.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-600 rounded-lg text-xs font-semibold shadow-sm transition-colors flex items-center justify-center cursor-pointer"
             title="Refresh Data"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#F47716]' : ''}`} />
@@ -344,35 +344,35 @@ export const AdminCertificates: React.FC = () => {
         </div>
       </div>
 
-      {/* Metric Cards (Responsive Grid) */}
+      {/* Metric Cards (Responsive Pastel Grid) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Total Registered</p>
-            <p className="text-xl sm:text-2xl font-black text-[#10264B] mt-0.5">{stats.total}</p>
-          </div>
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+        <div className="bg-gradient-to-br from-[#FFF3E6] to-[#FFECD9] p-4 rounded-2xl border border-[#FDE2C8] flex items-center space-x-3.5">
+          <div className="w-10 h-10 rounded-xl bg-white/90 border border-[#FDE2C8] text-[#F47716] flex items-center justify-center flex-shrink-0 shadow-sm">
             <Award className="w-5 h-5" />
           </div>
+          <div>
+            <p className="text-[11px] font-bold text-[#0A1F3D]">Total Registered</p>
+            <p className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{stats.total}</p>
+          </div>
         </div>
 
-        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-green-600">Active / Issued</p>
-            <p className="text-xl sm:text-2xl font-black text-green-700 mt-0.5">{stats.issued}</p>
-          </div>
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-green-50 text-green-600 flex items-center justify-center">
+        <div className="bg-gradient-to-br from-[#EAFBF0] to-[#DFF7E8] p-4 rounded-2xl border border-[#CEF2DB] flex items-center space-x-3.5">
+          <div className="w-10 h-10 rounded-xl bg-white/90 border border-[#CEF2DB] text-[#16A34A] flex items-center justify-center flex-shrink-0 shadow-sm">
             <CheckCircle2 className="w-5 h-5" />
           </div>
+          <div>
+            <p className="text-[11px] font-bold text-[#0A1F3D]">Active / Issued</p>
+            <p className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{stats.issued}</p>
+          </div>
         </div>
 
-        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-red-500">Revoked Credentials</p>
-            <p className="text-xl sm:text-2xl font-black text-red-600 mt-0.5">{stats.revoked}</p>
-          </div>
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
+        <div className="bg-gradient-to-br from-[#FEEEEE] to-[#FDE3E3] p-4 rounded-2xl border border-[#FBCFCF] flex items-center space-x-3.5">
+          <div className="w-10 h-10 rounded-xl bg-white/90 border border-[#FBCFCF] text-[#DC2626] flex items-center justify-center flex-shrink-0 shadow-sm">
             <ShieldAlert className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-[#0A1F3D]">Revoked Credentials</p>
+            <p className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{stats.revoked}</p>
           </div>
         </div>
       </div>
@@ -430,7 +430,7 @@ export const AdminCertificates: React.FC = () => {
             .map((cert: any) => (
               <div
                 key={cert.id || cert.certificateNo}
-                className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs space-y-3 transition-shadow hover:shadow-md"
+                className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-3 transition-shadow hover:shadow-md"
               >
                 {/* Card Header */}
                 <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
@@ -558,10 +558,10 @@ export const AdminCertificates: React.FC = () => {
       </div>
 
       {/* DESKTOP TABLE VIEW (>= md screens) */}
-      <div className="hidden md:block bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200">
+            <thead className="bg-[#0A1F3D] text-white font-bold text-[11px]">
               <tr>
                 <th className="py-3.5 px-6">Certificate No.</th>
                 <th className="py-3.5 px-6">Candidate Name</th>

@@ -126,6 +126,16 @@ const CACHEABLE_GET_PATHS = [
 const GET_CACHE_TTL_MS = 60 * 1000;
 
 function isCacheableGet(endpoint: string): boolean {
+  if (endpoint.includes('adminView=true') || endpoint.includes('/admin/')) return false;
+  try {
+    const rawUser = localStorage.getItem('aicqb_user');
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.role && String(parsed.role).toLowerCase() !== 'candidate') {
+        return false;
+      }
+    }
+  } catch (_) {}
   const pathOnly = endpoint.split('?')[0];
   return CACHEABLE_GET_PATHS.includes(pathOnly);
 }
@@ -399,7 +409,15 @@ export const api = {
   },
   beginExamSession: (body: { attemptId?: string; scheduleId: string }) =>
     request('/exams/begin', { method: 'POST', body: JSON.stringify(body) }),
-  submitExam: async (body: { attemptId: string; answers: Record<string, any>; scheduleId?: string; certificationId?: string; examLevel?: string }) => {
+  submitExam: async (body: {
+    attemptId: string;
+    answers: Record<string, any>;
+    scheduleId?: string;
+    certificationId?: string;
+    examLevel?: string;
+    submissionType?: 'manual' | 'auto_timer_expired';
+    lockedAt?: string;
+  }) => {
     let fbHeader: Record<string, string> = {};
     try {
       const { auth } = await import('../config/firebase');

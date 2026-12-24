@@ -41,7 +41,6 @@
     "currency": "INR",
     "eligibilityCriteria": "Basic knowledge of Testing, JavaScript/TypeScript and Web Applications.",
     "durationUnit": "Minutes",
-    "updatedBy": "admin@aicqb.org",
     "level": "Professional Level",
     "certificationId": "cert_aiicqb_st_cp_001",
     "version": "2026.1",
@@ -59,46 +58,54 @@
     "name": "AIICQB-Playwright Automation Testing",
     "passingCriteria": 70,
     "status": "Active",
+    "enrolledCount": 79,
+    "updatedBy": "admin@aiicqb.org",
+    "examPatternConfig": {
+      "questionMarks": 2,
+      "totalQuestions": 50,
+      "negativeMarksPercentage": 0,
+      "pattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
+      "enableNegativeMarking": false
+    },
     "examFee": 1,
     "examFeeUSD": 0.01,
     "examFeeINR": 1,
     "levels": [
       {
-        "id": "lvl_st_1",
+        "id": "ex_lvl_fnd_st_001",
         "levelName": "Foundation Level",
-        "levelCode": "AT-FL",
+        "levelCode": "FL",
+        "examFeeINR": 1,
+        "examFeeUSD": 0.01,
+        "examDuration": 60,
+        "passingThreshold": 70,
+        "examFee": 1,
+        "levelId": "lvl_fnd"
+      },
+      {
+        "id": "ex_lvl_prf_st_001",
+        "levelName": "Professional Level",
+        "levelCode": "PL",
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 90,
         "passingThreshold": 70,
         "examFee": 1,
-        "taxPercentage": 0
+        "levelId": "lvl_prf"
       },
       {
-        "id": "lvl_st_2",
-        "levelName": "Professional Level",
-        "levelCode": "AT-PL",
+        "id": "ex_lvl_exp_st_001",
+        "levelName": "Expert Level",
+        "levelCode": "EL",
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 120,
-        "passingThreshold": 70,
-        "examFee": 1,
-        "taxPercentage": 0
-      },
-      {
-        "id": "lvl_st_3",
-        "levelName": "Expert Level",
-        "levelCode": "AT-EL",
-        "examFeeINR": 1,
-        "examFeeUSD": 0.01,
-        "examDuration": 150,
         "passingThreshold": 75,
         "examFee": 1,
-        "taxPercentage": 0
+        "levelId": "lvl_exp"
       }
     ],
-    "enrolledCount": 77,
-    "updatedAt": "2026-12-23T07:47:18.909Z"
+    "updatedAt": "2026-12-23T13:57:53.124Z"
   },
   {
     "id": "cert_aiicqb_wd_cp_001",

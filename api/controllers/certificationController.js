@@ -48,13 +48,19 @@ function getExchangeRate() {
 
 export async function getCertifications(req, res) {
   try {
-    await db.hydrateCollections([
-      'certifications',
-      'certification_domains',
-      'certification_levels',
-      'examLevels',
-      'systemSettings',
-    ]);
+    const isAdminView =
+      req.query.adminView === 'true' ||
+      Boolean(req.user && ['super admin', 'admin'].includes(String(req.user.role || '').toLowerCase()));
+    await db.hydrateCollections(
+      [
+        'certifications',
+        'certification_domains',
+        'certification_levels',
+        'examLevels',
+        'systemSettings',
+      ],
+      { force: isAdminView }
+    );
     const { domain, level, search, status, includeArchived, sortBy, sortOrder } = req.query;
     let allList = db.getCollection('certifications');
 
@@ -141,6 +147,14 @@ export async function getCertifications(req, res) {
       });
     }
 
+    const levelSortRank = (name = '') => {
+      const k = normalizeLevelKey(name);
+      if (k === 'foundation') return 1;
+      if (k === 'professional') return 2;
+      if (k === 'expert') return 3;
+      return 4;
+    };
+
     const allExamLevels = db.getCollection('examLevels') || [];
     const enrichedList = list.map(cert => {
       const matchingLevels = allExamLevels.filter(
@@ -151,30 +165,36 @@ export async function getCertifications(req, res) {
 
       let certLevels = [];
       if (matchingLevels.length > 0) {
-        certLevels = matchingLevels.map(ml => ({
-          id: ml.id,
-          levelId: ml.levelId || (ml.levelName?.toLowerCase().includes('foundation') ? 'lvl_fnd' : ml.levelName?.toLowerCase().includes('expert') ? 'lvl_exp' : 'lvl_prf'),
-          levelName: ml.levelName,
-          levelCode: ml.levelCode || (ml.levelName?.toLowerCase().includes('foundation') ? 'FL' : ml.levelName?.toLowerCase().includes('expert') ? 'EL' : 'PL'),
-          examFee: Number(ml.examFee) || 0,
-          examFeeINR: Number(ml.examFee) || 0,
-          examFeeUSD: Number(ml.examFeeUSD) || 0,
-          examDuration: Number(ml.examDuration) || 90,
-          totalQuestions: Number(ml.totalQuestions) || 60,
-          totalMarks: Number(ml.totalMarks) || 100,
-          passingPercentage: Number(ml.passingPercentage) || 70,
-          passingThreshold: Number(ml.passingPercentage) || 70,
-          allowedAttempts: Number(ml.allowedAttempts) || 3,
-          easyPercentage: ml.easyPercentage ?? 30,
-          intermediatePercentage: ml.intermediatePercentage ?? 50,
-          hardPercentage: ml.hardPercentage ?? 20,
-          negativeMarkingEnabled: Boolean(ml.negativeMarkingEnabled),
-          negativeMarkingValue: Number(ml.negativeMarkingValue) || 0,
-          taxPercentage: Number(ml.taxPercentage) || 0,
-          levelStatus: ml.levelStatus || 'Active',
-        }));
+        certLevels = matchingLevels
+          .map(ml => {
+            const feeInr = Number(ml.examFee ?? ml.examFeeINR ?? 0);
+            const feeUsd = Number(ml.examFeeUSD ?? 0);
+            return {
+              id: ml.id,
+              levelId: ml.levelId || (ml.levelName?.toLowerCase().includes('foundation') ? 'lvl_fnd' : ml.levelName?.toLowerCase().includes('expert') ? 'lvl_exp' : 'lvl_prf'),
+              levelName: ml.levelName,
+              levelCode: ml.levelCode || (ml.levelName?.toLowerCase().includes('foundation') ? 'FL' : ml.levelName?.toLowerCase().includes('expert') ? 'EL' : 'PL'),
+              examFee: feeInr,
+              examFeeINR: feeInr,
+              examFeeUSD: feeUsd,
+              examDuration: Number(ml.examDuration) || 90,
+              totalQuestions: Number(ml.totalQuestions) || 60,
+              totalMarks: Number(ml.totalMarks) || 100,
+              passingPercentage: Number(ml.passingPercentage) || 70,
+              passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 70,
+              allowedAttempts: Number(ml.allowedAttempts) || 1,
+              easyPercentage: ml.easyPercentage ?? 30,
+              intermediatePercentage: ml.intermediatePercentage ?? 50,
+              hardPercentage: ml.hardPercentage ?? 20,
+              negativeMarkingEnabled: Boolean(ml.negativeMarkingEnabled),
+              negativeMarkingValue: Number(ml.negativeMarkingValue) || 0,
+              taxPercentage: Number(ml.taxPercentage) || 0,
+              levelStatus: ml.levelStatus || 'Active',
+            };
+          })
+          .sort((a, b) => levelSortRank(a.levelName) - levelSortRank(b.levelName));
       } else if (Array.isArray(cert.levels) && cert.levels.length > 0) {
-        certLevels = cert.levels;
+        certLevels = [...cert.levels].sort((a, b) => levelSortRank(a.levelName) - levelSortRank(b.levelName));
       }
 
       return {
@@ -183,7 +203,9 @@ export async function getCertifications(req, res) {
       };
     });
 
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     return res.json({
       success: true,
       count: enrichedList.length,
@@ -207,11 +229,30 @@ export async function getCertificationById(req, res) {
 
     const syllabus = db.findOne('syllabi', s => s.certificationId === cert.id);
     const questionsCount = db.find('questions', q => q.certificationId === cert.id).length;
+    const matchingLevels = (db.getCollection('examLevels') || []).filter(
+      el => el.certificationId === cert.id || el.certificationCode === cert.code
+    );
+    const enrichedLevels = matchingLevels.length > 0
+      ? matchingLevels.map(ml => ({
+          id: ml.id,
+          levelId: ml.levelId,
+          levelName: ml.levelName,
+          levelCode: ml.levelCode,
+          examFee: Number(ml.examFee ?? ml.examFeeINR ?? 0),
+          examFeeINR: Number(ml.examFeeINR ?? ml.examFee ?? 0),
+          examFeeUSD: Number(ml.examFeeUSD ?? 0),
+          examDuration: Number(ml.examDuration) || 90,
+          passingPercentage: Number(ml.passingPercentage) || 70,
+          passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 70,
+          levelStatus: ml.levelStatus || 'Active',
+        }))
+      : (cert.levels || []);
 
     return res.json({
       success: true,
       certification: {
         ...cert,
+        levels: enrichedLevels,
         syllabus: syllabus ? syllabus.modules : cert.syllabus || [],
         questionsCount,
       },
@@ -875,6 +916,7 @@ export async function generateCertificationCode(req, res) {
 // 2. CREATE CERTIFICATION PROGRAM
 export async function createCertification(req, res) {
   try {
+    await db.hydrateCollections(['certifications', 'examLevels', 'systemSettings'], { force: true });
     const {
       name,
       code,
@@ -907,7 +949,7 @@ export async function createCertification(req, res) {
     }
 
     const exchangeRate = Number(customRate) || getExchangeRate();
-    const inrFee = Number(examFee) >= 0 ? Number(examFee) : 4500;
+    const inrFee = examFee !== undefined && examFee !== '' && Number(examFee) >= 0 ? Number(examFee) : 4500;
     const calculatedUSD = examFeeUSD !== undefined && examFeeUSD !== ''
       ? Number(examFeeUSD)
       : Math.round((inrFee / exchangeRate) * 100) / 100;
@@ -916,20 +958,70 @@ export async function createCertification(req, res) {
     const allCerts = db.getCollection('certifications');
 
     if (!cleanCode) {
-      // Auto-generate code
-      const prefix = domainCode || cleanCode.split('-')[1] || 'AI';
+      const prefix = domainCode || 'AI';
       const count = allCerts.filter(c => c.domain === domain).length + 1;
       cleanCode = `AIICQB-${prefix}-CP-${String(count).padStart(3, '0')}`;
     }
 
-    const existing = allCerts.find(c => c.code && c.code.toUpperCase() === cleanCode);
+    const existing = allCerts.find(c => !c.isDeleted && c.code && c.code.toUpperCase() === cleanCode);
     if (existing) {
       return res.status(400).json({ success: false, message: `Certification code '${cleanCode}' already exists.` });
     }
 
+    const certDocId = `cert_${cleanCode.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+    const resolvedExamLevels = [];
+    if (Array.isArray(levels) && levels.length > 0) {
+      levels.forEach((lvl, idx) => {
+        const cleanLvlName = (lvl.levelName || 'Professional Level').trim();
+        const lvlKey = normalizeLevelKey(cleanLvlName);
+        const lvlId = lvlKey === 'foundation' ? 'lvl_fnd' : lvlKey === 'expert' ? 'lvl_exp' : 'lvl_prf';
+        const shortLvl = lvlKey === 'foundation' ? 'fnd' : lvlKey === 'expert' ? 'exp' : 'prf';
+        const exLevelId = `ex_lvl_${shortLvl}_${cleanCode.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${idx + 1}`;
+        const rawInr = lvl.examFeeINR !== undefined && lvl.examFeeINR !== '' ? lvl.examFeeINR : lvl.examFee;
+        const lvlFeeInr = rawInr !== undefined && rawInr !== '' ? Number(rawInr) : inrFee;
+        const lvlFeeUsd = lvl.examFeeUSD !== undefined && lvl.examFeeUSD !== '' ? Number(lvl.examFeeUSD) : calculatedUSD;
+
+        const examLevelDoc = {
+          id: exLevelId,
+          levelId: lvlId,
+          certificationId: certDocId,
+          certificationCode: cleanCode,
+          levelName: cleanLvlName,
+          levelCode: lvl.levelCode || (lvlKey === 'foundation' ? 'FL' : lvlKey === 'expert' ? 'EL' : 'PL'),
+          examFee: lvlFeeInr,
+          examFeeINR: lvlFeeInr,
+          examFeeUSD: lvlFeeUsd,
+          examDuration: Number(lvl.examDuration) || 90,
+          totalQuestions: Number(examPatternConfig?.totalQuestions) || 50,
+          totalMarks: (Number(examPatternConfig?.totalQuestions) || 50) * (Number(examPatternConfig?.questionMarks) || 2),
+          passingPercentage: Number(lvl.passingThreshold) || 70,
+          passingThreshold: Number(lvl.passingThreshold) || 70,
+          allowedAttempts: 1,
+          questionBankId: `qb_${lvlId.replace('lvl_', '')}_${certDocId}`,
+          levelStatus: 'Active',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        db.addDoc('examLevels', examLevelDoc);
+        resolvedExamLevels.push({
+          ...lvl,
+          id: exLevelId,
+          levelId: lvlId,
+          levelName: cleanLvlName,
+          levelCode: examLevelDoc.levelCode,
+          examFee: lvlFeeInr,
+          examFeeINR: lvlFeeInr,
+          examFeeUSD: lvlFeeUsd,
+          examDuration: examLevelDoc.examDuration,
+          passingThreshold: examLevelDoc.passingThreshold,
+        });
+      });
+    }
+
     const newCert = {
-      id: `cert_${cleanCode.toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
-      certificationId: `cert_${cleanCode.toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+      id: certDocId,
+      certificationId: certDocId,
       certificationCode: cleanCode,
       name: name.trim(),
       certificationName: name.trim(),
@@ -937,11 +1029,11 @@ export async function createCertification(req, res) {
       domain: domain.trim(),
       domainId: domainId || '',
       domainCode: domainCode || cleanCode.split('-')[1] || 'TECH',
-      level: level || (Array.isArray(levels) && levels[0]?.levelName) || 'Professional Level',
+      level: level || (resolvedExamLevels[0]?.levelName) || 'Professional Level',
       levelId: levelId || '',
-      levels: Array.isArray(levels) ? levels : [],
+      levels: resolvedExamLevels,
       examPatternConfig: examPatternConfig || null,
-      availableLevels: Array.isArray(levels) && levels.length > 0 ? levels.map(l => l.levelName) : ['Foundation Level', 'Professional Level', 'Expert Level'],
+      availableLevels: resolvedExamLevels.length > 0 ? resolvedExamLevels.map(l => l.levelName) : ['Foundation Level', 'Professional Level', 'Expert Level'],
       description: description ? description.trim() : '',
       learningObjectives: learningObjectives || [],
       syllabus: syllabus || [],
@@ -973,39 +1065,6 @@ export async function createCertification(req, res) {
 
     db.addDoc('certifications', newCert);
 
-    // Sync examLevels collection
-    if (Array.isArray(levels) && levels.length > 0) {
-      levels.forEach((lvl, idx) => {
-        const cleanLvlName = (lvl.levelName || 'Professional Level').trim();
-        const isFnd = cleanLvlName.toLowerCase().includes('foundation') || cleanLvlName.toLowerCase().includes('associate');
-        const isExp = cleanLvlName.toLowerCase().includes('expert') || cleanLvlName.toLowerCase().includes('advanced');
-        const lvlId = isFnd ? 'lvl_fnd' : isExp ? 'lvl_exp' : 'lvl_prf';
-        const exLevelId = `ex_lvl_${cleanCode.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${idx + 1}`;
-
-        const examLevelDoc = {
-          id: exLevelId,
-          levelId: lvlId,
-          certificationId: newCert.id,
-          certificationCode: newCert.code,
-          levelName: cleanLvlName,
-          levelCode: lvl.levelCode || (isFnd ? 'FL' : isExp ? 'EL' : 'PL'),
-          examFee: Number(lvl.examFeeINR || lvl.examFee) || inrFee,
-          examFeeUSD: Number(lvl.examFeeUSD) || calculatedUSD,
-          examDuration: Number(lvl.examDuration) || 90,
-          totalQuestions: Number(examPatternConfig?.totalQuestions) || 50,
-          totalMarks: (Number(examPatternConfig?.totalQuestions) || 50) * (Number(examPatternConfig?.questionMarks) || 2),
-          passingPercentage: Number(lvl.passingThreshold) || 70,
-          allowedAttempts: 3,
-          questionBankId: `qb_${lvlId.replace('lvl_', '')}_${newCert.id}`,
-          levelStatus: 'Active',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-
-        db.addDoc('examLevels', examLevelDoc);
-      });
-    }
-
     if (syllabus && Array.isArray(syllabus)) {
       db.addDoc('syllabi', {
         certificationId: newCert.id,
@@ -1013,6 +1072,9 @@ export async function createCertification(req, res) {
         modules: syllabus,
       });
     }
+
+    db.invalidateCache('certifications');
+    db.invalidateCache('examLevels');
 
     recordCertificationAudit(req, {
       certificationId: newCert.id,
@@ -1035,6 +1097,7 @@ export async function createCertification(req, res) {
 // 5. UPDATE CERTIFICATION PROGRAM
 export async function updateCertification(req, res) {
   try {
+    await db.hydrateCollections(['certifications', 'examLevels', 'systemSettings'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code === id || (c.code && id && c.code.toLowerCase() === id.toLowerCase()));
     if (!cert) {
@@ -1076,32 +1139,58 @@ export async function updateCertification(req, res) {
 
     if (Array.isArray(updates.levels) && updates.levels.length > 0) {
       updates.availableLevels = updates.levels.map(l => l.levelName);
+      const certExamLevels = db.find(
+        'examLevels',
+        el => el.certificationId === cert.id || (cert.code && el.certificationCode === cert.code)
+      );
+      const keptExamLevelIds = new Set();
+      const normalizedLevels = [];
+
       updates.levels.forEach((lvl, idx) => {
         const cleanLvlName = (lvl.levelName || 'Professional Level').trim();
-        const isFnd = cleanLvlName.toLowerCase().includes('foundation') || cleanLvlName.toLowerCase().includes('associate');
-        const isExp = cleanLvlName.toLowerCase().includes('expert') || cleanLvlName.toLowerCase().includes('advanced');
-        const lvlId = isFnd ? 'lvl_fnd' : isExp ? 'lvl_exp' : 'lvl_prf';
-        const exLevelId = `ex_lvl_${cert.code.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${idx + 1}`;
+        const lvlKey = normalizeLevelKey(cleanLvlName);
+        const lvlId = lvlKey === 'foundation' ? 'lvl_fnd' : lvlKey === 'expert' ? 'lvl_exp' : 'lvl_prf';
+        const shortLvl = lvlKey === 'foundation' ? 'fnd' : lvlKey === 'expert' ? 'exp' : 'prf';
 
-        const existingExamLevel = db.findOne('examLevels', el => el.id === exLevelId || (el.certificationId === cert.id && el.levelName === cleanLvlName));
+        const existingExamLevel =
+          (lvl.id && certExamLevels.find(el => el.id === lvl.id)) ||
+          certExamLevels.find(el => !keptExamLevelIds.has(el.id) && normalizeLevelKey(el.levelName) === lvlKey) ||
+          null;
+
+        const exLevelId = existingExamLevel
+          ? existingExamLevel.id
+          : `ex_lvl_${shortLvl}_${cert.code.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${Date.now().toString().slice(-4)}_${idx + 1}`;
+        keptExamLevelIds.add(exLevelId);
+
+        const rawInr = lvl.examFeeINR !== undefined && lvl.examFeeINR !== '' ? lvl.examFeeINR : lvl.examFee;
+        const lvlFeeInr = rawInr !== undefined && rawInr !== '' ? Number(rawInr) : Number(cert.examFee ?? 0);
+        const lvlFeeUsd = lvl.examFeeUSD !== undefined && lvl.examFeeUSD !== ''
+          ? Number(lvl.examFeeUSD)
+          : Math.round((lvlFeeInr / exchangeRate) * 100) / 100;
+        const lvlDuration = Number(lvl.examDuration || existingExamLevel?.examDuration || cert.examDuration || 90);
+        const lvlPassing = Number(lvl.passingThreshold || existingExamLevel?.passingPercentage || cert.passingThreshold || 70);
+
         const examLevelDoc = {
-          id: existingExamLevel ? existingExamLevel.id : exLevelId,
+          ...(existingExamLevel || {}),
+          id: exLevelId,
           levelId: lvlId,
           certificationId: cert.id,
-          certificationCode: cert.code,
+          certificationCode: updates.code || cert.code,
           levelName: cleanLvlName,
-          levelCode: lvl.levelCode || (isFnd ? 'FL' : isExp ? 'EL' : 'PL'),
-          examFee: Number(lvl.examFeeINR || lvl.examFee) || cert.examFee || 4999,
-          examFeeUSD: Number(lvl.examFeeUSD) || cert.examFeeUSD || 59,
-          examDuration: Number(lvl.examDuration) || cert.examDuration || 90,
-          totalQuestions: Number(updates.examPatternConfig?.totalQuestions) || 50,
-          totalMarks: (Number(updates.examPatternConfig?.totalQuestions) || 50) * (Number(updates.examPatternConfig?.questionMarks) || 2),
-          passingPercentage: Number(lvl.passingThreshold) || cert.passingThreshold || 70,
-          allowedAttempts: 3,
-          questionBankId: `qb_${lvlId.replace('lvl_', '')}_${cert.id}`,
-          levelStatus: 'Active',
+          levelCode: lvl.levelCode || existingExamLevel?.levelCode || (lvlKey === 'foundation' ? 'FL' : lvlKey === 'expert' ? 'EL' : 'PL'),
+          examFee: lvlFeeInr,
+          examFeeINR: lvlFeeInr,
+          examFeeUSD: lvlFeeUsd,
+          examDuration: lvlDuration,
+          totalQuestions: Number(updates.examPatternConfig?.totalQuestions || existingExamLevel?.totalQuestions) || 50,
+          totalMarks: (Number(updates.examPatternConfig?.totalQuestions || existingExamLevel?.totalQuestions) || 50) * (Number(updates.examPatternConfig?.questionMarks) || 2),
+          passingPercentage: lvlPassing,
+          passingThreshold: lvlPassing,
+          allowedAttempts: Number(existingExamLevel?.allowedAttempts || 1),
+          questionBankId: existingExamLevel?.questionBankId || `qb_${lvlId.replace('lvl_', '')}_${cert.id}`,
+          levelStatus: lvl.levelStatus || existingExamLevel?.levelStatus || 'Active',
           createdAt: existingExamLevel?.createdAt || new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          updatedAt: updates.updatedAt,
         };
 
         if (existingExamLevel) {
@@ -1109,10 +1198,34 @@ export async function updateCertification(req, res) {
         } else {
           db.addDoc('examLevels', examLevelDoc);
         }
+
+        normalizedLevels.push({
+          ...lvl,
+          id: exLevelId,
+          levelId: lvlId,
+          levelName: cleanLvlName,
+          levelCode: examLevelDoc.levelCode,
+          examFee: lvlFeeInr,
+          examFeeINR: lvlFeeInr,
+          examFeeUSD: lvlFeeUsd,
+          examDuration: lvlDuration,
+          passingThreshold: lvlPassing,
+        });
       });
+
+      // Remove any examLevel rows deleted in the edit modal
+      certExamLevels.forEach(oldEl => {
+        if (!keptExamLevelIds.has(oldEl.id)) {
+          db.deleteDoc('examLevels', oldEl.id);
+        }
+      });
+
+      updates.levels = normalizedLevels;
     }
 
     const updated = db.updateDoc('certifications', cert.id, updates);
+    db.invalidateCache('certifications');
+    db.invalidateCache('examLevels');
 
     recordCertificationAudit(req, {
       certificationId: cert.id,
@@ -1136,6 +1249,7 @@ export async function updateCertification(req, res) {
 // TOGGLE STATUS
 export async function toggleStatus(req, res) {
   try {
+    await db.hydrateCollections(['certifications', 'examLevels'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code === id || (c.code && id && c.code.toLowerCase() === id.toLowerCase()));
     if (!cert) {
@@ -1149,6 +1263,7 @@ export async function toggleStatus(req, res) {
       updatedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString()
     });
+    db.invalidateCache('certifications');
 
     recordCertificationAudit(req, {
       certificationId: cert.id,
@@ -1241,6 +1356,7 @@ export async function restoreCertification(req, res) {
 // DIRECT DELETE CERTIFICATION
 export async function deleteCertification(req, res) {
   try {
+    await db.hydrateCollections(['certifications', 'examLevels', 'syllabi'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code === id || (c.code && id && c.code.toLowerCase() === id.toLowerCase()));
     if (!cert) {
@@ -1248,8 +1364,12 @@ export async function deleteCertification(req, res) {
     }
 
     db.deleteDoc('certifications', cert.id);
+    const linkedExamLevels = db.find('examLevels', el => el.certificationId === cert.id || el.certificationCode === cert.code);
+    linkedExamLevels.forEach(el => db.deleteDoc('examLevels', el.id));
     const syllabi = db.find('syllabi', s => s.certificationId === cert.id || s.certificationCode === cert.code);
     syllabi.forEach(s => db.deleteDoc('syllabi', s.id));
+    db.invalidateCache('certifications');
+    db.invalidateCache('examLevels');
 
     recordCertificationAudit(req, {
       certificationId: cert.id,
@@ -1294,6 +1414,7 @@ export async function getDomains(req, res) {
 
 export async function createDomain(req, res) {
   try {
+    await db.hydrateCollection('certification_domains', { force: true });
     const { name, codePrefix, description, status = 'Active' } = req.body;
     if (!name || !codePrefix) {
       return res.status(400).json({ success: false, message: 'Domain name and Code Prefix are required.' });
@@ -1341,6 +1462,7 @@ export async function createDomain(req, res) {
 
 export async function updateDomain(req, res) {
   try {
+    await db.hydrateCollection('certification_domains', { force: true });
     const { id } = req.params;
     const domain = db.findOne('certification_domains', d => d.id === id || d.domainId === id);
     if (!domain) {
@@ -1370,6 +1492,7 @@ export async function updateDomain(req, res) {
 
 export async function toggleDomainStatus(req, res) {
   try {
+    await db.hydrateCollection('certification_domains', { force: true });
     const { id } = req.params;
     const domain = db.findOne('certification_domains', d => d.id === id || d.domainId === id);
     if (!domain) {
@@ -1454,6 +1577,7 @@ export async function getLevels(req, res) {
 
 export async function createLevel(req, res) {
   try {
+    await db.hydrateCollection('certification_levels', { force: true });
     const { name, levelCode, description, defaultExamFeeINR = 4500, status = 'Active' } = req.body;
     if (!name) {
       return res.status(400).json({ success: false, message: 'Level name is required.' });
@@ -1496,6 +1620,7 @@ export async function createLevel(req, res) {
 
 export async function updateLevel(req, res) {
   try {
+    await db.hydrateCollection('certification_levels', { force: true });
     const { id } = req.params;
     const level = db.findOne('certification_levels', l => l.id === id || l.levelId === id);
     if (!level) {
@@ -1525,6 +1650,7 @@ export async function updateLevel(req, res) {
 
 export async function toggleLevelStatus(req, res) {
   try {
+    await db.hydrateCollection('certification_levels', { force: true });
     const { id } = req.params;
     const level = db.findOne('certification_levels', l => l.id === id || l.levelId === id);
     if (!level) {
@@ -1626,6 +1752,7 @@ export async function getPricingConfig(req, res) {
 
 export async function updatePricingConfig(req, res) {
   try {
+    await db.hydrateCollection('systemSettings', { force: true });
     const { exchangeRate } = req.body;
     const rate = Number(exchangeRate);
     if (!rate || rate <= 0) {

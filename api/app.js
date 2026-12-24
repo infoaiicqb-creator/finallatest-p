@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 
 import authRoutes from './routes/authRoutes.js';
 import { getFirebaseStatus } from './config/firebase.js';
+import db from './config/db.js';
 import { getRazorpayKeyId, getRazorpayKeySecret, getWebhookSecret } from './config/razorpay.js';
 import certificationRoutes from './routes/certificationRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
@@ -194,15 +195,28 @@ const createApiRouter = () => {
   return router;
 };
 
-// Disable HTTP caching for all dynamic API endpoints so candidate dashboards & payments stay fresh
-app.use('/api', (req, res, next) => {
+// Disable HTTP caching for all dynamic API endpoints and ensure all Firestore writes flush before mutation responses
+const flushMiddleware = (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
   res.setHeader('Surrogate-Control', 'no-store');
-  next();
-});
 
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const origJson = res.json.bind(res);
+    let flushed = false;
+    res.json = (body) => {
+      if (flushed) return origJson(body);
+      flushed = true;
+      db.flushFirestoreWrites().then(() => origJson(body)).catch(() => origJson(body));
+      return res;
+    };
+  }
+  next();
+};
+
+app.use('/api', flushMiddleware);
 app.use('/api', createApiRouter());
 
 const strippedApiRouter = createApiRouter();
@@ -214,10 +228,7 @@ app.use((req, res, next) => {
       return next();
     }
   }
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-  return strippedApiRouter(req, res, next);
+  return flushMiddleware(req, res, () => strippedApiRouter(req, res, next));
 });
 
 // Helper to reliably locate the compiled client dist directory

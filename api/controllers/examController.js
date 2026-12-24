@@ -21,6 +21,94 @@ import {
 } from '../services/examEnrollmentService.js';
 import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 
+const inFlightSubmitLocks = new Map();
+
+function buildExistingSubmissionPayload(attempt, reqUser = null) {
+  const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attempt.attemptId);
+  const resolvedLevel = canonicalLevelName(
+    attempt.levelName || attempt.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
+  );
+  const existingCert = attempt.passed
+    ? db.findOne('certificates', c =>
+        (c.candidateUid === attempt.candidateUid || (reqUser?.uid && c.candidateUid === reqUser.uid)) &&
+        (c.certificationId === attempt.certificationId || c.certificationCode === attempt.certificationCode) &&
+        matchesRecordLevel(c, resolvedLevel)
+      )
+    : null;
+  const maxAttemptsAllowed = Number(attempt.allowedAttempts || 1);
+  const completedAttempts = Math.max(
+    1,
+    db.find('examAttempts', a =>
+      (a.candidateUid === attempt.candidateUid) &&
+      (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
+      matchesRecordLevel(a, resolvedLevel) &&
+      (a.status === 'completed' || a.submitted === true)
+    ).length
+  );
+  const remainingAfterSubmit = attempt.passed ? 0 : Math.max(0, maxAttemptsAllowed - completedAttempts);
+  const calculatedGrade =
+    existingCert?.grade ||
+    attempt.grade ||
+    (!attempt.passed
+      ? 'Fail'
+      : attempt.percentage >= 90
+        ? 'Grade A+ (Distinction)'
+        : attempt.percentage >= 80
+          ? 'Grade A (Merit)'
+          : 'Grade B (Pass)');
+  const isAuto = Boolean(attempt.autoSubmitted || attempt.submissionType === 'auto_timer_expired');
+
+  return {
+    success: true,
+    alreadySubmitted: true,
+    autoSubmitted: isAuto,
+    submissionType: attempt.submissionType || (isAuto ? 'auto_timer_expired' : 'manual'),
+    message: attempt.passed
+      ? isAuto
+        ? 'Time Expired – Exam Automatically Submitted. Congratulations! Your certificate is available.'
+        : 'Congratulations! Your certificate is available.'
+      : isAuto
+        ? 'Time Expired – Exam Automatically Submitted. You have not passed the examination.'
+        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
+    results: {
+      score: Number(attempt.score ?? existingResult?.score ?? 0),
+      maxScore: Number(attempt.maxScore ?? existingResult?.maxScore ?? 0),
+      percentage: Number(attempt.percentage ?? existingResult?.percentage ?? 0),
+      totalQuestions: Number(attempt.totalQuestions ?? 0),
+      answeredCount: Number(attempt.answeredCount ?? 0),
+      correctCount: Number(attempt.correctCount ?? 0),
+      wrongCount: Number(attempt.wrongCount ?? 0),
+      unansweredCount: Number(attempt.unansweredCount ?? 0),
+      unansweredQuestionIds: Array.isArray(attempt.unansweredQuestionIds) ? attempt.unansweredQuestionIds : [],
+      negativeMarkingEnabled: Boolean(attempt.negativeMarkingEnabled),
+      negativePenaltyDeducted: Number(attempt.negativePenaltyDeducted ?? 0),
+      grade: calculatedGrade,
+      passed: Boolean(attempt.passed),
+      examStatus: attempt.passed ? 'Passed' : 'Exam Failed',
+      certificateAllowed: Boolean(attempt.passed),
+      reEnrollRequired: !attempt.passed && remainingAfterSubmit === 0,
+      autoSubmitted: isAuto,
+      submissionType: attempt.submissionType || (isAuto ? 'auto_timer_expired' : 'manual'),
+      submitTime: attempt.submitTime || existingResult?.publishedAt || attempt.updatedAt || new Date().toISOString(),
+      expiresAt: attempt.expiresAt || null,
+      startedAt: attempt.startedAt || attempt.startTime || null,
+      statusMessage: attempt.passed
+        ? 'Congratulations! Your certificate is available.'
+        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
+      passingThreshold: Number(attempt.passingPercentage ?? existingResult?.passingThreshold ?? 70),
+      certificationLevel: resolvedLevel,
+      candidateName: reqUser?.fullName || attempt.candidateName || 'Candidate',
+      candidateId: reqUser?.candidateId || attempt.candidateId || '',
+      certificate: attempt.passed ? (existingCert || null) : null,
+      retakeGranted: false,
+      totalAttemptsAllowed: maxAttemptsAllowed,
+      attemptsCompleted: completedAttempts,
+      attemptsRemaining: remainingAfterSubmit,
+      retakeScheduleId: null,
+    },
+  };
+}
+
 function isAttemptInActiveCycle(attempt, scheduleOrEnrollment) {
   if (!attempt) return false;
   const activeCycle = Number(scheduleOrEnrollment?.attemptCycle || 1);
@@ -1140,7 +1228,7 @@ export async function startExam(req, res) {
       matchesRecordLevel(a, targetLevel)
     );
     const completedAttemptsForCert = allAttemptsForCert.filter(a => a.status === 'completed' || a.submitted === true);
-    const inProgressAttemptsForCert = allAttemptsForCert.filter(a => a.status === 'in-progress');
+    const inProgressAttemptsForCert = allAttemptsForCert.filter(a => a.status !== 'completed' && a.submitted !== true);
     const forceNewAttempt = req.query?.forceNewAttempt === 'true' || req.query?.forceNewAttempt === '1' || Boolean(req.body?.forceNewAttempt);
 
     if (
@@ -1293,13 +1381,15 @@ export async function startExam(req, res) {
       });
     }
 
-    // Check if there is already an unsubmitted in-progress attempt for this candidate and schedule
-    // Reuse its saved sanitizedQuestions + questionMap verbatim so concurrent/StrictMode calls
-    // NEVER re-shuffle options and cause an answer-key mismatch on submit.
+    // Check if there is already an unsubmitted active/exited attempt for this candidate, schedule, and cycle.
+    // Reuse its saved sanitizedQuestions, questionMap, startedAt, and expiresAt verbatim so page refresh,
+    // exit/reopen, or StrictMode calls NEVER reset the timer or re-shuffle options.
     let attempt = db.find('examAttempts', a =>
+      isAttemptInActiveCycle(a, activeCycleRef) &&
       (a.scheduleId === schedule.id || a.scheduleId === schedule.scheduleId) &&
       (a.candidateUid === uid || a.candidateId === schedule.candidateId) &&
-      a.status === 'in-progress'
+      a.status !== 'completed' &&
+      a.submitted !== true
     ).slice(-1)[0];
 
     let sanitizedQuestions;
@@ -1308,6 +1398,8 @@ export async function startExam(req, res) {
 
     const canReuseAttempt =
       attempt &&
+      attempt.status !== 'completed' &&
+      attempt.submitted !== true &&
       Array.isArray(attempt.sanitizedQuestions) &&
       attempt.sanitizedQuestions.length > 0 &&
       attempt.questionMap &&
@@ -1316,6 +1408,11 @@ export async function startExam(req, res) {
 
     if (canReuseAttempt) {
       attemptId = attempt.id || attempt.attemptId;
+      // If candidate previously exited mid-exam, restore active status without resetting startedAt/expiresAt
+      if (attempt.status === 'exited') {
+        attempt.status = 'in-progress';
+        db.updateDoc('examAttempts', attempt.id, { status: 'in-progress' });
+      }
       // Always strip any legacy answer keys before returning questions to the client
       sanitizedQuestions = attempt.sanitizedQuestions.map(({ correctOptionIndex, explanation, ...safeQ }) => safeQ);
       questionMap = attempt.questionMap;
@@ -1344,10 +1441,15 @@ export async function startExam(req, res) {
         const shuffledOptions = shuffleArray(indexedOptions);
         const newCorrectIndex = shuffledOptions.findIndex(o => o.isCorrect);
 
+        const resolvedPoints =
+          Number(q.points) ||
+          Number(cert?.examPatternConfig?.questionMarks) ||
+          (activeCertCode === 'AIICQB-JD-CP-001' ? 2 : 10);
+
         questionMap[q.id] = {
           correctOptionIndex: newCorrectIndex >= 0 ? newCorrectIndex : 0,
           originalCorrectAnswer: rawCorrectIndex,
-          points: q.points || 10,
+          points: resolvedPoints,
           questionType: q.questionType || (q.sampleCode ? 'coding' : 'mcq'),
         };
 
@@ -1359,7 +1461,7 @@ export async function startExam(req, res) {
           options: shuffledOptions.map(o => o.text),
           sampleCode: q.sampleCode || '',
           language: q.language || 'javascript',
-          points: q.points || 10,
+          points: resolvedPoints,
           difficulty: q.difficulty || 'Intermediate',
         };
       });
@@ -1403,6 +1505,9 @@ export async function startExam(req, res) {
           totalQuestions: sanitizedQuestions.length,
           totalMarks: totalMarks || (sanitizedQuestions.length * 2),
           status: 'in-progress',
+          startedAt: null,
+          expiresAt: null,
+          identityVerified: false,
           answers: {},
           questionMap,
           sanitizedQuestions,
@@ -1410,13 +1515,70 @@ export async function startExam(req, res) {
         };
         db.addDoc('examAttempts', attempt);
       }
+      await db.flushFirestoreWrites();
     }
 
-    // Keep current examStatus until candidate explicitly clicks Start Exam (or keep IN_PROGRESS if resuming)
+    // Server-authoritative timer calculation:
+    // Once startedAt is anchored in beginExamSession, elapsed wall-clock time ALWAYS counts down,
+    // even across page refresh, browser close, or navigation.
     const savedAnswers = (attempt?.answers && typeof attempt.answers === 'object') ? attempt.answers : {};
-    const remainingSeconds = typeof attempt?.remainingSeconds === 'number' && attempt.remainingSeconds > 0
-      ? attempt.remainingSeconds
-      : durationMinutes * 60;
+    const nowMs = Date.now();
+    const nowIsoStr = new Date(nowMs).toISOString();
+    const hasStartedOnServer = Boolean(attempt?.startedAt || attempt?.expiresAt);
+    let expiresAtIso = attempt?.expiresAt || null;
+    let remainingSeconds = durationMinutes * 60;
+
+    if (hasStartedOnServer) {
+      const startedMs = attempt.startedAt ? new Date(attempt.startedAt).getTime() : nowMs;
+      const expiresMs = attempt.expiresAt
+        ? new Date(attempt.expiresAt).getTime()
+        : startedMs + Number(attempt.durationMinutes || durationMinutes) * 60 * 1000;
+      expiresAtIso = new Date(expiresMs).toISOString();
+      remainingSeconds = Math.max(0, Math.floor((expiresMs - nowMs) / 1000));
+
+      // If official exam timer already expired while candidate was away / refreshing, auto-submit on the server immediately
+      if (remainingSeconds <= 0 && attempt.status !== 'completed' && attempt.submitted !== true) {
+        const finalizedPayload = await executeFinalizeAttemptSubmission({
+          req,
+          attempt,
+          answers: savedAnswers,
+          scheduleId: schedule.id,
+          submissionType: 'auto_timer_expired',
+        });
+        return res.json({
+          ...finalizedPayload,
+          attemptId,
+          schedule,
+          registrationId: reg?.registrationId || schedule.registrationId,
+          candidateName: schedule.candidateName,
+          candidateId: schedule.candidateId,
+          examCode: schedule.examCode || `${schedule.certificationCode}-EXAM`,
+          examName: schedule.examName || `${schedule.certificationName} Examination`,
+          certificationCode: schedule.certificationCode,
+          certificationName: schedule.certificationName,
+          level: targetLevel,
+          examLevel: targetLevel,
+          examLevelCode: targetExamLevelCode,
+          certificationLevel: targetLevel,
+          questions: sanitizedQuestions,
+          savedAnswers,
+          remainingSeconds: 0,
+          durationMinutes,
+          totalQuestions: sanitizedQuestions.length,
+          totalMarks: totalMarks || (sanitizedQuestions.length * 2),
+          passingPercentage,
+          negativeMarkingEnabled,
+          negativeMarkingValue,
+          alreadyStarted: true,
+          identityVerified: Boolean(attempt.identityVerified),
+          startedAt: attempt.startedAt,
+          expiresAt: expiresAtIso,
+          serverNow: nowIsoStr,
+          autoSubmitted: true,
+          timeExpired: true,
+        });
+      }
+    }
 
     logAudit(
       req,
@@ -1453,6 +1615,11 @@ export async function startExam(req, res) {
       attemptNumber: attempt.attemptNumber || 1,
       allowedAttempts,
       startTime: attempt.startTime,
+      alreadyStarted: hasStartedOnServer,
+      identityVerified: Boolean(attempt.identityVerified),
+      startedAt: attempt.startedAt || null,
+      expiresAt: expiresAtIso,
+      serverNow: nowIsoStr,
     });
   } catch (err) {
     console.error('[Exam Start Error]:', err?.message || err);
@@ -1462,28 +1629,61 @@ export async function startExam(req, res) {
 
 export async function beginExamSession(req, res) {
   try {
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'enrollments', 'examEnrollments']);
     const { attemptId, scheduleId } = req.body || {};
     const uid = req.user?.uid;
     const candidateId = req.user?.candidateId;
     const candidateEmail = req.user?.email;
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
-    let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
-    if (attempt) {
-      db.updateDoc('examAttempts', attempt.id, {
-        status: 'in-progress',
-        startedAt: attempt.startedAt || nowIso,
-      });
+    const fsDb = getFirestore();
+    if (fsDb && attemptId && !db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId)) {
+      const attSnap = await fsDb.collection('examAttempts').doc(String(attemptId)).get().catch(() => null);
+      if (attSnap?.exists) {
+        db.hydrateDoc('examAttempts', attSnap.id, { id: attSnap.id, ...attSnap.data() });
+      }
     }
 
+    let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
     const schedule = db.findOne('examSchedules', s =>
       (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) ||
       (attempt?.scheduleId && (s.id === attempt.scheduleId || s.scheduleId === attempt.scheduleId))
     );
+
+    const durMins = Number(attempt?.durationMinutes || schedule?.durationMinutes || 90);
+    // Anchor startedAt & expiresAt ONCE on the server; never reset on refresh/reopen
+    const anchoredStartIso = attempt?.startedAt || nowIso;
+    const anchoredStartMs = new Date(anchoredStartIso).getTime();
+    const anchoredExpiresMs = attempt?.expiresAt
+      ? new Date(attempt.expiresAt).getTime()
+      : anchoredStartMs + durMins * 60 * 1000;
+    const anchoredExpiresIso = new Date(anchoredExpiresMs).toISOString();
+    const remainingSeconds = Math.max(0, Math.floor((anchoredExpiresMs - nowMs) / 1000));
+
+    if (attempt) {
+      if (attempt.status === 'completed' || attempt.submitted === true) {
+        return res.status(409).json({
+          success: false,
+          alreadySubmitted: true,
+          message: 'This examination attempt has already been submitted.',
+        });
+      }
+      attempt = db.updateDoc('examAttempts', attempt.id, {
+        status: 'in-progress',
+        startedAt: anchoredStartIso,
+        expiresAt: anchoredExpiresIso,
+        durationMinutes: durMins,
+        identityVerified: true,
+        remainingSeconds,
+      });
+    }
+
     if (schedule) {
       db.updateDoc('examSchedules', schedule.id, {
         examStatus: 'IN_PROGRESS',
-        startedAt: schedule.startedAt || nowIso,
+        startedAt: schedule.startedAt || anchoredStartIso,
+        expiresAt: schedule.expiresAt || anchoredExpiresIso,
       });
     }
 
@@ -1502,7 +1702,7 @@ export async function beginExamSession(req, res) {
       if (String(enr.examStatus || '').toUpperCase() !== 'PASSED') {
         db.updateDoc('enrollments', enr.id, {
           examStatus: 'IN_PROGRESS',
-          startedAt: enr.startedAt || nowIso,
+          startedAt: enr.startedAt || anchoredStartIso,
         });
       }
     });
@@ -1520,11 +1720,22 @@ export async function beginExamSession(req, res) {
         examLevel: beginLevel,
         scheduleId: schedule?.id || scheduleId,
         examStatus: 'IN_PROGRESS',
-        startedAt: nowIso,
+        startedAt: anchoredStartIso,
       });
     }
 
-    return res.json({ success: true, examStatus: 'IN_PROGRESS', startedAt: nowIso });
+    await db.flushFirestoreWrites();
+
+    return res.json({
+      success: true,
+      examStatus: 'IN_PROGRESS',
+      startedAt: anchoredStartIso,
+      expiresAt: anchoredExpiresIso,
+      serverNow: nowIso,
+      remainingSeconds,
+      durationMinutes: durMins,
+      timeExpired: remainingSeconds <= 0,
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to begin exam session' });
   }
@@ -1536,18 +1747,623 @@ function findAttemptByIdOrSchedule(attemptId, scheduleId) {
     const exact = db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId);
     if (exact) return exact;
   }
-  // 2. Fallback to the latest in-progress attempt for this schedule
+  // 2. Fallback to the latest active/exited unsubmitted attempt for this schedule
   if (scheduleId) {
     const bySchedule = db.find('examAttempts', a => a.scheduleId === scheduleId || a.schedule_id === scheduleId);
-    const activeInProgress = bySchedule.filter(a => a.status === 'in-progress');
-    if (activeInProgress.length > 0) return activeInProgress[activeInProgress.length - 1];
+    const activeUnsubmitted = bySchedule.filter(a => a.status !== 'completed' && a.submitted !== true);
+    if (activeUnsubmitted.length > 0) return activeUnsubmitted[activeUnsubmitted.length - 1];
     if (bySchedule.length > 0) return bySchedule[bySchedule.length - 1];
   }
   return null;
 }
 
+async function executeFinalizeAttemptSubmission({
+  req,
+  attempt,
+  answers = {},
+  scheduleId,
+  submissionType = 'manual',
+  lockedAt = null,
+  bodyExamLevel = null,
+}) {
+  const uid = req.user?.uid || attempt.candidateUid;
+  const candidateId = req.user?.candidateId || attempt.candidateId || '';
+
+  // Hydrate latest attempt doc directly from Firestore to guard against cross-container double-submit
+  const fsDb = getFirestore();
+  if (fsDb && attempt?.id) {
+    const freshSnap = await fsDb.collection('examAttempts').doc(String(attempt.id)).get().catch(() => null);
+    if (freshSnap?.exists) {
+      const freshData = { id: freshSnap.id, ...freshSnap.data() };
+      db.hydrateDoc('examAttempts', freshSnap.id, freshData);
+      attempt = freshData;
+    }
+  }
+
+  // Strictly prevent duplicate submission / double grading / duplicate certificate issuance
+  if (attempt.status === 'completed' || attempt.submitted === true) {
+    return buildExistingSubmissionPayload(attempt, req.user);
+  }
+
+  const nowMs = Date.now();
+  const expiresAtMs = attempt.expiresAt ? new Date(attempt.expiresAt).getTime() : null;
+  const startedAtMs = attempt.startedAt ? new Date(attempt.startedAt).getTime() : null;
+  const isExpiredByServer = Boolean(expiresAtMs && nowMs >= expiresAtMs);
+  const resolvedSubmissionType =
+    submissionType === 'auto_timer_expired' || isExpiredByServer ? 'auto_timer_expired' : 'manual';
+  const isAutoSubmitted = resolvedSubmissionType === 'auto_timer_expired';
+
+  // Strictly block post-expiry answer modifications:
+  // If request arrives well after official expiry (> 20s), ONLY accept client answers if they were
+  // locked at/before expiry during a network outage retry; otherwise use server-saved answers.
+  const lockedMs = lockedAt ? new Date(lockedAt).getTime() : NaN;
+  const hasValidPreExpiryLock =
+    Boolean(expiresAtMs) &&
+    Number.isFinite(lockedMs) &&
+    lockedMs <= expiresAtMs + 15000 &&
+    (!startedAtMs || lockedMs >= startedAtMs);
+
+  let effectiveAnswers;
+  if (expiresAtMs && nowMs > expiresAtMs + 20000 && !hasValidPreExpiryLock) {
+    effectiveAnswers = (attempt.answers && typeof attempt.answers === 'object') ? attempt.answers : {};
+  } else {
+    const incoming = answers && typeof answers === 'object' ? answers : {};
+    const saved = (attempt.answers && typeof attempt.answers === 'object') ? attempt.answers : {};
+    effectiveAnswers = Object.keys(incoming).length > 0 ? { ...saved, ...incoming } : saved;
+  }
+
+  const safeAnswers = effectiveAnswers && typeof effectiveAnswers === 'object' ? effectiveAnswers : {};
+
+  // Evaluate against randomized question and answer mapping with optional negative marking
+  let totalScore = 0;
+  let maxScore = 0;
+  let totalQuestionsCount = 0;
+  let answeredCount = 0;
+  let correctCount = 0;
+  let wrongCount = 0;
+  let unansweredCount = 0;
+  const answeredQuestionIds = [];
+  const unansweredQuestionIds = [];
+  let negativePenaltyDeducted = 0;
+  const negEnabled = Boolean(attempt.negativeMarkingEnabled);
+  const negPenalty = Number(attempt.negativeMarkingValue || 0);
+
+  if (attempt.questionMap && Object.keys(attempt.questionMap).length > 0) {
+    const entries = Object.entries(attempt.questionMap);
+    totalQuestionsCount = entries.length;
+    entries.forEach(([qId, meta]) => {
+      const qPoints = Number(meta.points) || 2;
+      maxScore += qPoints;
+      const candidateAns = safeAnswers[qId];
+      const hasAnswer = candidateAns !== undefined && candidateAns !== null && String(candidateAns).trim() !== '';
+
+      if (!hasAnswer) {
+        unansweredCount += 1;
+        unansweredQuestionIds.push(qId);
+        return;
+      }
+      answeredCount += 1;
+      answeredQuestionIds.push(qId);
+
+      if ((meta.questionType || 'mcq').toLowerCase() === 'mcq') {
+        if (Number(candidateAns) === Number(meta.correctOptionIndex)) {
+          totalScore += qPoints;
+          correctCount += 1;
+        } else {
+          wrongCount += 1;
+          if (negEnabled && negPenalty > 0) {
+            totalScore -= negPenalty;
+            negativePenaltyDeducted += negPenalty;
+          }
+        }
+      } else if ((meta.questionType || '').toLowerCase() === 'coding') {
+        if (String(candidateAns).trim().length > 30) {
+          totalScore += qPoints;
+          correctCount += 1;
+        } else {
+          wrongCount += 1;
+        }
+      }
+    });
+  } else {
+    // Fallback: evaluate against level-scoped DB questions when randomized map wasn't cached in container
+    const targetFallbackLvl = canonicalLevelName(attempt.levelName || bodyExamLevel || 'Professional Level').toLowerCase();
+    const certQuestions = db.find('questions', q => q.certificationId === attempt.certificationId || q.certificationCode === attempt.certificationCode);
+    const levelScopedQs = certQuestions.filter(q => {
+      const ql = (q.level || q.examLevel || '').toLowerCase();
+      if (targetFallbackLvl.includes('foundation')) return ql.includes('foundation') || ql.includes('beginner');
+      if (targetFallbackLvl.includes('expert') || targetFallbackLvl.includes('advanced')) return ql.includes('expert') || ql.includes('advanced');
+      return ql.includes('professional') || ql.includes('intermediate') || !ql;
+    });
+    const questions = levelScopedQs.length > 0 ? levelScopedQs : certQuestions;
+    if (questions.length > 0) {
+      totalQuestionsCount = questions.length;
+      questions.forEach(q => {
+        const qPoints = Number(q.points) || 2;
+        maxScore += qPoints;
+        const candidateAns = safeAnswers[q.id];
+        const hasAnswer = candidateAns !== undefined && candidateAns !== null && String(candidateAns).trim() !== '';
+        if (!hasAnswer) {
+          unansweredCount += 1;
+          unansweredQuestionIds.push(q.id);
+          return;
+        }
+        answeredCount += 1;
+        answeredQuestionIds.push(q.id);
+        if ((q.questionType || 'mcq').toLowerCase() === 'mcq') {
+          if (Number(candidateAns) === Number(q.correctAnswer ?? q.correctOptionIndex)) {
+            totalScore += qPoints;
+            correctCount += 1;
+          } else {
+            wrongCount += 1;
+            if (negEnabled && negPenalty > 0) {
+              totalScore -= negPenalty;
+              negativePenaltyDeducted += negPenalty;
+            }
+          }
+        } else if ((q.questionType || '').toLowerCase() === 'coding') {
+          if (String(candidateAns).trim().length > 30) {
+            totalScore += qPoints;
+            correctCount += 1;
+          } else {
+            wrongCount += 1;
+          }
+        }
+      });
+    }
+  }
+
+  totalScore = Math.max(0, Number(totalScore.toFixed(2)));
+  negativePenaltyDeducted = Number(negativePenaltyDeducted.toFixed(2));
+  const allLevelsForSubmit = db.getCollection('examLevels') || [];
+  const submitLevelCfg = allLevelsForSubmit.find(
+    l =>
+      (l.certificationId === attempt.certificationId || l.certificationCode === attempt.certificationCode) &&
+      attempt.levelName &&
+      l.levelName?.toLowerCase() === attempt.levelName.toLowerCase()
+  );
+  const effectivePassingPct = Number(attempt.passingPercentage || submitLevelCfg?.passingPercentage || 70);
+  const maxAttemptsAllowed = 1;
+  const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
+  const passed = percentage >= effectivePassingPct;
+  const submitTime = new Date(nowMs).toISOString();
+
+  // Update attempt with full answer & unanswered tracking, score breakdown, and submission metadata
+  db.updateDoc('examAttempts', attempt.id, {
+    status: 'completed',
+    submitted: true,
+    submissionType: resolvedSubmissionType,
+    autoSubmitted: isAutoSubmitted,
+    answers: safeAnswers,
+    answeredQuestionIds,
+    unansweredQuestionIds,
+    score: totalScore,
+    maxScore,
+    totalQuestions: totalQuestionsCount,
+    answeredCount,
+    correctCount,
+    wrongCount,
+    unansweredCount,
+    negativePenaltyDeducted,
+    passingPercentage: effectivePassingPct,
+    allowedAttempts: maxAttemptsAllowed,
+    percentage,
+    passed,
+    remainingSeconds: isAutoSubmitted ? 0 : Math.max(0, expiresAtMs ? Math.floor((expiresAtMs - nowMs) / 1000) : 0),
+    submitTime,
+  });
+
+  // Update schedule only if passed; if failed, mark failed / re-enroll required
+  const normC = (str) => (str || '').replace(/®/g, '').trim().toLowerCase();
+  const attemptLevelHint = canonicalLevelName(attempt.levelName || attempt.certificationLevel || attempt.examLevel || 'Professional Level');
+  let schedule = db.findOne('examSchedules', s =>
+    (attempt.scheduleId && (s.id === attempt.scheduleId || s.scheduleId === attempt.scheduleId)) ||
+    (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) ||
+    ((s.candidateUid === uid || (req.user?.email && s.candidateEmail?.toLowerCase() === req.user.email.toLowerCase())) &&
+      (s.certificationId === attempt.certificationId ||
+        (s.certificationCode && attempt.certificationCode && normC(s.certificationCode) === normC(attempt.certificationCode))) &&
+      matchesRecordLevel(s, attemptLevelHint))
+  );
+  if (schedule && passed) {
+    db.updateDoc('examSchedules', schedule.id, {
+      status: 'completed',
+      passed: true,
+      percentage,
+      autoSubmitted: isAutoSubmitted,
+      submissionType: resolvedSubmissionType,
+      completedAt: submitTime,
+    });
+  }
+
+  const resolvedCredentialLevel = canonicalLevelName(attempt.levelName || schedule?.certificationLevel || schedule?.level || 'Professional Level');
+  const scopedSubmitExamId = getScopedExamId(attempt.certificationId || attempt.certificationCode, resolvedCredentialLevel);
+  const scopedSubmitExamCode = getLevelExamCode(attempt.certificationCode, resolvedCredentialLevel);
+
+  // Result record (scoped to exact level)
+  const resultRecord = {
+    id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+    attemptId: attempt.id,
+    scheduleId: attempt.scheduleId,
+    candidateUid: uid,
+    candidateId: attempt.candidateId,
+    candidateEmail: req.user?.email || attempt.candidateEmail || '',
+    candidateName: attempt.candidateName,
+    certificationId: attempt.certificationId,
+    examId: scopedSubmitExamId,
+    examCode: scopedSubmitExamCode,
+    certificationName: attempt.certificationName,
+    certificationCode: attempt.certificationCode,
+    certificationLevel: resolvedCredentialLevel,
+    examLevel: resolvedCredentialLevel,
+    levelName: resolvedCredentialLevel,
+    score: totalScore,
+    maxScore,
+    totalQuestions: totalQuestionsCount,
+    answeredCount,
+    correctCount,
+    wrongCount,
+    unansweredCount,
+    unansweredQuestionIds,
+    percentage,
+    passingThreshold: effectivePassingPct,
+    passed,
+    examStatus: passed ? 'Passed' : 'Exam Failed',
+    issueCertificateEligible: passed,
+    submissionType: resolvedSubmissionType,
+    autoSubmitted: isAutoSubmitted,
+    publishedAt: submitTime,
+  };
+  db.addDoc('results', resultRecord);
+
+  let certificate = null;
+  const candidateName = req.user?.fullName || attempt.candidateName || 'Candidate';
+  const effectiveCandidateId = candidateId || attempt.candidateId || '';
+
+  if (passed) {
+    certificate = await generateCertificate({
+      candidateUid: uid,
+      candidateName,
+      candidateId: effectiveCandidateId,
+      candidateEmail: req.user?.email || attempt.candidateEmail,
+      certificationId: attempt.certificationId,
+      certificationName: attempt.certificationName,
+      certificationCode: attempt.certificationCode,
+      credentialLevel: resolvedCredentialLevel,
+      domainCode: (attempt.certificationCode || 'TECH').split('-')[1] || 'TECH',
+      percentage,
+      passingThreshold: effectivePassingPct,
+    });
+
+    const cand = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
+    if (cand) {
+      db.updateDoc('candidates', cand.id, {
+        certificatesEarnedCount: (cand.certificatesEarnedCount || 0) + 1,
+        upcomingExamsCount: Math.max(0, (cand.upcomingExamsCount || 1) - 1),
+      });
+    }
+
+    const normCodeMatch = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
+    const matchingEnrollments = db.find(
+      'enrollments',
+      e =>
+        !e.supersededByEnrollmentId &&
+        (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
+        (e.certificationId === attempt.certificationId ||
+          (attempt.certificationCode && normCodeMatch(e.certificationCode) === normCodeMatch(attempt.certificationCode))) &&
+        matchesRecordLevel(e, resolvedCredentialLevel)
+    );
+    matchingEnrollments.forEach((enr) => {
+      db.updateDoc('enrollments', enr.id, {
+        status: 'completed',
+        paymentStatus: 'Paid',
+        enrollmentStatus: 'Passed',
+        examStatus: 'Passed',
+        reEnrollRequired: false,
+        attemptsRemaining: 0,
+        progressPercentage: 100,
+        completedAt: submitTime,
+        autoSubmitted: isAutoSubmitted,
+      });
+    });
+
+    const passResultObj = {
+      score: totalScore,
+      maxScore,
+      percentage,
+      passed: true,
+      grade: certificate?.grade || (percentage >= 90 ? 'Grade A+ (Distinction)' : percentage >= 80 ? 'Grade A (Merit)' : 'Grade B (Pass)'),
+      attemptNumber: attempt.attemptNumber || 1,
+      certificateNo: certificate?.certificateNo || null,
+      autoSubmitted: isAutoSubmitted,
+      submitTime,
+    };
+
+    await upsertExamEnrollmentAtomic({
+      candidateId: effectiveCandidateId,
+      candidateUid: uid,
+      candidateEmail: req.user?.email || attempt.candidateEmail,
+      examId: scopedSubmitExamId,
+      certificationId: attempt.certificationId,
+      examCode: scopedSubmitExamCode,
+      certificationCode: attempt.certificationCode,
+      examName: attempt.certificationName,
+      examLevel: resolvedCredentialLevel,
+      examStatus: 'Passed',
+      paymentStatus: 'Paid',
+      enrollmentStatus: 'Passed',
+      reEnrollRequired: false,
+      attemptsRemaining: 0,
+      completedAt: submitTime,
+      result: passResultObj,
+    });
+
+    const matchingSchedules = db.find(
+      'examSchedules',
+      s =>
+        (schedule && s.id === schedule.id) ||
+        ((s.candidateUid === uid || s.candidateId === attempt.candidateId || s.candidateId === effectiveCandidateId) &&
+          (s.certificationId === attempt.certificationId ||
+            (attempt.certificationCode && normCodeMatch(s.certificationCode) === normCodeMatch(attempt.certificationCode))) &&
+          matchesRecordLevel(s, resolvedCredentialLevel))
+    );
+    matchingSchedules.forEach((sched) => {
+      db.updateDoc('examSchedules', sched.id, {
+        candidateUid: uid,
+        candidateId: effectiveCandidateId,
+        candidateName,
+        status: 'completed',
+        passed: true,
+        percentage,
+        score: totalScore,
+        certificateNo: certificate?.certificateNo,
+        completedAt: submitTime,
+        autoSubmitted: isAutoSubmitted,
+        submissionType: resolvedSubmissionType,
+        updatedAt: submitTime,
+      });
+    });
+  } else {
+    // FAILED ATTEMPT: STRICTLY DO NOT GENERATE CERTIFICATE.
+    certificate = null;
+
+    const activeSubmitCycleRef = {
+      attemptCycle: Number(attempt.attemptCycle || schedule?.attemptCycle || 1),
+      cycleStartedAt: schedule?.cycleStartedAt || null,
+    };
+    const completedPriorAttempts = db.find(
+      'examAttempts',
+      a =>
+        isAttemptInActiveCycle(a, activeSubmitCycleRef) &&
+        (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
+        (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
+        matchesRecordLevel(a, resolvedCredentialLevel) &&
+        (a.status === 'completed' || a.submitted === true)
+    );
+    const attemptCount = Math.max(1, completedPriorAttempts.length);
+    const failResultObj = {
+      score: totalScore,
+      maxScore,
+      percentage,
+      passed: false,
+      grade: 'Fail',
+      attemptNumber: attemptCount,
+      attemptCycle: activeSubmitCycleRef.attemptCycle,
+      examStatus: 'Exam Failed',
+      autoSubmitted: isAutoSubmitted,
+      submitTime,
+    };
+
+    if (schedule) {
+      db.updateDoc('examSchedules', schedule.id, {
+        candidateUid: uid,
+        candidateId: effectiveCandidateId,
+        candidateName,
+        status: 'failed',
+        paymentStatus: 'Paid',
+        enrollmentStatus: 'Exam Failed',
+        examStatus: 'Exam Failed',
+        reEnrollRequired: true,
+        passed: false,
+        percentage,
+        score: totalScore,
+        certificateNo: null,
+        retakeGranted: false,
+        isRetake: false,
+        totalAttemptsAllowed: maxAttemptsAllowed,
+        allowedAttempts: maxAttemptsAllowed,
+        attemptsCompleted: attemptCount,
+        attemptsRemaining: 0,
+        nextAttemptEligibility: false,
+        autoSubmitted: isAutoSubmitted,
+        submissionType: resolvedSubmissionType,
+        completedAt: submitTime,
+      });
+    }
+
+    const normCodeExh = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
+    const matchingEnrsExh = db.find(
+      'enrollments',
+      e =>
+        !e.supersededByEnrollmentId &&
+        (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
+        (e.certificationId === attempt.certificationId ||
+          (attempt.certificationCode && normCodeExh(e.certificationCode) === normCodeExh(attempt.certificationCode))) &&
+        matchesRecordLevel(e, resolvedCredentialLevel)
+    );
+    matchingEnrsExh.forEach((enr) => {
+      db.updateDoc('enrollments', enr.id, {
+        status: 'exam_failed',
+        paymentStatus: 'Paid',
+        enrollmentStatus: 'Exam Failed',
+        examStatus: 'Exam Failed',
+        reEnrollRequired: true,
+        retakeEligible: false,
+        attemptsCompleted: attemptCount,
+        attemptsRemaining: 0,
+        totalAttemptsAllowed: maxAttemptsAllowed,
+        lastAttemptPercentage: percentage,
+        autoSubmitted: isAutoSubmitted,
+      });
+    });
+
+    await upsertExamEnrollmentAtomic({
+      candidateId: effectiveCandidateId,
+      candidateUid: uid,
+      candidateEmail: req.user?.email || attempt.candidateEmail,
+      examId: scopedSubmitExamId,
+      certificationId: attempt.certificationId,
+      examCode: scopedSubmitExamCode,
+      certificationCode: attempt.certificationCode,
+      examName: attempt.certificationName,
+      examLevel: resolvedCredentialLevel,
+      examStatus: 'Exam Failed',
+      paymentStatus: 'Paid',
+      enrollmentStatus: 'Exam Failed',
+      attemptCycle: activeSubmitCycleRef.attemptCycle,
+      cycleStartedAt: activeSubmitCycleRef.cycleStartedAt,
+      attemptsCompleted: attemptCount,
+      attemptsRemaining: 0,
+      totalAttemptsAllowed: maxAttemptsAllowed,
+      reEnrollRequired: true,
+      allowResetForRetake: true,
+      completedAt: submitTime,
+      result: failResultObj,
+    });
+  }
+
+  const calculatedGrade =
+    certificate?.grade ||
+    (!passed
+      ? 'Fail'
+      : percentage >= 90
+        ? 'Grade A+ (Distinction)'
+        : percentage >= 80
+          ? 'Grade A (Merit)'
+          : 'Grade B (Pass)');
+
+  const activeCountCycleRef = {
+    attemptCycle: Number(attempt.attemptCycle || schedule?.attemptCycle || 1),
+    cycleStartedAt: schedule?.cycleStartedAt || null,
+  };
+  const completedCountAll = Math.max(
+    1,
+    db.find(
+      'examAttempts',
+      a =>
+        isAttemptInActiveCycle(a, activeCountCycleRef) &&
+        (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
+        (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
+        matchesRecordLevel(a, resolvedCredentialLevel) &&
+        (a.status === 'completed' || a.submitted === true)
+    ).length
+  );
+
+  const latestAttemptDoc = db.findOne('examAttempts', a => a.id === attempt.id);
+  const latestCandDoc = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
+  const syncTasks = [
+    syncDocToFirestore('results', resultRecord.id, resultRecord),
+    latestAttemptDoc ? syncDocToFirestore('examAttempts', latestAttemptDoc.id, latestAttemptDoc) : Promise.resolve(),
+    latestCandDoc ? syncDocToFirestore('candidates', latestCandDoc.id || latestCandDoc.uid, latestCandDoc) : Promise.resolve(),
+  ];
+  for (const s of db.find('examSchedules', sch => sch.candidateUid === uid && sch.certificationId === attempt.certificationId)) {
+    syncTasks.push(syncDocToFirestore('examSchedules', s.id, s));
+  }
+  for (const enr of db.find('enrollments', e => e.candidateUid === uid && e.certificationId === attempt.certificationId)) {
+    syncTasks.push(syncDocToFirestore('enrollments', enr.id, enr));
+  }
+  await Promise.allSettled(syncTasks);
+  await db.flushFirestoreWrites();
+  invalidateCandidateHydration(uid, effectiveCandidateId, req.user?.email || attempt.candidateEmail);
+
+  logAudit(
+    req,
+    isAutoSubmitted ? 'EXAM_AUTO_SUBMITTED' : 'EXAM_SUBMISSION',
+    'Examination Management',
+    `Exam ${isAutoSubmitted ? 'auto-submitted (timer expired)' : 'submitted'} for ${attempt.certificationName} (${resolvedCredentialLevel}) by ${req.user?.email || attempt.candidateEmail} - Score: ${percentage}% (${correctCount}/${totalQuestionsCount} correct, pass >= ${effectivePassingPct}%) - ${calculatedGrade}`
+  );
+
+  const remainingAfterSubmit = passed ? 0 : Math.max(0, maxAttemptsAllowed - completedCountAll);
+  const reEnrollRequiredAfterSubmit = !passed && remainingAfterSubmit === 0;
+
+  return {
+    success: true,
+    alreadySubmitted: false,
+    autoSubmitted: isAutoSubmitted,
+    submissionType: resolvedSubmissionType,
+    message: passed
+      ? isAutoSubmitted
+        ? 'Time Expired – Exam Automatically Submitted. Congratulations! Your certificate is available.'
+        : 'Congratulations! Your certificate is available.'
+      : isAutoSubmitted
+        ? 'Time Expired – Exam Automatically Submitted. You have not passed the examination.'
+        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
+    results: {
+      score: totalScore,
+      maxScore,
+      percentage,
+      totalQuestions: totalQuestionsCount,
+      answeredCount,
+      correctCount,
+      wrongCount,
+      unansweredCount,
+      unansweredQuestionIds,
+      negativeMarkingEnabled: negEnabled,
+      negativePenaltyDeducted,
+      grade: calculatedGrade,
+      passed,
+      examStatus: passed ? 'Passed' : 'Exam Failed',
+      certificateAllowed: passed,
+      reEnrollRequired: reEnrollRequiredAfterSubmit,
+      autoSubmitted: isAutoSubmitted,
+      submissionType: resolvedSubmissionType,
+      submitTime,
+      expiresAt: attempt.expiresAt || null,
+      startedAt: attempt.startedAt || attempt.startTime || null,
+      statusMessage: passed
+        ? 'Congratulations! Your certificate is available.'
+        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
+      passingThreshold: effectivePassingPct,
+      certificationLevel: resolvedCredentialLevel,
+      candidateName,
+      candidateId: effectiveCandidateId,
+      certificate: passed ? (certificate || null) : null,
+      retakeGranted: false,
+      totalAttemptsAllowed: maxAttemptsAllowed,
+      attemptsCompleted: completedCountAll,
+      attemptsRemaining: remainingAfterSubmit,
+      retakeScheduleId: null,
+    },
+  };
+}
+
 export async function submitExam(req, res) {
-  try {
+  const {
+    attemptId,
+    answers = {},
+    scheduleId,
+    certificationId: bodyCertId,
+    examLevel: bodyExamLevel,
+    passingPercentage: bodyPassingPct,
+    durationMinutes: bodyDurationMins,
+    submissionType = 'manual',
+    lockedAt = null,
+  } = req.body || {};
+  const uid = req.user?.uid;
+  if (!uid) {
+    return res.status(401).json({ success: false, message: 'Authentication required to submit an examination.' });
+  }
+
+  const lockKey = String(attemptId || scheduleId || `${uid}_${bodyCertId || 'cert'}`);
+  if (inFlightSubmitLocks.has(lockKey)) {
+    try {
+      const concurrentResult = await inFlightSubmitLocks.get(lockKey);
+      return res.json({ ...concurrentResult, alreadySubmitted: true });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err?.message || 'Failed to process exam submission' });
+    }
+  }
+
+  const executionPromise = (async () => {
     await db.hydrateCollections([
       'examAttempts',
       'examSchedules',
@@ -1561,19 +2377,6 @@ export async function submitExam(req, res) {
       'certificates',
       'systemSettings',
     ]);
-    const {
-      attemptId,
-      answers = {},
-      scheduleId,
-      certificationId: bodyCertId,
-      examLevel: bodyExamLevel,
-      passingPercentage: bodyPassingPct,
-      durationMinutes: bodyDurationMins,
-    } = req.body || {};
-    const uid = req.user?.uid;
-    if (!uid) {
-      return res.status(401).json({ success: false, message: 'Authentication required to submit an examination.' });
-    }
     const candidateId = req.user?.candidateId || '';
     const candidateEmail = (req.user?.email || '').toLowerCase().trim();
 
@@ -1646,7 +2449,9 @@ export async function submitExam(req, res) {
         (schedule?.certificationCode && c.code === schedule.certificationCode)
       );
       if (!schedule && !cert) {
-        return res.status(404).json({ success: false, message: 'Examination attempt or active enrollment not found in database.' });
+        const notFoundErr = new Error('Examination attempt or active enrollment not found in database.');
+        notFoundErr.statusCode = 404;
+        throw notFoundErr;
       }
 
       const fallbackLevel = canonicalLevelName(
@@ -1673,498 +2478,29 @@ export async function submitExam(req, res) {
       db.addDoc('examAttempts', attempt);
     }
 
-    const safeAnswers = answers && typeof answers === 'object' ? answers : {};
-
-    // Evaluate against randomized question and answer mapping with optional negative marking
-    let totalScore = 0;
-    let maxScore = 0;
-    let totalQuestionsCount = 0;
-    let answeredCount = 0;
-    let correctCount = 0;
-    let wrongCount = 0;
-    let unansweredCount = 0;
-    let negativePenaltyDeducted = 0;
-    const negEnabled = Boolean(attempt.negativeMarkingEnabled);
-    const negPenalty = Number(attempt.negativeMarkingValue || 0);
-
-    if (attempt.questionMap && Object.keys(attempt.questionMap).length > 0) {
-      const entries = Object.entries(attempt.questionMap);
-      totalQuestionsCount = entries.length;
-      entries.forEach(([qId, meta]) => {
-        const qPoints = Number(meta.points) || 2;
-        maxScore += qPoints;
-        const candidateAns = safeAnswers[qId];
-        const hasAnswer = candidateAns !== undefined && candidateAns !== null && String(candidateAns).trim() !== '';
-
-        if (!hasAnswer) {
-          unansweredCount += 1;
-          return;
-        }
-        answeredCount += 1;
-
-        if ((meta.questionType || 'mcq').toLowerCase() === 'mcq') {
-          if (Number(candidateAns) === Number(meta.correctOptionIndex)) {
-            totalScore += qPoints;
-            correctCount += 1;
-          } else {
-            wrongCount += 1;
-            if (negEnabled && negPenalty > 0) {
-              totalScore -= negPenalty;
-              negativePenaltyDeducted += negPenalty;
-            }
-          }
-        } else if ((meta.questionType || '').toLowerCase() === 'coding') {
-          if (String(candidateAns).trim().length > 30) {
-            totalScore += qPoints;
-            correctCount += 1;
-          } else {
-            wrongCount += 1;
-          }
-        }
-      });
-    } else {
-      // Fallback: evaluate against level-scoped DB questions when randomized map wasn't cached in container
-      const targetFallbackLvl = canonicalLevelName(attempt.levelName || bodyExamLevel || 'Professional Level').toLowerCase();
-      const certQuestions = db.find('questions', q => q.certificationId === attempt.certificationId || q.certificationCode === attempt.certificationCode);
-      const levelScopedQs = certQuestions.filter(q => {
-        const ql = (q.level || q.examLevel || '').toLowerCase();
-        if (targetFallbackLvl.includes('foundation')) return ql.includes('foundation') || ql.includes('beginner');
-        if (targetFallbackLvl.includes('expert') || targetFallbackLvl.includes('advanced')) return ql.includes('expert') || ql.includes('advanced');
-        return ql.includes('professional') || ql.includes('intermediate') || !ql;
-      });
-      const pool = levelScopedQs.length > 0 ? levelScopedQs : certQuestions;
-      const answeredIds = new Set(Object.keys(safeAnswers));
-      const matchedAnsweredPool = answeredIds.size > 0 ? pool.filter(q => answeredIds.has(q.id)) : [];
-      const questions = matchedAnsweredPool.length > 0 ? matchedAnsweredPool : pool;
-      if (questions.length > 0) {
-        totalQuestionsCount = questions.length;
-        questions.forEach(q => {
-          const qPoints = Number(q.points) || 2;
-          maxScore += qPoints;
-          const candidateAns = safeAnswers[q.id];
-          const hasAnswer = candidateAns !== undefined && candidateAns !== null && String(candidateAns).trim() !== '';
-          if (!hasAnswer) {
-            unansweredCount += 1;
-            return;
-          }
-          answeredCount += 1;
-          if ((q.questionType || 'mcq').toLowerCase() === 'mcq') {
-            if (Number(candidateAns) === Number(q.correctAnswer ?? q.correctOptionIndex)) {
-              totalScore += qPoints;
-              correctCount += 1;
-            } else {
-              wrongCount += 1;
-              if (negEnabled && negPenalty > 0) {
-                totalScore -= negPenalty;
-                negativePenaltyDeducted += negPenalty;
-              }
-            }
-          } else if ((q.questionType || '').toLowerCase() === 'coding') {
-            if (String(candidateAns).trim().length > 30) {
-              totalScore += qPoints;
-              correctCount += 1;
-            } else {
-              wrongCount += 1;
-            }
-          }
-        });
-      }
-    }
-
-    totalScore = Math.max(0, Number(totalScore.toFixed(2)));
-    negativePenaltyDeducted = Number(negativePenaltyDeducted.toFixed(2));
-    // Resolve dynamic passing threshold & allowed attempts from saved attempt or level configuration
-    const allLevelsForSubmit = db.getCollection('examLevels') || [];
-    const submitLevelCfg = allLevelsForSubmit.find(
-      l =>
-        (l.certificationId === attempt.certificationId || l.certificationCode === attempt.certificationCode) &&
-        attempt.levelName &&
-        l.levelName?.toLowerCase() === attempt.levelName.toLowerCase()
-    );
-    const effectivePassingPct = Number(attempt.passingPercentage || submitLevelCfg?.passingPercentage || 70);
-    const maxAttemptsAllowed = 1;
-    const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-    const passed = percentage >= effectivePassingPct;
-    const submitTime = new Date().toISOString();
-
-    // Update attempt
-    db.updateDoc('examAttempts', attempt.id, {
-      status: 'completed',
-      submitted: true,
-      answers: safeAnswers,
-      score: totalScore,
-      maxScore,
-      totalQuestions: totalQuestionsCount,
-      answeredCount,
-      correctCount,
-      wrongCount,
-      unansweredCount,
-      negativePenaltyDeducted,
-      passingPercentage: effectivePassingPct,
-      allowedAttempts: maxAttemptsAllowed,
-      percentage,
-      passed,
-      submitTime,
-    });
-
-    // Update schedule only if passed; if failed, it stays in upcoming exams only
-    const normC = (str) => (str || '').replace(/®/g, '').trim().toLowerCase();
-    const attemptLevelHint = canonicalLevelName(attempt.levelName || attempt.certificationLevel || attempt.examLevel || 'Professional Level');
-    let schedule = db.findOne('examSchedules', s =>
-      (attempt.scheduleId && (s.id === attempt.scheduleId || s.scheduleId === attempt.scheduleId)) ||
-      (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)) ||
-      ((s.candidateUid === uid || (req.user?.email && s.candidateEmail?.toLowerCase() === req.user.email.toLowerCase())) &&
-        (s.certificationId === attempt.certificationId ||
-          (s.certificationCode && attempt.certificationCode && normC(s.certificationCode) === normC(attempt.certificationCode))) &&
-        matchesRecordLevel(s, attemptLevelHint))
-    );
-    if (schedule && passed) {
-      db.updateDoc('examSchedules', schedule.id, {
-        status: 'completed',
-        passed: true,
-        percentage,
-      });
-    }
-
-    const resolvedCredentialLevel = canonicalLevelName(attempt.levelName || schedule?.certificationLevel || schedule?.level || 'Professional Level');
-    const scopedSubmitExamId = getScopedExamId(attempt.certificationId || attempt.certificationCode, resolvedCredentialLevel);
-    const scopedSubmitExamCode = getLevelExamCode(attempt.certificationCode, resolvedCredentialLevel);
-
-    // Result record (scoped to exact level)
-    const resultRecord = {
-      id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      attemptId: attempt.id,
-      scheduleId: attempt.scheduleId,
-      candidateUid: uid,
-      candidateId: attempt.candidateId,
-      candidateEmail: req.user?.email || attempt.candidateEmail || '',
-      candidateName: attempt.candidateName,
-      certificationId: attempt.certificationId,
-      examId: scopedSubmitExamId,
-      examCode: scopedSubmitExamCode,
-      certificationName: attempt.certificationName,
-      certificationCode: attempt.certificationCode,
-      certificationLevel: resolvedCredentialLevel,
-      examLevel: resolvedCredentialLevel,
-      levelName: resolvedCredentialLevel,
-      score: totalScore,
-      maxScore,
-      percentage,
-      passingThreshold: effectivePassingPct,
-      passed,
-      examStatus: passed ? 'Passed' : 'Exam Failed',
-      issueCertificateEligible: passed,
-      publishedAt: submitTime,
-    };
-    db.addDoc('results', resultRecord);
-
-    let certificate = null;
-    let retakeGranted = false;
-    let retakeScheduleRecord = null;
-    const candidateName = req.user?.fullName || attempt.candidateName || 'Candidate';
-    const effectiveCandidateId = candidateId || attempt.candidateId || '';
-
-    if (passed) {
-      // Auto-issue official AICQB certificate with the exact purchased exam level!
-      certificate = await generateCertificate({
-        candidateUid: uid,
-        candidateName,
-        candidateId: effectiveCandidateId,
-        candidateEmail: req.user?.email || attempt.candidateEmail,
-        certificationId: attempt.certificationId,
-        certificationName: attempt.certificationName,
-        certificationCode: attempt.certificationCode,
-        credentialLevel: resolvedCredentialLevel,
-        domainCode: (attempt.certificationCode || 'TECH').split('-')[1] || 'TECH',
-        percentage,
-        passingThreshold: effectivePassingPct,
-      });
-
-      // Update candidate profile counts
-      const cand = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
-      if (cand) {
-        db.updateDoc('candidates', cand.id, {
-          certificatesEarnedCount: (cand.certificatesEarnedCount || 0) + 1,
-          upcomingExamsCount: Math.max(0, (cand.upcomingExamsCount || 1) - 1),
-        });
-      }
-
-      // Update ONLY matching enrollments for this candidate + certification + purchased level to completed
-      const normCodeMatch = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
-      const matchingEnrollments = db.find(
-        'enrollments',
-        e =>
-          !e.supersededByEnrollmentId &&
-          (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
-          (e.certificationId === attempt.certificationId ||
-            (attempt.certificationCode && normCodeMatch(e.certificationCode) === normCodeMatch(attempt.certificationCode))) &&
-          matchesRecordLevel(e, resolvedCredentialLevel)
-      );
-      matchingEnrollments.forEach((enr) => {
-        db.updateDoc('enrollments', enr.id, {
-          status: 'completed',
-          paymentStatus: 'Paid',
-          enrollmentStatus: 'Passed',
-          examStatus: 'Passed',
-          reEnrollRequired: false,
-          attemptsRemaining: 0,
-          progressPercentage: 100,
-          completedAt: submitTime,
-        });
-      });
-
-      const passResultObj = {
-        score: totalScore,
-        maxScore,
-        percentage,
-        passed: true,
-        grade: certificate?.grade || (percentage >= 90 ? 'Grade A+ (Distinction)' : percentage >= 80 ? 'Grade A (Merit)' : 'Grade B (Pass)'),
-        attemptNumber: attempt.attemptNumber || 1,
-        certificateNo: certificate?.certificateNo || null,
-      };
-
-      await upsertExamEnrollmentAtomic({
-        candidateId: effectiveCandidateId,
-        candidateUid: uid,
-        candidateEmail: req.user?.email || attempt.candidateEmail,
-        examId: scopedSubmitExamId,
-        certificationId: attempt.certificationId,
-        examCode: scopedSubmitExamCode,
-        certificationCode: attempt.certificationCode,
-        examName: attempt.certificationName,
-        examLevel: resolvedCredentialLevel,
-        examStatus: 'Passed',
-        paymentStatus: 'Paid',
-        enrollmentStatus: 'Passed',
-        reEnrollRequired: false,
-        attemptsRemaining: 0,
-        completedAt: submitTime,
-        result: passResultObj,
-      });
-
-      // Mark ONLY schedules for this candidate + certification + level as completed
-      const matchingSchedules = db.find(
-        'examSchedules',
-        s =>
-          (schedule && s.id === schedule.id) ||
-          ((s.candidateUid === uid || s.candidateId === attempt.candidateId || s.candidateId === effectiveCandidateId) &&
-            (s.certificationId === attempt.certificationId ||
-              (attempt.certificationCode && normCodeMatch(s.certificationCode) === normCodeMatch(attempt.certificationCode))) &&
-            matchesRecordLevel(s, resolvedCredentialLevel))
-      );
-      matchingSchedules.forEach((sched) => {
-        db.updateDoc('examSchedules', sched.id, {
-          candidateUid: uid,
-          candidateId: effectiveCandidateId,
-          candidateName,
-          status: 'completed',
-          passed: true,
-          percentage,
-          score: totalScore,
-          certificateNo: certificate?.certificateNo,
-          completedAt: submitTime,
-          updatedAt: submitTime,
-        });
-      });
-    } else {
-      // -------------------------------------------------------------------
-      // FAILED ATTEMPT: STRICTLY DO NOT GENERATE CERTIFICATE.
-      // Candidate MUST complete re-enrollment payment before receiving another exam attempt.
-      // -------------------------------------------------------------------
-      certificate = null;
-
-      const activeSubmitCycleRef = {
-        attemptCycle: Number(attempt.attemptCycle || schedule?.attemptCycle || 1),
-        cycleStartedAt: schedule?.cycleStartedAt || null,
-      };
-      const completedPriorAttempts = db.find(
-        'examAttempts',
-        a =>
-          isAttemptInActiveCycle(a, activeSubmitCycleRef) &&
-          (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
-          (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
-          matchesRecordLevel(a, resolvedCredentialLevel) &&
-          (a.status === 'completed' || a.submitted === true)
-      );
-      const attemptCount = Math.max(1, completedPriorAttempts.length);
-      const failResultObj = {
-        score: totalScore,
-        maxScore,
-        percentage,
-        passed: false,
-        grade: 'Fail',
-        attemptNumber: attemptCount,
-        attemptCycle: activeSubmitCycleRef.attemptCycle,
-        examStatus: 'Exam Failed',
-      };
-
-      retakeGranted = false;
-      if (schedule) {
-        db.updateDoc('examSchedules', schedule.id, {
-          candidateUid: uid,
-          candidateId: effectiveCandidateId,
-          candidateName,
-          status: 'failed',
-          paymentStatus: 'Paid',
-          enrollmentStatus: 'Exam Failed',
-          examStatus: 'Exam Failed',
-          reEnrollRequired: true,
-          passed: false,
-          percentage,
-          score: totalScore,
-          certificateNo: null,
-          retakeGranted: false,
-          isRetake: false,
-          totalAttemptsAllowed: maxAttemptsAllowed,
-          allowedAttempts: maxAttemptsAllowed,
-          attemptsCompleted: attemptCount,
-          attemptsRemaining: 0,
-          nextAttemptEligibility: false,
-        });
-      }
-
-      const normCodeExh = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
-      const matchingEnrsExh = db.find(
-        'enrollments',
-        e =>
-          !e.supersededByEnrollmentId &&
-          (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
-          (e.certificationId === attempt.certificationId ||
-            (attempt.certificationCode && normCodeExh(e.certificationCode) === normCodeExh(attempt.certificationCode))) &&
-          matchesRecordLevel(e, resolvedCredentialLevel)
-      );
-      matchingEnrsExh.forEach((enr) => {
-        db.updateDoc('enrollments', enr.id, {
-          status: 'exam_failed',
-          paymentStatus: 'Paid',
-          enrollmentStatus: 'Exam Failed',
-          examStatus: 'Exam Failed',
-          reEnrollRequired: true,
-          retakeEligible: false,
-          attemptsCompleted: attemptCount,
-          attemptsRemaining: 0,
-          totalAttemptsAllowed: maxAttemptsAllowed,
-          lastAttemptPercentage: percentage,
-        });
-      });
-
-      await upsertExamEnrollmentAtomic({
-        candidateId: effectiveCandidateId,
-        candidateUid: uid,
-        candidateEmail: req.user?.email || attempt.candidateEmail,
-        examId: scopedSubmitExamId,
-        certificationId: attempt.certificationId,
-        examCode: scopedSubmitExamCode,
-        certificationCode: attempt.certificationCode,
-        examName: attempt.certificationName,
-        examLevel: resolvedCredentialLevel,
-        examStatus: 'Exam Failed',
-        paymentStatus: 'Paid',
-        enrollmentStatus: 'Exam Failed',
-        attemptCycle: activeSubmitCycleRef.attemptCycle,
-        cycleStartedAt: activeSubmitCycleRef.cycleStartedAt,
-        attemptsCompleted: attemptCount,
-        attemptsRemaining: 0,
-        totalAttemptsAllowed: maxAttemptsAllowed,
-        reEnrollRequired: true,
-        allowResetForRetake: true,
-        completedAt: submitTime,
-        result: failResultObj,
-      });
-    }
-
-    const calculatedGrade =
-      certificate?.grade ||
-      (!passed
-        ? 'Fail'
-        : percentage >= 90
-          ? 'Grade A+ (Distinction)'
-          : percentage >= 80
-            ? 'Grade A (Merit)'
-            : 'Grade B (Pass)');
-
-    const activeCountCycleRef = {
-      attemptCycle: Number(attempt.attemptCycle || schedule?.attemptCycle || 1),
-      cycleStartedAt: schedule?.cycleStartedAt || null,
-    };
-    const completedCountAll = Math.max(
-      1,
-      db.find(
-        'examAttempts',
-        a =>
-          isAttemptInActiveCycle(a, activeCountCycleRef) &&
-          (a.candidateUid === uid || (req.user?.email && a.candidateEmail === req.user.email)) &&
-          (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
-          matchesRecordLevel(a, resolvedCredentialLevel) &&
-          (a.status === 'completed' || a.submitted === true)
-      ).length
-    );
-
-    const latestAttemptDoc = db.findOne('examAttempts', a => a.id === attempt.id);
-    const latestCandDoc = db.findOne('candidates', c => c.uid === uid || (req.user?.email && c.email?.toLowerCase() === req.user.email.toLowerCase()));
-    const syncTasks = [
-      syncDocToFirestore('results', resultRecord.id, resultRecord),
-      latestAttemptDoc ? syncDocToFirestore('examAttempts', latestAttemptDoc.id, latestAttemptDoc) : Promise.resolve(),
-      latestCandDoc ? syncDocToFirestore('candidates', latestCandDoc.id || latestCandDoc.uid, latestCandDoc) : Promise.resolve(),
-    ];
-    for (const s of db.find('examSchedules', sch => sch.candidateUid === uid && sch.certificationId === attempt.certificationId)) {
-      syncTasks.push(syncDocToFirestore('examSchedules', s.id, s));
-    }
-    for (const enr of db.find('enrollments', e => e.candidateUid === uid && e.certificationId === attempt.certificationId)) {
-      syncTasks.push(syncDocToFirestore('enrollments', enr.id, enr));
-    }
-    await Promise.allSettled(syncTasks);
-    invalidateCandidateHydration(uid, effectiveCandidateId, req.user?.email || attempt.candidateEmail);
-
-    logAudit(
+    return await executeFinalizeAttemptSubmission({
       req,
-      'EXAM_SUBMISSION',
-      'Examination Management',
-      `Exam submitted for ${attempt.certificationName} (${resolvedCredentialLevel}) by ${req.user.email} - Score: ${percentage}% (${correctCount}/${totalQuestionsCount} correct, pass >= ${effectivePassingPct}%) - ${calculatedGrade}`
-    );
-
-    const remainingAfterSubmit = passed ? 0 : Math.max(0, maxAttemptsAllowed - completedCountAll);
-    const reEnrollRequiredAfterSubmit = !passed && remainingAfterSubmit === 0;
-
-    return res.json({
-      success: true,
-      message: passed
-        ? 'Congratulations! Your certificate is available.'
-        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-      results: {
-        score: totalScore,
-        maxScore,
-        percentage,
-        totalQuestions: totalQuestionsCount,
-        answeredCount,
-        correctCount,
-        wrongCount,
-        unansweredCount,
-        negativeMarkingEnabled: negEnabled,
-        negativePenaltyDeducted,
-        grade: calculatedGrade,
-        passed,
-        examStatus: passed ? 'Passed' : 'Exam Failed',
-        certificateAllowed: passed,
-        reEnrollRequired: reEnrollRequiredAfterSubmit,
-        statusMessage: passed
-          ? 'Congratulations! Your certificate is available.'
-          : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-        passingThreshold: effectivePassingPct,
-        certificationLevel: resolvedCredentialLevel,
-        candidateName,
-        candidateId: effectiveCandidateId,
-        certificate: certificate || null,
-        retakeGranted: false,
-        totalAttemptsAllowed: maxAttemptsAllowed,
-        attemptsCompleted: completedCountAll,
-        attemptsRemaining: remainingAfterSubmit,
-        retakeScheduleId: null,
-      },
+      attempt,
+      answers,
+      scheduleId,
+      submissionType,
+      lockedAt,
+      bodyExamLevel,
     });
+  })();
+
+  inFlightSubmitLocks.set(lockKey, executionPromise);
+  try {
+    const payload = await executionPromise;
+    return res.json(payload);
   } catch (err) {
     console.error('Submit exam error:', err);
-    return res.status(500).json({ success: false, message: 'Failed to process exam submission' });
+    return res.status(err?.statusCode || 500).json({
+      success: false,
+      message: err?.message || 'Failed to process exam submission',
+    });
+  } finally {
+    inFlightSubmitLocks.delete(lockKey);
   }
 }
 
@@ -2174,79 +2510,112 @@ export async function submitExam(req, res) {
 
 export async function createExamAdmin(req, res) {
   try {
+    await db.hydrateCollections(['exams', 'certifications']);
     const {
       examCode,
       examName,
       certificationCode,
       scheduledDate,
+      dateFormatted,
       scheduledTime,
+      timeFormatted,
       durationMinutes = 90,
-      mode = 'Online',
+      passingCriteria = 70,
+      mode = 'Online (AI Proctored)',
       status = 'Scheduled',
       candidatesCount = 0,
     } = req.body;
 
-    if (!examCode || !examName) {
+    if (!examCode?.trim() || !examName?.trim()) {
       return res.status(400).json({ success: false, message: 'Exam code and name are required' });
     }
 
+    const cleanCode = examCode.trim().toUpperCase();
+    const resolvedDate = (scheduledDate || dateFormatted || '').trim() || 'Nov 16, 2026';
+    const resolvedTime = (scheduledTime || timeFormatted || '').trim() || '10:00 AM - 11:30 AM';
+
     const newExam = {
       id: `exam_${Date.now()}`,
-      examCode: examCode.trim().toUpperCase(),
+      examCode: cleanCode,
       examName: examName.trim(),
-      certificationCode: certificationCode || examCode.trim().toUpperCase(),
-      dateFormatted: scheduledDate || 'Nov 16, 2026',
-      timeFormatted: scheduledTime || '10:00 AM - 11:30 AM',
-      durationMinutes: Number(durationMinutes),
-      mode,
-      status,
-      candidatesCount: Number(candidatesCount) || 1,
+      certificationCode: (certificationCode || cleanCode).trim().toUpperCase(),
+      scheduledDate: resolvedDate,
+      dateFormatted: resolvedDate,
+      scheduledTime: resolvedTime,
+      timeFormatted: resolvedTime,
+      durationMinutes: Number(durationMinutes) || 90,
+      passingCriteria: Number(passingCriteria) || 70,
+      mode: mode || 'Online (AI Proctored)',
+      status: status || 'Scheduled',
+      candidatesCount: candidatesCount !== undefined && candidatesCount !== '' ? Number(candidatesCount) : 0,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
 
     db.addDoc('exams', newExam);
+    await db.flushFirestoreWrites();
     logAudit(req, 'CREATE_EXAM', 'Examination Management', `Created exam: ${newExam.examCode} (${newExam.examName})`);
 
     return res.status(201).json({ success: true, message: 'Exam created successfully', exam: newExam });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to create exam' });
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to create exam' });
   }
 }
 
 export async function updateExamAdmin(req, res) {
   try {
+    await db.hydrateCollection('exams');
     const { id } = req.params;
-    const exam = db.findOne('exams', e => e.id === id || e.examCode === id);
+    const exam = db.findOne('exams', e => e.id === id || e._id === id || e.examCode === id);
     if (!exam) {
       return res.status(404).json({ success: false, message: 'Exam not found' });
     }
 
-    const updated = db.updateDoc('exams', exam.id, {
-      ...req.body,
-      updatedAt: new Date().toISOString(),
-    });
-    logAudit(req, 'UPDATE_EXAM', 'Examination Management', `Updated exam: ${exam.examCode}`);
+    const updates = { ...req.body, updatedAt: new Date().toISOString() };
+    delete updates.id;
+    if (updates.examCode !== undefined) updates.examCode = String(updates.examCode).trim().toUpperCase();
+    if (updates.examName !== undefined) updates.examName = String(updates.examName).trim();
+    if (updates.certificationCode !== undefined) updates.certificationCode = String(updates.certificationCode).trim().toUpperCase();
+    if (updates.scheduledDate !== undefined || updates.dateFormatted !== undefined) {
+      const dVal = String(updates.scheduledDate ?? updates.dateFormatted ?? '').trim();
+      updates.scheduledDate = dVal;
+      updates.dateFormatted = dVal;
+    }
+    if (updates.scheduledTime !== undefined || updates.timeFormatted !== undefined) {
+      const tVal = String(updates.scheduledTime ?? updates.timeFormatted ?? '').trim();
+      updates.scheduledTime = tVal;
+      updates.timeFormatted = tVal;
+    }
+    if (updates.durationMinutes !== undefined) updates.durationMinutes = Number(updates.durationMinutes) || 90;
+    if (updates.passingCriteria !== undefined) updates.passingCriteria = Number(updates.passingCriteria) || 70;
+    if (updates.candidatesCount !== undefined && updates.candidatesCount !== '') updates.candidatesCount = Number(updates.candidatesCount) || 0;
+
+    const updated = db.updateDoc('exams', exam.id || exam._id || exam.examCode, updates);
+    await db.flushFirestoreWrites();
+    logAudit(req, 'UPDATE_EXAM', 'Examination Management', `Updated exam: ${updated?.examCode || exam.examCode}`);
 
     return res.json({ success: true, message: 'Exam updated successfully', exam: updated });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to update exam' });
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to update exam' });
   }
 }
 
 export async function deleteExamAdmin(req, res) {
   try {
+    await db.hydrateCollection('exams');
     const { id } = req.params;
-    const exam = db.findOne('exams', e => e.id === id || e.examCode === id);
+    const exam = db.findOne('exams', e => e.id === id || e._id === id || e.examCode === id);
     if (!exam) {
       return res.status(404).json({ success: false, message: 'Exam not found' });
     }
 
-    db.deleteDoc('exams', exam.id);
+    db.deleteDoc('exams', exam.id || exam._id || exam.examCode);
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_EXAM', 'Examination Management', `Deleted exam: ${exam.examCode}`);
 
     return res.json({ success: true, message: 'Exam deleted successfully' });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to delete exam' });
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to delete exam' });
   }
 }
 
@@ -2277,20 +2646,27 @@ export async function getQuestionsAdmin(req, res) {
 
 export async function createQuestionAdmin(req, res) {
   try {
+    await db.hydrateCollections(['questions', 'certifications']);
     const {
       certificationCode,
       certificationId,
       level = 'Foundation Level',
       examLevel,
       type = 'mcq',
+      questionType,
       question,
       options = [],
-      correctOptionIndex = 0,
+      correctOptionIndex,
+      correctAnswer,
       codeTemplate = '',
-      points = 10,
+      points,
       difficulty = 'Intermediate',
       rubric = '',
     } = req.body;
+
+    if (!question || !String(question).trim()) {
+      return res.status(400).json({ success: false, message: 'Question prompt is required.' });
+    }
 
     const allCerts = db.getCollection('certifications');
     const certCode = (certificationCode || '').trim().toUpperCase();
@@ -2299,6 +2675,12 @@ export async function createQuestionAdmin(req, res) {
     );
 
     const resolvedLevel = level || examLevel || matchedCert?.level || 'Foundation Level';
+    const resolvedType = questionType || type || 'mcq';
+    const resolvedCorrectIdx = Number(correctOptionIndex ?? correctAnswer ?? 0);
+    const resolvedPoints =
+      points !== undefined && points !== null && points !== '' && Number(points) > 0
+        ? Number(points)
+        : Number(matchedCert?.examPatternConfig?.questionMarks) || (certCode === 'AIICQB-JD-CP-001' ? 2 : 10);
 
     const newQuestion = {
       id: `q_${Date.now()}`,
@@ -2307,14 +2689,14 @@ export async function createQuestionAdmin(req, res) {
       certificationName: matchedCert?.name || matchedCert?.certificationName || certCode,
       level: resolvedLevel,
       examLevel: resolvedLevel,
-      type,
-      questionType: type,
-      question: question.replace(/^\[.*?Level\]\s*/i, '').trim(),
-      options: options.map(o => (typeof o === 'string' ? o : o.text || '')),
-      correctOptionIndex: Number(correctOptionIndex),
-      correctAnswer: Number(correctOptionIndex),
+      type: resolvedType,
+      questionType: resolvedType,
+      question: String(question).replace(/^\[.*?Level\]\s*/i, '').trim(),
+      options: (Array.isArray(options) ? options : []).map(o => (typeof o === 'string' ? o : o?.text || '')),
+      correctOptionIndex: resolvedCorrectIdx,
+      correctAnswer: resolvedCorrectIdx,
       codeTemplate,
-      points: Number(points),
+      points: resolvedPoints,
       difficulty,
       rubric,
       createdAt: new Date().toISOString(),
@@ -2322,16 +2704,18 @@ export async function createQuestionAdmin(req, res) {
     };
 
     db.addDoc('questions', newQuestion);
+    await db.flushFirestoreWrites();
     logAudit(req, 'CREATE_QUESTION', 'Examination Management', `Created question in ${newQuestion.certificationCode} [${resolvedLevel}]`);
 
     return res.status(201).json({ success: true, message: 'Question created successfully', question: newQuestion });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to create question' });
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to create question' });
   }
 }
 
 export async function bulkImportQuestionsAdmin(req, res) {
   try {
+    await db.hydrateCollections(['questions', 'certifications']);
     let {
       questions,
       defaultCertificationCode = 'AIICQB-ST-CP-001',
@@ -2426,7 +2810,16 @@ export async function bulkImportQuestionsAdmin(req, res) {
         options: cleanOptions.length >= 2 ? cleanOptions : ['Option A', 'Option B', 'Option C', 'Option D'],
         correctAnswer: correctIdx,
         correctOptionIndex: correctIdx,
-        points: Number(q.points) || (resolvedLevel.includes('Expert') ? 15 : resolvedLevel.includes('Professional') ? 10 : 5),
+        points:
+          Number(q.points) ||
+          Number(matchedCert?.examPatternConfig?.questionMarks) ||
+          (certCode === 'AIICQB-JD-CP-001'
+            ? 2
+            : resolvedLevel.includes('Expert')
+              ? 15
+              : resolvedLevel.includes('Professional')
+                ? 10
+                : 5),
         difficulty: q.difficulty || (resolvedLevel.includes('Expert') ? 'Hard' : resolvedLevel.includes('Professional') ? 'Intermediate' : 'Easy'),
         rubric: q.rubric || q.explanation || '',
         createdAt: new Date().toISOString(),
@@ -2437,6 +2830,7 @@ export async function bulkImportQuestionsAdmin(req, res) {
       addedQuestions.push(newQ);
     }
 
+    await db.flushFirestoreWrites();
     logAudit(
       req,
       'BULK_IMPORT_QUESTIONS',
@@ -2462,28 +2856,67 @@ export async function bulkImportQuestionsAdmin(req, res) {
 
 export async function updateQuestionAdmin(req, res) {
   try {
+    await db.hydrateCollections(['questions', 'certifications']);
     const { id } = req.params;
     const q = db.findOne('questions', item => item.id === id);
     if (!q) {
       return res.status(404).json({ success: false, message: 'Question not found' });
     }
 
-    const updated = db.updateDoc('questions', q.id, {
-      ...req.body,
-      level: req.body.level || req.body.examLevel || q.level || 'Foundation Level',
-      examLevel: req.body.level || req.body.examLevel || q.examLevel || 'Foundation Level',
-      updatedAt: new Date().toISOString(),
-    });
+    const updates = { ...req.body, updatedAt: new Date().toISOString() };
+    delete updates.id;
+
+    if (updates.question !== undefined) {
+      updates.question = String(updates.question).replace(/^\[.*?Level\]\s*/i, '').trim();
+    }
+    const resolvedLevel = updates.level || updates.examLevel || q.level || q.examLevel || 'Foundation Level';
+    updates.level = resolvedLevel;
+    updates.examLevel = resolvedLevel;
+
+    if (updates.type !== undefined || updates.questionType !== undefined) {
+      const resolvedType = updates.questionType || updates.type;
+      updates.type = resolvedType;
+      updates.questionType = resolvedType;
+    }
+
+    const rawCorrect = updates.correctOptionIndex !== undefined ? updates.correctOptionIndex : updates.correctAnswer;
+    if (rawCorrect !== undefined) {
+      updates.correctOptionIndex = Number(rawCorrect);
+      updates.correctAnswer = Number(rawCorrect);
+    }
+
+    if (updates.points !== undefined && updates.points !== '') {
+      updates.points = Number(updates.points);
+    }
+
+    if (updates.certificationCode !== undefined || updates.certificationId !== undefined) {
+      const allCerts = db.getCollection('certifications') || [];
+      const certCode = String(updates.certificationCode || q.certificationCode || '').trim().toUpperCase();
+      const matchedCert = allCerts.find(
+        c => (c.code && c.code.toUpperCase() === certCode) || (updates.certificationId && c.id === updates.certificationId)
+      );
+      if (matchedCert) {
+        updates.certificationCode = matchedCert.code;
+        updates.certificationId = matchedCert.id;
+        updates.certificationName = matchedCert.name || matchedCert.certificationName || matchedCert.code;
+      } else if (certCode) {
+        updates.certificationCode = certCode;
+      }
+    }
+
+    const updated = db.updateDoc('questions', q.id, updates);
+    await db.flushFirestoreWrites();
     logAudit(req, 'UPDATE_QUESTION', 'Examination Management', `Updated question ${q.id}`);
 
     return res.json({ success: true, message: 'Question updated successfully', question: updated });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to update question' });
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to update question' });
   }
 }
 
 export async function deleteQuestionAdmin(req, res) {
   try {
+    await db.hydrateCollection('questions');
     const { id } = req.params;
     const q = db.findOne('questions', item => item.id === id);
     if (!q) {
@@ -2491,11 +2924,12 @@ export async function deleteQuestionAdmin(req, res) {
     }
 
     db.deleteDoc('questions', q.id);
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_QUESTION', 'Examination Management', `Deleted question ${q.id}`);
 
     return res.json({ success: true, message: 'Question deleted successfully' });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to delete question' });
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to delete question' });
   }
 }
 
@@ -2505,20 +2939,59 @@ export async function deleteQuestionAdmin(req, res) {
 
 export async function saveAnswers(req, res) {
   try {
-    const { attemptId, scheduleId, answers, remainingSeconds } = req.body;
-    let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
+    const { attemptId, scheduleId, answers } = req.body || {};
+    const fsDb = getFirestore();
+    if (fsDb && attemptId && !db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId)) {
+      const attSnap = await fsDb.collection('examAttempts').doc(String(attemptId)).get().catch(() => null);
+      if (attSnap?.exists) {
+        db.hydrateDoc('examAttempts', attSnap.id, { id: attSnap.id, ...attSnap.data() });
+      }
+    }
 
-    if (attempt) {
-      db.updateDoc('examAttempts', attempt.id, {
-        answers: answers || {},
-        ...(typeof remainingSeconds === 'number' ? { remainingSeconds } : {}),
-        status: attempt.status === 'completed' ? 'completed' : 'in-progress',
-        startedAt: attempt.startedAt || new Date().toISOString(),
-        lastSavedAt: new Date().toISOString(),
+    let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
+    if (!attempt) {
+      return res.json({ success: true, message: 'Answers autosaved successfully' });
+    }
+
+    if (attempt.status === 'completed' || attempt.submitted === true) {
+      return res.status(409).json({
+        success: false,
+        alreadySubmitted: true,
+        remainingSeconds: 0,
+        message: 'Examination has already been submitted. Answers are locked.',
       });
     }
 
-    return res.json({ success: true, message: 'Answers autosaved successfully' });
+    const nowMs = Date.now();
+    const expiresAtMs = attempt.expiresAt ? new Date(attempt.expiresAt).getTime() : null;
+    if (expiresAtMs && nowMs > expiresAtMs + 2000) {
+      return res.status(403).json({
+        success: false,
+        timeExpired: true,
+        remainingSeconds: 0,
+        expiresAt: attempt.expiresAt,
+        message: 'Official examination time has expired. Answer modifications are blocked.',
+      });
+    }
+
+    const serverRemaining = expiresAtMs
+      ? Math.max(0, Math.floor((expiresAtMs - nowMs) / 1000))
+      : Number(attempt.remainingSeconds || (attempt.durationMinutes || 90) * 60);
+
+    db.updateDoc('examAttempts', attempt.id, {
+      answers: (answers && typeof answers === 'object') ? answers : (attempt.answers || {}),
+      remainingSeconds: serverRemaining,
+      status: 'in-progress',
+      lastSavedAt: new Date(nowMs).toISOString(),
+    });
+
+    return res.json({
+      success: true,
+      message: 'Answers autosaved successfully',
+      remainingSeconds: serverRemaining,
+      expiresAt: attempt.expiresAt || null,
+      serverNow: new Date(nowMs).toISOString(),
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to autosave answers' });
   }
@@ -2635,15 +3108,19 @@ export async function saveIdentityVerification(req, res) {
 
 export async function exitExamSession(req, res) {
   try {
-    const { attemptId, scheduleId, answers = {} } = req.body;
+    await db.hydrateCollections(['examAttempts', 'examSchedules']);
+    const { attemptId, scheduleId, answers = {} } = req.body || {};
     const exitTime = new Date().toISOString();
+    const nowMs = Date.now();
 
     let attempt = findAttemptByIdOrSchedule(attemptId, scheduleId);
 
-    if (attempt) {
+    if (attempt && attempt.status !== 'completed' && attempt.submitted !== true) {
+      const expiresAtMs = attempt.expiresAt ? new Date(attempt.expiresAt).getTime() : null;
+      const canAcceptAnswers = !expiresAtMs || nowMs <= expiresAtMs + 2000;
       db.updateDoc('examAttempts', attempt.id, {
         status: 'exited',
-        answers: answers || attempt.answers || {},
+        answers: canAcceptAnswers ? (answers || attempt.answers || {}) : (attempt.answers || {}),
         exitTime,
         lastSavedAt: exitTime,
       });
@@ -2654,12 +3131,14 @@ export async function exitExamSession(req, res) {
       (attempt?.scheduleId && (s.id === attempt.scheduleId || s.scheduleId === attempt.scheduleId))
     );
 
-    if (schedule) {
+    if (schedule && schedule.status !== 'completed') {
       db.updateDoc('examSchedules', schedule.id, {
         lastAttemptStatus: 'Exited',
         lastExitAt: exitTime,
       });
     }
+
+    await db.flushFirestoreWrites();
 
     return res.json({
       success: true,
@@ -2865,6 +3344,7 @@ export async function getExamLevels(req, res) {
 
 export async function createExamLevel(req, res) {
   try {
+    await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
     const {
       certificationId,
       levelName,
@@ -2911,19 +3391,22 @@ export async function createExamLevel(req, res) {
     }
 
     const newId = `ex_lvl_${Date.now().toString().slice(-6)}`;
+    const resolvedFee = examFee !== undefined && examFee !== '' ? Number(examFee) : 4500;
+    const resolvedFeeUsd = examFeeUSD !== undefined && examFeeUSD !== '' ? Number(examFeeUSD) : 59;
     const newExamLevel = {
       id: newId,
       levelId,
       certificationId: cert ? cert.id : certificationId,
       certificationCode: cert ? cert.code : 'AICQB-CERT',
       levelName: cleanLevelName,
-      examFee: Number(examFee) || 4500,
-      examFeeUSD: Number(examFeeUSD) || 59,
+      examFee: resolvedFee,
+      examFeeINR: resolvedFee,
+      examFeeUSD: resolvedFeeUsd,
       examDuration: Number(examDuration) || 90,
       totalQuestions: Number(totalQuestions) || 60,
       totalMarks: Number(totalMarks) || 120,
       passingPercentage: Number(passingPercentage) || 70,
-      allowedAttempts: Number(allowedAttempts) || 3,
+      allowedAttempts: Number(allowedAttempts) || 1,
       easyPercentage: easyPct,
       intermediatePercentage: interPct,
       hardPercentage: hardPct,
@@ -2940,6 +3423,28 @@ export async function createExamLevel(req, res) {
     };
 
     db.addDoc('examLevels', newExamLevel);
+    if (cert) {
+      const existingCertLevels = Array.isArray(cert.levels) ? cert.levels : [];
+      db.updateDoc('certifications', cert.id, {
+        levels: [
+          ...existingCertLevels.filter(l => normalizeLevelKey(l.levelName) !== normalizeLevelKey(cleanLevelName)),
+          {
+            id: newId,
+            levelId,
+            levelName: cleanLevelName,
+            levelCode: levelId === 'lvl_fnd' ? 'FL' : levelId === 'lvl_exp' ? 'EL' : 'PL',
+            examFee: resolvedFee,
+            examFeeINR: resolvedFee,
+            examFeeUSD: resolvedFeeUsd,
+            examDuration: newExamLevel.examDuration,
+            passingThreshold: newExamLevel.passingPercentage,
+          },
+        ],
+      });
+    }
+    await db.flushFirestoreWrites();
+    db.invalidateCache('examLevels');
+    db.invalidateCache('certifications');
 
     logAudit(
       req,
@@ -2956,8 +3461,9 @@ export async function createExamLevel(req, res) {
 
 export async function updateExamLevel(req, res) {
   try {
+    await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
     const { id } = req.params;
-    const existing = db.findOne('examLevels', l => l.id === id || l.levelId === id);
+    const existing = db.findOne('examLevels', l => l.id === id) || db.findOne('examLevels', l => l.levelId === id);
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Exam level configuration not found' });
     }
@@ -2965,8 +3471,11 @@ export async function updateExamLevel(req, res) {
     const updates = { ...req.body, updatedAt: new Date().toISOString() };
     delete updates.id;
 
-    if (updates.examFee !== undefined) updates.examFee = Number(updates.examFee);
-    if (updates.examFeeUSD !== undefined) updates.examFeeUSD = Number(updates.examFeeUSD);
+    if (updates.examFee !== undefined && updates.examFee !== '') {
+      updates.examFee = Number(updates.examFee);
+      updates.examFeeINR = updates.examFee;
+    }
+    if (updates.examFeeUSD !== undefined && updates.examFeeUSD !== '') updates.examFeeUSD = Number(updates.examFeeUSD);
     if (updates.examDuration !== undefined) updates.examDuration = Number(updates.examDuration);
     if (updates.totalQuestions !== undefined) updates.totalQuestions = Number(updates.totalQuestions);
     if (updates.totalMarks !== undefined) updates.totalMarks = Number(updates.totalMarks);
@@ -2997,6 +3506,30 @@ export async function updateExamLevel(req, res) {
     }
 
     const updated = db.updateDoc('examLevels', existing.id, updates);
+    const parentCert = db.findOne(
+      'certifications',
+      c => c.id === updated.certificationId || (updated.certificationCode && c.code === updated.certificationCode)
+    );
+    if (parentCert && Array.isArray(parentCert.levels)) {
+      const updatedLevels = parentCert.levels.map(l =>
+        l.id === updated.id || normalizeLevelKey(l.levelName) === normalizeLevelKey(updated.levelName)
+          ? {
+              ...l,
+              id: updated.id,
+              levelName: updated.levelName,
+              examFee: Number(updated.examFee ?? l.examFee ?? 0),
+              examFeeINR: Number(updated.examFeeINR ?? updated.examFee ?? l.examFeeINR ?? 0),
+              examFeeUSD: Number(updated.examFeeUSD ?? l.examFeeUSD ?? 0),
+              examDuration: Number(updated.examDuration ?? l.examDuration ?? 90),
+              passingThreshold: Number(updated.passingPercentage ?? l.passingThreshold ?? 70),
+            }
+          : l
+      );
+      db.updateDoc('certifications', parentCert.id, { levels: updatedLevels });
+    }
+    await db.flushFirestoreWrites();
+    db.invalidateCache('examLevels');
+    db.invalidateCache('certifications');
 
     logAudit(
       req,
@@ -3013,13 +3546,23 @@ export async function updateExamLevel(req, res) {
 
 export async function deleteExamLevel(req, res) {
   try {
+    await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
     const { id } = req.params;
-    const existing = db.findOne('examLevels', l => l.id === id);
+    const existing = db.findOne('examLevels', l => l.id === id) || db.findOne('examLevels', l => l.levelId === id);
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Exam level configuration not found' });
     }
 
     db.deleteDoc('examLevels', existing.id);
+    const parentCert = db.findOne('certifications', c => c.id === existing.certificationId || c.code === existing.certificationCode);
+    if (parentCert && Array.isArray(parentCert.levels)) {
+      db.updateDoc('certifications', parentCert.id, {
+        levels: parentCert.levels.filter(l => l.id !== existing.id && normalizeLevelKey(l.levelName) !== normalizeLevelKey(existing.levelName)),
+      });
+    }
+    await db.flushFirestoreWrites();
+    db.invalidateCache('examLevels');
+    db.invalidateCache('certifications');
 
     logAudit(
       req,

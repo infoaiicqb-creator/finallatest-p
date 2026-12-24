@@ -21,6 +21,7 @@ import {
   Search,
   Menu,
   X,
+  ChevronDown,
 } from 'lucide-react';
 
 export const AdminLayout: React.FC = () => {
@@ -78,18 +79,18 @@ export const AdminLayout: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#F6F8FC] flex flex-col md:flex-row">
       {/* Mobile Backdrop Overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-40 md:hidden transition-opacity"
+          className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-40 md:hidden transition-opacity"
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
 
       {/* Mobile Header */}
-      <div className="md:hidden bg-[#10264B] text-white px-4 py-3 flex items-center justify-between sticky top-0 z-40 border-b border-slate-800 shadow-md">
+      <div className="md:hidden bg-[#071A36] text-white px-4 py-3 flex items-center justify-between sticky top-0 z-40 border-b border-slate-800 shadow-md">
         <div className="flex items-center space-x-2.5">
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -112,19 +113,19 @@ export const AdminLayout: React.FC = () => {
         </div>
       </div>
 
-      {/* Admin Left Sidebar: Slide-over drawer on mobile, sticky w-80 on desktop */}
+      {/* Admin Left Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 w-80 max-w-[85vw] z-50 bg-[#10264B] text-white flex flex-col justify-between flex-shrink-0 select-none border-r border-slate-800 shadow-2xl transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-          } md:translate-x-0 md:static md:sticky md:top-0 md:h-screen md:w-80 md:shadow-xl`}
+        className={`fixed inset-y-0 left-0 w-64 lg:w-72 max-w-[85vw] z-50 bg-[#081C3A] text-white flex flex-col justify-between flex-shrink-0 select-none border-r border-slate-800/80 shadow-2xl transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          } md:translate-x-0 md:static md:sticky md:top-0 md:h-screen md:shadow-xl`}
       >
-        {/* Top: Pinned Logo Header */}
-        <div className="p-4 border-b border-slate-700/60 flex items-center justify-between flex-shrink-0 bg-[#10264B]">
+        {/* Top: White Rounded Logo Box */}
+        <div className="p-4 flex items-center justify-between flex-shrink-0">
           <Link
             to="/"
             onClick={() => setSidebarOpen(false)}
-            className="flex items-center space-x-2 bg-white px-4 py-2.5 rounded-xl w-full justify-center shadow-md hover:opacity-95 transition-opacity"
+            className="flex items-center bg-white px-4 py-2.5 rounded-2xl w-full justify-center shadow-md hover:opacity-95 transition-opacity"
           >
-            <img src="/aicqb-logo.png" alt="AIICQB Logo" className="h-12 sm:h-14 w-auto object-contain" />
+            <img src="/aicqb-logo.png" alt="AIICQB Logo" className="h-11 sm:h-12 w-auto object-contain" />
           </Link>
           <button
             onClick={() => setSidebarOpen(false)}
@@ -135,8 +136,8 @@ export const AdminLayout: React.FC = () => {
           </button>
         </div>
 
-        {/* 13 Nav Items: Scrollable on mobile with dedicated styling */}
-        <nav className="flex-1 overflow-y-auto p-3.5 space-y-1.5 sidebar-scroll min-h-0">
+        {/* Navigation Links */}
+        <nav className="flex-1 overflow-y-auto px-3.5 py-2 space-y-1 sidebar-scroll min-h-0">
           {adminNav.map((item) => {
             const Icon = item.icon;
             const active = location.pathname === item.path;
@@ -147,72 +148,115 @@ export const AdminLayout: React.FC = () => {
                 onMouseEnter={() => prefetchAdminRoute(item.path)}
                 onFocus={() => prefetchAdminRoute(item.path)}
                 onClick={() => setSidebarOpen(false)}
-                className={`flex items-center space-x-3.5 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${active
-                  ? 'bg-[#F47716] text-white shadow-md font-bold scale-[1.01]'
-                  : 'text-slate-300 hover:bg-[#1E3A6E] hover:text-white'
+                className={`flex items-center space-x-3 px-4 py-2.5 rounded-xl text-[13.5px] font-semibold transition-all ${active
+                  ? 'bg-[#F47716] text-white shadow-[0_6px_16px_rgba(244,119,22,0.35)] font-bold'
+                  : 'text-slate-200 hover:bg-white/10 hover:text-white'
                   }`}
               >
-                <Icon className={`w-5 h-5 flex-shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
-                <span className="truncate tracking-wide text-[14px]">{item.label}</span>
+                <Icon className={`w-[18px] h-[18px] flex-shrink-0 ${active ? 'text-white' : 'text-slate-300'}`} />
+                <span className="truncate">{item.label}</span>
               </Link>
             );
           })}
         </nav>
 
-        {/* Bottom Actions: Pinned at bottom */}
-        <div className="p-4 border-t border-slate-700/60 bg-[#0d203f]/80 space-y-2 flex-shrink-0">
+        {/* Bottom Sign Out */}
+        <div className="p-4 border-t border-white/10 bg-[#05142B] flex-shrink-0">
           <button
             onClick={handleLogout}
-            className="w-full flex items-center space-x-3 px-3.5 py-2.5 text-xs text-red-300 hover:text-red-100 rounded-xl hover:bg-red-900/40 transition-colors font-semibold cursor-pointer"
+            className="w-full flex items-center space-x-3 px-4 py-2.5 text-sm text-slate-200 hover:text-white rounded-xl hover:bg-white/10 transition-colors font-semibold cursor-pointer"
           >
-            <LogOut className="w-4 h-4 text-red-400" />
+            <LogOut className="w-4 h-4 text-slate-300" />
             <span>Sign Out</span>
           </button>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Admin Topbar */}
-        <header className="bg-white border-b border-gray-200 h-14 sm:h-16 flex items-center justify-between px-3 sm:px-6 lg:px-8 sticky top-0 z-20 shadow-xs">
-          <div className="flex items-center space-x-2 sm:space-x-4 flex-1 max-w-lg">
-            <span className="hidden sm:inline-block text-xs font-bold uppercase tracking-wider text-white bg-[#10264B] px-3 py-1 rounded-md">
+      <div className="flex-1 flex flex-col min-w-0 relative overflow-x-hidden">
+        {/* Clean White Top Header matching Mockups */}
+        <header className="bg-white border-b border-slate-200/90 px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 sticky top-0 z-20">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-black text-[#0A1D37] leading-tight truncate">
               Super Admin Portal
-            </span>
-            <div className="relative w-full max-w-[160px] sm:max-w-xs">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="Search..."
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-md focus:outline-none focus:ring-1 focus:ring-[#F47716]"
-              />
-            </div>
+            </h2>
+            <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">
+              Certification, Exam &amp; Candidate Management
+            </p>
           </div>
 
-          <div className="flex items-center space-x-2 sm:space-x-4">
-            <div className="relative cursor-pointer p-1.5 text-gray-500 hover:text-[#10264B]">
-              <Bell className="w-5 h-5" />
-              <span className="absolute top-1 right-1 w-2 h-2 bg-[#F47716] rounded-full ring-2 ring-white"></span>
+          <div className="flex items-center space-x-3 sm:space-x-5">
+            {/* Search Input */}
+            <div className="relative hidden md:block w-56 lg:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search anything..."
+                className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] text-slate-700"
+              />
             </div>
 
-            <div className="flex items-center space-x-2 sm:space-x-3 pl-2 sm:pl-3 border-l border-gray-200">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#F47716] text-white flex items-center justify-center font-bold text-xs shadow-sm">
+            {/* Notification Bell */}
+            <button
+              type="button"
+              onClick={() => navigate('/admin/verification')}
+              className="relative p-2 text-slate-600 hover:text-[#0A1D37] hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              title="Notifications & Verification Traffic"
+            >
+              <Bell className="w-5 h-5" />
+              <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-[#F47716] rounded-full ring-2 ring-white" />
+            </button>
+
+            {/* Profile Badge */}
+            <div className="flex items-center space-x-2.5 pl-1 sm:pl-2">
+              <div className="w-9 h-9 rounded-full bg-[#F47716] text-white flex items-center justify-center font-black text-xs shadow-sm">
                 SA
               </div>
               <div className="hidden sm:block text-left">
-                <p className="text-xs font-bold text-[#10264B] leading-none">{user?.fullName || 'Super Admin'}</p>
-                <p className="text-[11px] text-[#F47716] font-semibold leading-none mt-1">AIICQB Super Admin</p>
+                <p className="text-xs font-extrabold text-[#0A1D37] leading-tight">
+                  {user?.fullName || 'Super Admin'}
+                </p>
+                <p className="text-[11px] text-slate-500 font-medium leading-tight">
+                  Super Administrator
+                </p>
               </div>
+              <ChevronDown className="w-4 h-4 text-slate-400 hidden sm:block" />
             </div>
           </div>
         </header>
 
         {/* Admin Page Content */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8">
+        <main className="flex-1 p-4 sm:p-6 lg:px-8 lg:pt-6 lg:pb-14 relative z-10">
           <Suspense fallback={<div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse" />}>
             <Outlet />
           </Suspense>
         </main>
+
+        {/* Bottom Decorative Orange Curved Wave Footer Accent */}
+        <div className="w-full overflow-hidden pointer-events-none select-none mt-auto">
+          <svg
+            viewBox="0 0 1440 56"
+            preserveAspectRatio="none"
+            className="w-full h-10 sm:h-12 block"
+          >
+            <defs>
+              <linearGradient id="adminWaveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#F47716" />
+                <stop offset="50%" stopColor="#FB923C" />
+                <stop offset="100%" stopColor="#F47716" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0,22 C300,56 600,4 980,30 C1230,48 1360,20 1440,10 L1440,56 L0,56 Z"
+              fill="#FED7AA"
+              opacity="0.7"
+            />
+            <path
+              d="M0,34 C360,6 690,54 1080,22 C1260,8 1370,18 1440,28 L1440,56 L0,56 Z"
+              fill="url(#adminWaveGrad)"
+            />
+          </svg>
+        </div>
       </div>
     </div>
   );

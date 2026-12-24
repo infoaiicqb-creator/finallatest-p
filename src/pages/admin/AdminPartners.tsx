@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import {
@@ -274,7 +274,7 @@ export const AdminPartners: React.FC = () => {
           <button
             onClick={fetchPartners}
             disabled={loading}
-            className="p-2.5 bg-white border border-gray-300 hover:border-[#10264B] text-gray-600 rounded-xl hover:text-[#10264B] transition-all cursor-pointer shadow-xs"
+            className="p-2.5 bg-white border border-gray-300 hover:border-[#10264B] text-gray-600 rounded-xl hover:text-[#10264B] transition-all cursor-pointer shadow-sm"
             title="Refresh Partners"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -292,7 +292,7 @@ export const AdminPartners: React.FC = () => {
 
       {/* 4 Overview Statistics Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-[#10264B] flex items-center justify-center flex-shrink-0">
             <Building2 className="w-6 h-6" />
           </div>
@@ -306,7 +306,7 @@ export const AdminPartners: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
             <CheckCircle2 className="w-6 h-6" />
           </div>
@@ -320,7 +320,7 @@ export const AdminPartners: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
             <Clock className="w-6 h-6" />
           </div>
@@ -334,7 +334,7 @@ export const AdminPartners: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-orange-50 text-[#F47716] flex items-center justify-center flex-shrink-0">
             <BookOpen className="w-6 h-6" />
           </div>
@@ -418,7 +418,7 @@ export const AdminPartners: React.FC = () => {
             </p>
             <button
               onClick={openAddModal}
-              className="inline-flex items-center space-x-1.5 px-4 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
+              className="inline-flex items-center space-x-1.5 px-4 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
             >
               <Plus className="w-4 h-4" />
               <span>Add Partner Now</span>
@@ -550,7 +550,7 @@ export const AdminPartners: React.FC = () => {
       {/* ADD / EDIT TRAINING PARTNER MODAL DIALOG                 */}
       {/* ======================================================== */}
       {isAddEditOpen && (
-        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden transform animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="bg-[#10264B] px-6 py-5 text-white flex items-center justify-between border-b border-slate-800">
@@ -750,7 +750,7 @@ export const AdminPartners: React.FC = () => {
       {/* VIEW DETAILS MODAL                                      */}
       {/* ======================================================== */}
       {viewingPartner && (
-        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden transform animate-in zoom-in-95 duration-150">
             {/* Header */}
             <div className="bg-[#10264B] p-6 text-white flex items-center justify-between border-b border-slate-800">
@@ -865,7 +865,7 @@ export const AdminPartners: React.FC = () => {
                     setViewingPartner(null);
                     openEditModal(toEdit);
                   }}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs transition-colors flex items-center space-x-1.5"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-sm transition-colors flex items-center space-x-1.5"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>Edit Partner</span>

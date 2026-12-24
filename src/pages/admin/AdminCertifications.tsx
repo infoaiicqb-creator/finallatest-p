@@ -20,6 +20,8 @@ import {
   Settings,
   Bookmark,
   Save,
+  Clock,
+  Copy,
 } from 'lucide-react';
 
 export interface CertificationLevelRow {
@@ -353,10 +355,15 @@ export const AdminCertifications: React.FC = () => {
 
       const res = await api.toggleCertificationStatus(id);
       if (res.success && res.certification) {
-        setCertifications((prev) =>
-          prev.map((c) => (c.id === id || c.code === id ? res.certification : c))
-        );
+        setCertifications((prev) => {
+          const next = prev.map((c) => (c.id === id || c.code === id ? res.certification : c));
+          try {
+            localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
+          } catch (_) { }
+          return next;
+        });
         window.dispatchEvent(new CustomEvent('aicqb_certifications_updated', { detail: res.certification }));
+        await loadCertifications();
       }
     } catch (err: any) {
       showFeedback(err.message || 'Failed to toggle status', 'error');
@@ -383,8 +390,8 @@ export const AdminCertifications: React.FC = () => {
       const res = await api.deleteCertification(id);
       if (!res.success) {
         showFeedback(res.message || 'Failed to delete certification', 'error');
-        loadCertifications();
       }
+      await loadCertifications();
     } catch (err: any) {
       showFeedback(err.message || 'Failed to delete certification', 'error');
       loadCertifications();
@@ -455,16 +462,21 @@ export const AdminCertifications: React.FC = () => {
 
     if (Array.isArray(cert.levels) && cert.levels.length > 0) {
       setModalLevels(
-        cert.levels.map((lvl, idx) => ({
-          id: lvl.id,
-          levelName: lvl.levelName || 'Professional Level',
-          levelCode: lvl.levelCode || `${prefix}-L${idx + 1}`,
-          examFeeINR: lvl.examFeeINR || lvl.examFee || 9999,
-          examFeeUSD:
-            lvl.examFeeUSD || Math.round(((lvl.examFeeINR || lvl.examFee || 9999) / 85) * 100) / 100,
-          examDuration: lvl.examDuration || 90,
-          passingThreshold: lvl.passingThreshold || 70,
-        }))
+        cert.levels.map((lvl, idx) => {
+          const inrFee = Number(lvl.examFeeINR ?? lvl.examFee ?? 0);
+          const usdFee = lvl.examFeeUSD !== undefined && lvl.examFeeUSD !== null && String(lvl.examFeeUSD) !== ''
+            ? Number(lvl.examFeeUSD)
+            : Math.round((inrFee / (exchangeRate || 85)) * 100) / 100;
+          return {
+            id: lvl.id,
+            levelName: lvl.levelName || 'Professional Level',
+            levelCode: lvl.levelCode || `${prefix}-L${idx + 1}`,
+            examFeeINR: inrFee,
+            examFeeUSD: usdFee,
+            examDuration: Number(lvl.examDuration ?? 90),
+            passingThreshold: Number(lvl.passingThreshold ?? (lvl as any).passingPercentage ?? 70),
+          };
+        })
       );
     } else {
       setModalLevels([
@@ -524,15 +536,21 @@ export const AdminCertifications: React.FC = () => {
     try {
       setSubmitting(true);
 
-      const parsedLevels = modalLevels.map((lvl) => ({
-        ...lvl,
-        examFeeINR: Number(lvl.examFeeINR) || 0,
-        examFeeUSD:
-          Number(lvl.examFeeUSD) ||
-          Math.round(((Number(lvl.examFeeINR) || 0) / (exchangeRate || 85)) * 100) / 100,
-        examDuration: Number(lvl.examDuration) || 90,
-        passingThreshold: Number(lvl.passingThreshold) || 70,
-      }));
+      const parsedLevels = modalLevels.map((lvl) => {
+        const inr = Number(lvl.examFeeINR ?? 0) || 0;
+        const usd =
+          lvl.examFeeUSD !== undefined && lvl.examFeeUSD !== ''
+            ? Number(lvl.examFeeUSD)
+            : Math.round((inr / (exchangeRate || 85)) * 100) / 100;
+        return {
+          ...lvl,
+          examFee: inr,
+          examFeeINR: inr,
+          examFeeUSD: usd,
+          examDuration: Number(lvl.examDuration) || 90,
+          passingThreshold: Number(lvl.passingThreshold) || 70,
+        };
+      });
 
       const primaryLevel = parsedLevels[1] || parsedLevels[0];
 
@@ -583,13 +601,18 @@ export const AdminCertifications: React.FC = () => {
 
       const res = await api.createCertification(payload);
       if (res.success && res.certification) {
-        setCertifications((prev) =>
-          prev.map((c) => (c.id === tempId ? res.certification : c))
-        );
+        setCertifications((prev) => {
+          const next = prev.map((c) => (c.id === tempId ? res.certification : c));
+          try {
+            localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
+          } catch (_) { }
+          return next;
+        });
         window.dispatchEvent(new CustomEvent('aicqb_certifications_updated', { detail: res.certification }));
+        await loadCertifications();
       } else {
         showFeedback(res.message || 'Failed to create certification', 'error');
-        loadCertifications();
+        await loadCertifications();
       }
     } catch (err: any) {
       showFeedback(err.message || 'Failed to create certification', 'error');
@@ -607,15 +630,21 @@ export const AdminCertifications: React.FC = () => {
     try {
       setSubmitting(true);
 
-      const parsedLevels = modalLevels.map((lvl) => ({
-        ...lvl,
-        examFeeINR: Number(lvl.examFeeINR) || 0,
-        examFeeUSD:
-          Number(lvl.examFeeUSD) ||
-          Math.round(((Number(lvl.examFeeINR) || 0) / (exchangeRate || 85)) * 100) / 100,
-        examDuration: Number(lvl.examDuration) || 90,
-        passingThreshold: Number(lvl.passingThreshold) || 70,
-      }));
+      const parsedLevels = modalLevels.map((lvl) => {
+        const inr = Number(lvl.examFeeINR ?? 0) || 0;
+        const usd =
+          lvl.examFeeUSD !== undefined && lvl.examFeeUSD !== ''
+            ? Number(lvl.examFeeUSD)
+            : Math.round((inr / (exchangeRate || 85)) * 100) / 100;
+        return {
+          ...lvl,
+          examFee: inr,
+          examFeeINR: inr,
+          examFeeUSD: usd,
+          examDuration: Number(lvl.examDuration) || 90,
+          passingThreshold: Number(lvl.passingThreshold) || 70,
+        };
+      });
 
       const primaryLevel = parsedLevels[1] || parsedLevels[0];
 
@@ -672,13 +701,18 @@ export const AdminCertifications: React.FC = () => {
 
       const res = await api.updateCertification(targetId, payload);
       if (res.success && res.certification) {
-        setCertifications((prev) =>
-          prev.map((c) => (c.id === targetId || c.code === targetCode ? res.certification : c))
-        );
+        setCertifications((prev) => {
+          const next = prev.map((c) => (c.id === targetId || c.code === targetCode ? res.certification : c));
+          try {
+            localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
+          } catch (_) { }
+          return next;
+        });
         window.dispatchEvent(new CustomEvent('aicqb_certifications_updated', { detail: res.certification }));
+        await loadCertifications();
       } else {
         showFeedback(res.message || 'Failed to update certification', 'error');
-        loadCertifications();
+        await loadCertifications();
       }
     } catch (err: any) {
       showFeedback(err.message || 'Failed to update certification', 'error');
@@ -715,11 +749,9 @@ export const AdminCertifications: React.FC = () => {
       {/* Header Section */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center space-x-2">
-            <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">Certification Management</h1>
-          </div>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Create and manage certification programs, active statuses, levels and examination pricing.
+          <h1 className="text-xl sm:text-2xl font-black text-[#0A1D37]">Certifications</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Create and manage AIICQB certifications, levels, exam fees and exam configuration.
           </p>
         </div>
         <div className="flex items-center space-x-2.5">
@@ -728,52 +760,77 @@ export const AdminCertifications: React.FC = () => {
             className="px-4 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Certification</span>
+            <span>Add New Certification</span>
           </button>
         </div>
       </div>
 
-      {/* Dynamic Dashboard Statistics (matching Image 2) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex items-center space-x-3.5">
-          <div className="w-10 h-10 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
-            <Award className="w-5 h-5" />
+      {/* 4 Pastel Dashboard Statistics Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#FFF3E6] to-[#FFECD9] border border-[#FDE2C8] flex items-center space-x-3.5">
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#F47716] border border-[#FDE2C8] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Layers className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs font-semibold text-gray-500">Total Certifications</div>
-            <div className="text-xl font-black text-[#10264B]">{stats.total || certifications.length}</div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Total Certifications</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">
+              {stats.total || certifications.length}
+            </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex items-center space-x-3.5">
-          <div className="w-10 h-10 rounded-lg bg-green-50 text-green-600 flex items-center justify-center font-bold">
-            <CheckCircle2 className="w-5 h-5" />
+        <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#EAF4FF] to-[#E0EEFF] border border-[#D4E7FC] flex items-center space-x-3.5">
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#2563EB] border border-[#D4E7FC] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Award className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs font-semibold text-gray-500">Active Certifications</div>
-            <div className="text-xl font-black text-green-700">{stats.active}</div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Active Certifications</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{stats.active}</div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex items-center space-x-3.5">
-          <div className="w-10 h-10 rounded-lg bg-gray-100 text-gray-600 flex items-center justify-center font-bold">
-            <Power className="w-5 h-5" />
+        <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#EAFBF0] to-[#DFF7E8] border border-[#CEF2DB] flex items-center space-x-3.5">
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#16A34A] border border-[#CEF2DB] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Clock className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xs font-semibold text-gray-500">Inactive Certifications</div>
-            <div className="text-xl font-black text-gray-700">{stats.inactive}</div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Draft Certifications</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">
+              {certifications.filter((c: any) => String(c.status || '').toLowerCase() === 'draft').length}
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#F3EEFF] to-[#ECE4FF] border border-[#E4DAFC] flex items-center space-x-3.5">
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#7C3AED] border border-[#E4DAFC] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Power className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Inactive Certifications</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{stats.inactive}</div>
           </div>
         </div>
       </div>
 
-      {/* CERTIFICATIONS MAIN TABLE & FILTERS (matching Image 2) */}
+      {/* CERTIFICATIONS MAIN TABLE & FILTERS */}
       <div className="space-y-4">
-        {/* Dynamic Filter Bar */}
-        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex flex-col md:flex-row gap-3">
+        {/* Clean Filter Bar */}
+        <div className="flex flex-col md:flex-row gap-3">
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            className="px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold cursor-pointer shadow-sm"
+          >
+            <option value="All">All Status</option>
+            <option value="Active">Active Only</option>
+            <option value="Draft">Draft Only</option>
+            <option value="Inactive">Inactive Only</option>
+          </select>
+
           <select
             value={selectedDomain}
             onChange={(e) => setSelectedDomain(e.target.value)}
-            className="px-3 py-2 text-xs bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-semibold cursor-pointer"
+            className="px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold cursor-pointer shadow-sm"
           >
             <option value="All">All Domains</option>
             {domains.map((d) => (
@@ -786,22 +843,12 @@ export const AdminCertifications: React.FC = () => {
           <select
             value={selectedLevel}
             onChange={(e) => setSelectedLevel(e.target.value)}
-            className="px-3 py-2 text-xs bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-semibold cursor-pointer"
+            className="px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold cursor-pointer shadow-sm"
           >
             <option value="All">All Levels</option>
             <option value="Foundation Level">Foundation Level</option>
             <option value="Professional Level">Professional Level</option>
             <option value="Expert Level">Expert Level</option>
-          </select>
-
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="px-3 py-2 text-xs bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-semibold cursor-pointer"
-          >
-            <option value="All">Status: All</option>
-            <option value="Active">Active Only</option>
-            <option value="Inactive">Inactive Only</option>
           </select>
 
           <select
@@ -811,7 +858,7 @@ export const AdminCertifications: React.FC = () => {
               setSortBy(sb as any);
               setSortOrder(so as any);
             }}
-            className="px-3 py-2 text-xs bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-semibold cursor-pointer"
+            className="px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold cursor-pointer shadow-sm"
           >
             <option value="createdAt_desc">Sort: Newest First</option>
             <option value="createdAt_asc">Sort: Oldest First</option>
@@ -821,50 +868,48 @@ export const AdminCertifications: React.FC = () => {
           </select>
 
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-2.5" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by code, title, domain, or level..."
-              className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716]"
+              placeholder="Search by certification name, code, or domain..."
+              className="w-full pl-9 pr-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] shadow-sm"
             />
           </div>
         </div>
 
-        {/* Table (matching Image 2) */}
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        {/* Table */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-gray-700 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200">
+              <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
                 <tr>
-                  <th className="py-3.5 px-4 text-center">#</th>
-                  <th className="py-3.5 px-6">Certification Code</th>
-                  <th className="py-3.5 px-6">Certification Name</th>
-                  <th className="py-3.5 px-6">Domain</th>
-                  {/* Highlighted LEVELS & EXAM FEES Column */}
-                  <th className="py-3.5 px-6 text-center bg-orange-50/70 border-x-2 border-[#F47716]/40">
-                    <span className="text-[#10264B] font-black">LEVELS & EXAM FEES</span>
-                  </th>
-                  <th className="py-3.5 px-6 text-center">Status</th>
-                  <th className="py-3.5 px-6">Created Date</th>
-                  <th className="py-3.5 px-6 text-right">Actions</th>
+                  <th className="py-3.5 px-4 text-center w-10">#</th>
+                  <th className="py-3.5 px-4">Certification Code</th>
+                  <th className="py-3.5 px-4">Certification Name</th>
+                  <th className="py-3.5 px-4">Domain</th>
+                  <th className="py-3.5 px-4">Levels</th>
+                  <th className="py-3.5 px-4">Exam Fee (INR / USD)</th>
+                  <th className="py-3.5 px-4 text-center">Status</th>
+                  <th className="py-3.5 px-4">Created Date</th>
+                  <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {loading && certifications.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-gray-400">
+                    <td colSpan={9} className="py-12 text-center text-gray-400">
                       <Loader2 className="w-8 h-8 mx-auto animate-spin text-[#F47716] mb-2" />
                       <p className="font-semibold text-sm">Loading Certification Programs...</p>
                     </td>
                   </tr>
                 ) : certifications.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-gray-400">
+                    <td colSpan={9} className="py-12 text-center text-gray-400">
                       <Award className="w-8 h-8 mx-auto text-gray-300 mb-2" />
                       <p className="font-semibold text-sm">No Certification Programs Found</p>
-                      <p className="text-[11px] mt-0.5">Click "Add Certification" to publish a new program.</p>
+                      <p className="text-[11px] mt-0.5">Click "Add New Certification" to publish a new program.</p>
                     </td>
                   </tr>
                 ) : (
@@ -885,108 +930,132 @@ export const AdminCertifications: React.FC = () => {
                       return (
                         <tr key={cert.id} className="hover:bg-slate-50/80 transition-colors">
                           {/* # */}
-                          <td className="py-4 px-4 font-bold text-gray-600 text-center">
+                          <td className="py-4 px-4 font-bold text-slate-600 text-center">
                             {(currentPage - 1) * pageSize + index + 1}
                           </td>
 
                           {/* CERTIFICATION CODE */}
-                          <td className="py-4 px-6 font-mono font-bold text-[#F47716] whitespace-nowrap">
-                            {cert.code}
+                          <td className="py-4 px-4 whitespace-nowrap">
+                            <span className="inline-block px-3 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[11px]">
+                              {cert.code}
+                            </span>
                           </td>
 
                           {/* CERTIFICATION NAME */}
-                          <td className="py-4 px-6 font-bold text-[#10264B] max-w-xs">
+                          <td className="py-4 px-4 font-bold text-[#0A1F3D] max-w-xs text-[12.5px]">
                             {cert.name}
                           </td>
 
                           {/* DOMAIN */}
-                          <td className="py-4 px-6 text-gray-700 font-medium">
-                            {cert.domain}
+                          <td className="py-4 px-4">
+                            <span className="inline-flex items-center px-3 py-1 rounded-lg bg-[#F8FAFC] border border-slate-200 text-slate-700 font-semibold text-[11px]">
+                              {cert.domain}
+                            </span>
                           </td>
 
-                          {/* LEVELS & EXAM FEES (Highlighted in Image 2) */}
-                          <td className="py-3 px-5 bg-orange-50/30 border-x-2 border-[#F47716]/30">
-                            <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs min-w-[280px]">
-                              <table className="w-full text-left text-[11px]">
-                                <thead className="bg-slate-100/90 text-slate-700 font-bold border-b border-slate-200">
-                                  <tr>
-                                    <th className="py-1.5 px-3">Level</th>
-                                    <th className="py-1.5 px-3">Exam Fee (INR)</th>
-                                    <th className="py-1.5 px-3">Exam Fee (USD)</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {certLevels.map((lvl: any, lIdx: number) => {
-                                    const lvlName = lvl.levelName || '';
-                                    return (
-                                      <tr key={lIdx} className="hover:bg-slate-50/60">
-                                        <td className="py-1.5 px-3">
-                                          <span
-                                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${getLevelPillStyle(
-                                              lvlName
-                                            )}`}
-                                          >
-                                            {lvlName}
-                                          </span>
-                                        </td>
-                                        <td className="py-1.5 px-3 font-bold text-slate-800 whitespace-nowrap">
-                                          ₹{Number(lvl.examFeeINR || lvl.examFee || 0).toLocaleString('en-IN')}
-                                        </td>
-                                        <td className="py-1.5 px-3 font-semibold text-slate-600 whitespace-nowrap">
-                                          ${Number(
-                                            lvl.examFeeUSD || ((lvl.examFeeINR || lvl.examFee || 0) / 85)
-                                          ).toFixed(2).replace(/\.00$/, '')}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
+                          {/* LEVELS */}
+                          <td className="py-3 px-4">
+                            <div className="space-y-1.5">
+                              {certLevels.map((lvl: any, lIdx: number) => {
+                                const ln = String(lvl.levelName || '').toLowerCase();
+                                const ringCol = ln.includes('expert')
+                                  ? 'border-[#9333EA]'
+                                  : ln.includes('professional')
+                                    ? 'border-[#2563EB]'
+                                    : 'border-[#16A34A]';
+                                const badgeCol = ln.includes('expert')
+                                  ? 'bg-[#F3E8FF] text-[#6B21A8] border-[#E9D5FF]'
+                                  : ln.includes('professional')
+                                    ? 'bg-[#DBEAFE] text-[#1D4ED8] border-[#BFDBFE]'
+                                    : 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]';
+                                return (
+                                  <div key={lIdx}>
+                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${badgeCol}`}>
+                                      <span className={`w-2 h-2 rounded-full border-2 ${ringCol}`} />
+                                      <span>{(lvl.levelName || '').replace(' Level', '')}</span>
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+
+                          {/* EXAM FEE (INR / USD) */}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="space-y-1.5 text-[11px] font-bold text-[#0A1D37] font-mono">
+                              {certLevels.map((lvl: any, lIdx: number) => {
+                                const inr = Number(lvl.examFeeINR ?? lvl.examFee ?? 0);
+                                const usd = Number(lvl.examFeeUSD ?? (inr / 85));
+                                return (
+                                  <div key={lIdx}>
+                                    â‚¹{inr.toLocaleString('en-IN')} / ${usd.toFixed(2).replace(/\.00$/, '')}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </td>
 
                           {/* STATUS */}
-                          <td className="py-4 px-6 text-center whitespace-nowrap">
+                          <td className="py-4 px-4 text-center whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => handleToggleStatus(cert.id)}
-                              className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer shadow-2xs ${cert.status === 'Active'
-                                ? 'bg-[#DCFCE7] text-[#15803D] border border-green-300 hover:bg-green-100'
-                                : 'bg-gray-100 text-gray-600 border border-gray-300 hover:bg-gray-200'
-                                }`}
+                              className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                                cert.status === 'Active'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                                  : String(cert.status || '').toLowerCase() === 'draft'
+                                    ? 'bg-orange-50 text-amber-700 border border-orange-200'
+                                    : 'bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200'
+                              }`}
                               title={`Click to change status to ${cert.status === 'Active' ? 'Inactive' : 'Active'}`}
                             >
-                              <span
-                                className={`w-2 h-2 rounded-full ${cert.status === 'Active' ? 'bg-green-500 animate-pulse' : 'bg-gray-400'
-                                  }`}
-                              />
-                              <span>{cert.status === 'Active' ? 'Active' : 'Inactive'}</span>
+                              <CheckCircle2 className={`w-3 h-3 ${cert.status === 'Active' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                              <span>{cert.status || 'Inactive'}</span>
                             </button>
                           </td>
 
                           {/* CREATED DATE */}
-                          <td className="py-4 px-6 text-gray-600 font-medium text-[11px] whitespace-nowrap">
-                            {cert.createdAt ? new Date(cert.createdAt).toLocaleDateString('en-GB') : '—'}
+                          <td className="py-4 px-4 text-slate-600 font-medium text-[11.5px] whitespace-nowrap">
+                            {cert.createdAt
+                              ? new Date(cert.createdAt).toLocaleDateString('en-GB', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                })
+                              : 'â€”'}
                           </td>
 
                           {/* ACTIONS */}
-                          <td className="py-4 px-6 text-right space-x-2 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(cert)}
-                              className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 border border-blue-200 transition-colors cursor-pointer"
-                              title="Edit Certification"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCertification(cert.id, cert.code)}
-                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
-                              title="Delete Certification"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                          <td className="py-4 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(cert)}
+                                className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                title="Edit Certification"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(cert.code || '');
+                                  showFeedback(`Copied certification code ${cert.code}`);
+                                }}
+                                className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                title="Copy Code"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCertification(cert.id, cert.code)}
+                                className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                title="Delete Certification"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1012,7 +1081,7 @@ export const AdminCertifications: React.FC = () => {
 
       {/* CREATE NEW CERTIFICATION PROGRAM MODAL (matching Image 1) */}
       {(showAddModal || editingCert) && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-4xl w-full p-6 sm:p-7 space-y-5 shadow-2xl border border-gray-200 max-h-[94vh] overflow-y-auto">
             {/* Modal Header (matching Image 1) */}
             <div className="border-b border-gray-200 pb-4">
@@ -1023,7 +1092,7 @@ export const AdminCertifications: React.FC = () => {
                     <Award className="w-4 h-4 text-white" />
                   </div>
                   <span className="font-black text-xl tracking-tight text-[#10264B]">
-                    AIICQB<sup className="text-[10px]">®</sup>
+                    AIICQB<sup className="text-[10px]">Â®</sup>
                   </span>
                   <span className="text-gray-300">|</span>
                   <span className="text-[10.5px] font-bold text-[#10264B] leading-tight">
@@ -1138,9 +1207,9 @@ export const AdminCertifications: React.FC = () => {
                       className={`w-full p-2.5 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47716] font-bold text-xs cursor-pointer ${status === 'Active' ? 'text-green-700' : 'text-gray-700'
                         }`}
                     >
-                      <option value="Active">● Active (Published)</option>
-                      <option value="Inactive">● Inactive</option>
-                      <option value="Draft">● Draft</option>
+                      <option value="Active">â— Active (Published)</option>
+                      <option value="Inactive">â— Inactive</option>
+                      <option value="Draft">â— Draft</option>
                     </select>
                   </div>
                 </div>
@@ -1160,7 +1229,7 @@ export const AdminCertifications: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleAddLevelRow}
-                    className="px-3 py-1.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-lg shadow-2xs transition-all flex items-center space-x-1 cursor-pointer"
+                    className="px-3 py-1.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-lg shadow-sm transition-all flex items-center space-x-1 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Level</span>
@@ -1168,7 +1237,7 @@ export const AdminCertifications: React.FC = () => {
                 </div>
 
                 {/* Interactive Dynamic Levels Table */}
-                <div className="border border-orange-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+                <div className="border border-orange-200 rounded-xl overflow-hidden bg-white shadow-sm">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-gray-700 font-bold border-b border-gray-200 text-[11px]">
                       <tr>
@@ -1243,7 +1312,7 @@ export const AdminCertifications: React.FC = () => {
                           {/* Exam Fee (INR) */}
                           <td className="py-2.5 px-3">
                             <div className="relative">
-                              <span className="absolute left-2.5 top-2 font-bold text-gray-500">₹</span>
+                              <span className="absolute left-2.5 top-2 font-bold text-gray-500">â‚¹</span>
                               <input
                                 type="number"
                                 required

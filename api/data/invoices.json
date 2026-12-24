@@ -90,6 +90,36 @@
     "enrollment_id": "ENR-AIICQB-2026-100006"
   },
   {
+    "id": "INV-AICQB-2026-1010",
+    "date": "2026-12-23T09:31:54.461Z",
+    "country": "India",
+    "amount": 1,
+    "certification_name": "AIICQB-Playwright Automation Testing",
+    "certificationLevel": "Expert Level",
+    "created_at": "2026-12-23T09:31:54.461Z",
+    "candidateUid": "wX8CYqMU4AOSa0Yozaeqsys6dn73",
+    "enrollment_id": "ENR-AIICQB-2026-100009",
+    "candidate_id": "AIICQB-1012957",
+    "candidateEmail": "radhajadhav@gmail.com",
+    "candidateName": "Radha Jadhav",
+    "certification_level": "Expert Level",
+    "paymentId": "pay_1798018278123_ni6wci",
+    "payment_id": "pay_1798018278123_ni6wci",
+    "invoice_id": "INV-AICQB-2026-1010",
+    "currency": "INR",
+    "invoiceId": "INV-AICQB-2026-1010",
+    "candidate_name": "Radha Jadhav",
+    "candidateId": "AIICQB-1012957",
+    "candidate_email": "radhajadhav@gmail.com",
+    "items": [
+      {
+        "description": "AIICQB Professional Certification: AIICQB-Playwright Automation Testing (Expert Level)",
+        "amount": 1
+      }
+    ],
+    "status": "Paid"
+  },
+  {
     "id": "INV-AICQB-2026-1011",
     "country": "India",
     "amount": 1,

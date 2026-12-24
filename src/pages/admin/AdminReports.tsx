@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import {
   BarChart3,
@@ -153,7 +153,7 @@ export const AdminReports: React.FC = () => {
           <button
             onClick={handleExportCSV}
             disabled={loading || !data}
-            className="px-4 py-2 bg-white hover:bg-slate-50 text-[#10264B] border border-slate-200 text-xs font-bold rounded-xl shadow-xs transition-all flex items-center space-x-2 cursor-pointer disabled:opacity-50"
+            className="px-4 py-2 bg-white hover:bg-slate-50 text-[#10264B] border border-slate-200 text-xs font-bold rounded-xl shadow-sm transition-all flex items-center space-x-2 cursor-pointer disabled:opacity-50"
           >
             <Download className="w-4 h-4 text-[#F47716]" />
             <span>Export Report (CSV)</span>
@@ -162,7 +162,7 @@ export const AdminReports: React.FC = () => {
           <button
             onClick={() => loadReportsData(true)}
             disabled={loading || refreshing}
-            className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-xs"
+            className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-sm"
             title="Refresh Live Analytics"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#F47716]' : ''}`} />
@@ -177,7 +177,7 @@ export const AdminReports: React.FC = () => {
           return (
             <div
               key={i}
-              className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs flex items-center space-x-4 hover:border-slate-300 transition-all"
+              className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm flex items-center space-x-4 hover:border-slate-300 transition-all"
             >
               <div className={`w-12 h-12 rounded-2xl ${m.bgColor} border ${m.borderColor} flex items-center justify-center flex-shrink-0`}>
                 <Icon className={`w-6 h-6 ${m.color}`} />
@@ -196,7 +196,7 @@ export const AdminReports: React.FC = () => {
       {/* Middle Row Charts matching Image 5 #11 (100% Dynamic) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Chart: Exam Performance (Last 6 Months) */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4">
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
             <div>
               <h3 className="font-black text-sm text-[#10264B]">Exam Performance (Last 6 Months)</h3>
@@ -263,7 +263,7 @@ export const AdminReports: React.FC = () => {
         </div>
 
         {/* Right Chart: Top Domains Enrollment (100% Dynamic) */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4">
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between border-b border-gray-100 pb-3">
             <div>
               <h3 className="font-black text-sm text-[#10264B]">Top Domains Enrollment</h3>
@@ -310,7 +310,7 @@ export const AdminReports: React.FC = () => {
       {/* Bottom Row: ISO/IEC Quality Standard & Remediation Compliance Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
         {/* 1. ISO Standard Pass Metric */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-2">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
               Honors Standard Pass Rate
@@ -326,12 +326,12 @@ export const AdminReports: React.FC = () => {
             </span>
           </div>
           <p className="text-[11px] text-slate-500 leading-snug">
-            Achieving ≥ 70% threshold in proctored examinations qualifying for official AIICQB credentials.
+            Achieving â‰¥ 70% threshold in proctored examinations qualifying for official AIICQB credentials.
           </p>
         </div>
 
         {/* 2. Retake & Remediation Rate */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-2">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
               Remediation / Retake Rate
@@ -352,7 +352,7 @@ export const AdminReports: React.FC = () => {
         </div>
 
         {/* 3. System Health & Verification Integrity */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-2">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
               Compliance Standard

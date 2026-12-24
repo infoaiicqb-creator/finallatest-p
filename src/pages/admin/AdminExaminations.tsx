@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
+import { downloadQuestionsPdf } from '../../utils/generateQuestionsPdf';
 import {
   CalendarCheck,
   Plus,
@@ -60,7 +61,8 @@ const getLevelBadgeClass = (lvl?: string) => {
 };
 
 const generateSampleJson = (certCode: string, level: string) => {
-  const points = level.includes('Expert') ? 15 : level.includes('Professional') ? 10 : 5;
+  const isJavaDev = (certCode || '').toUpperCase().includes('JD');
+  const points = isJavaDev ? 2 : level.includes('Expert') ? 15 : level.includes('Professional') ? 10 : 5;
   const difficulty = level.includes('Expert') ? 'Hard' : level.includes('Professional') ? 'Intermediate' : 'Easy';
   return JSON.stringify(
     [
@@ -141,8 +143,11 @@ export const AdminExaminations: React.FC = () => {
   // Search & Filter States
   const [examSearch, setExamSearch] = useState('');
   const [examStatusFilter, setExamStatusFilter] = useState('All');
+  const [examCertFilter, setExamCertFilter] = useState('All');
+  const [examLevelFilter, setExamLevelFilter] = useState('All');
   const [examPage, setExamPage] = useState(1);
   const [examPageSize, setExamPageSize] = useState(10);
+  const [totalCandidatesCount, setTotalCandidatesCount] = useState<number>(0);
 
   const [questionSearch, setQuestionSearch] = useState('');
   const [questionCertFilter, setQuestionCertFilter] = useState('All');
@@ -263,7 +268,7 @@ export const AdminExaminations: React.FC = () => {
   const loadAllData = async () => {
     try {
       if (exams.length === 0 && questions.length === 0) setLoading(true);
-      const [examsRes, questionsRes, monitoringRes, resultsRes, certsRes, levelsRes, regsRes] = await Promise.all([
+      const [examsRes, questionsRes, monitoringRes, resultsRes, certsRes, levelsRes, regsRes, candsRes] = await Promise.all([
         api.getExams().catch(() => ({ success: false, exams: [] })),
         api.getAdminQuestions().catch(() => ({ success: false, questions: [] })),
         api.getAdminMonitoring().catch(() => ({ success: false, attempts: [], schedules: [] })),
@@ -271,7 +276,12 @@ export const AdminExaminations: React.FC = () => {
         api.getCertifications({ adminView: 'true' }).catch(() => ({ success: false, certifications: [] })),
         api.getExamLevels().catch(() => ({ success: false, levels: [] })),
         api.getExamRegistrationsAdmin().catch(() => ({ success: false, registrations: [] })),
+        api.getAdminCandidates().catch(() => ({ success: false, candidates: [] })),
       ]);
+
+      if (candsRes && candsRes.success && Array.isArray(candsRes.candidates)) {
+        setTotalCandidatesCount(candsRes.candidates.length);
+      }
 
       if (levelsRes.success && Array.isArray(levelsRes.levels)) {
         setExamLevelsList(levelsRes.levels);
@@ -419,7 +429,7 @@ export const AdminExaminations: React.FC = () => {
       });
 
       if (res.success) {
-        showToast(`✓ Successfully imported ${res.importedCount || jsonValidation.count} questions for [${jsonTargetLevel}] into Question Bank!`);
+        showToast(`âœ“ Successfully imported ${res.importedCount || jsonValidation.count} questions for [${jsonTargetLevel}] into Question Bank!`);
         setShowJsonModal(false);
         await loadAllData();
       } else {
@@ -487,18 +497,23 @@ export const AdminExaminations: React.FC = () => {
     try {
       setActionLoading(true);
       if (editingExam) {
-        const res = await api.updateAdminExam(editingExam.id, examForm);
+        const res = await api.updateAdminExam(editingExam.id || editingExam._id || editingExam.examCode, examForm);
         if (res.success) {
           showToast(`Exam ${examForm.examCode} updated!`);
           setShowExamModal(false);
           await loadAllData();
+        } else {
+          showToast(res.message || 'Failed to update exam window', 'error');
         }
       } else {
         const res = await api.createAdminExam(examForm);
         if (res.success) {
           showToast(`Exam ${examForm.examCode} scheduled!`);
           setShowExamModal(false);
+          setExamPage(1);
           await loadAllData();
+        } else {
+          showToast(res.message || 'Failed to schedule exam window', 'error');
         }
       }
     } catch (err: any) {
@@ -547,10 +562,19 @@ export const AdminExaminations: React.FC = () => {
   };
 
   // Question Form Handlers
+  const getDefaultPointsForCert = (certCode: string) =>
+    (certCode || '').toUpperCase().includes('JD') ? 2 : 10;
+
   const handleOpenAddQuestion = () => {
     setEditingQuestion(null);
-    const defaultCert = certificationsList[0]?.code || 'AIICQB-ST-CP-001';
-    const defaultLevel = certificationsList[0]?.level || 'Foundation Level';
+    const defaultCert =
+      questionCertFilter !== 'All'
+        ? questionCertFilter
+        : certificationsList[0]?.code || 'AIICQB-ST-CP-001';
+    const defaultLevel =
+      questionLevelFilter !== 'All'
+        ? questionLevelFilter
+        : certificationsList[0]?.level || 'Foundation Level';
     setQuestionForm({
       certificationCode: defaultCert,
       level: defaultLevel,
@@ -561,10 +585,29 @@ export const AdminExaminations: React.FC = () => {
       optionC: '',
       optionD: '',
       correctAnswer: 0,
-      points: 10,
+      points: getDefaultPointsForCert(defaultCert),
       difficulty: 'Intermediate',
     });
     setShowQuestionModal(true);
+  };
+
+  const handleDownloadQuestionsPdf = () => {
+    if (filteredQuestions.length === 0) {
+      showToast('No filtered questions to export as PDF.', 'error');
+      return;
+    }
+    try {
+      const matchedCert = certificationsList.find((c) => c.code === questionCertFilter);
+      const res = downloadQuestionsPdf(filteredQuestions, {
+        certificationFilter: questionCertFilter,
+        certificationLabel: matchedCert ? `${matchedCert.name} (${matchedCert.code})` : undefined,
+        levelFilter: questionLevelFilter,
+        searchQuery: questionSearch,
+      });
+      showToast(`Downloaded Q&A PDF (${res.count} questions, ${res.totalMarks} marks)`);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to generate Questions & Answers PDF', 'error');
+    }
   };
 
   const handleOpenEditQuestion = (q: any) => {
@@ -578,7 +621,7 @@ export const AdminExaminations: React.FC = () => {
       optionB: q.options?.[1] || '',
       optionC: q.options?.[2] || '',
       optionD: q.options?.[3] || '',
-      correctAnswer: q.correctAnswer !== undefined ? q.correctAnswer : 0,
+      correctAnswer: q.correctAnswer ?? q.correctOptionIndex ?? 0,
       points: q.points || 10,
       difficulty: q.difficulty || 'Intermediate',
     });
@@ -592,20 +635,28 @@ export const AdminExaminations: React.FC = () => {
       return;
     }
 
+    const cleanOpts = [
+      questionForm.optionA.trim(),
+      questionForm.optionB.trim(),
+      questionForm.optionC.trim(),
+      questionForm.optionD.trim(),
+    ].filter(Boolean);
+
+    if (cleanOpts.length < 2) {
+      showToast('Please provide at least 2 answer options', 'error');
+      return;
+    }
+
     const payload = {
       certificationCode: questionForm.certificationCode,
       level: questionForm.level || 'Foundation Level',
       examLevel: questionForm.level || 'Foundation Level',
       type: questionForm.type,
       question: questionForm.question.trim(),
-      options: [
-        questionForm.optionA.trim(),
-        questionForm.optionB.trim(),
-        questionForm.optionC.trim(),
-        questionForm.optionD.trim(),
-      ].filter(Boolean),
+      options: cleanOpts,
       correctOptionIndex: Number(questionForm.correctAnswer),
-      points: Number(questionForm.points),
+      correctAnswer: Number(questionForm.correctAnswer),
+      points: Number(questionForm.points) || getDefaultPointsForCert(questionForm.certificationCode),
       difficulty: questionForm.difficulty,
     };
 
@@ -617,13 +668,18 @@ export const AdminExaminations: React.FC = () => {
           showToast('Question updated!');
           setShowQuestionModal(false);
           await loadAllData();
+        } else {
+          showToast(res.message || 'Failed to update question', 'error');
         }
       } else {
         const res = await api.createAdminQuestion(payload);
         if (res.success) {
           showToast('Question added to Question Bank!');
           setShowQuestionModal(false);
+          setQuestionPage(1);
           await loadAllData();
+        } else {
+          showToast(res.message || 'Failed to create question', 'error');
         }
       }
     } catch (err: any) {
@@ -646,9 +702,18 @@ export const AdminExaminations: React.FC = () => {
         examStatusFilter === 'All' ||
         e.status?.toLowerCase() === examStatusFilter.toLowerCase();
 
-      return matchesSearch && matchesStatus;
+      const matchesCert =
+        examCertFilter === 'All' ||
+        (e.certificationCode || '').toLowerCase() === examCertFilter.toLowerCase();
+
+      const eLvl = (e.level || e.examLevel || 'Foundation Level').toLowerCase();
+      const matchesLevel =
+        examLevelFilter === 'All' ||
+        eLvl.includes(examLevelFilter.replace(' Level', '').toLowerCase());
+
+      return matchesSearch && matchesStatus && matchesCert && matchesLevel;
     });
-  }, [exams, examSearch, examStatusFilter]);
+  }, [exams, examSearch, examStatusFilter, examCertFilter, examLevelFilter]);
 
   // Questions filtered by selected Certification dropdown + Search (drives dynamic level pill counts)
   const questionsByCertAndSearch = useMemo(() => {
@@ -775,7 +840,7 @@ export const AdminExaminations: React.FC = () => {
           <button
             onClick={loadAllData}
             disabled={loading}
-            className="p-2 sm:p-2.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-600 rounded-lg text-xs font-semibold shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+            className="p-2 sm:p-2.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-600 rounded-lg text-xs font-semibold shadow-sm transition-colors flex items-center justify-center cursor-pointer"
             title="Refresh All"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#F47716]' : ''}`} />
@@ -813,63 +878,88 @@ export const AdminExaminations: React.FC = () => {
         </div>
       </div>
 
-      {/* Statistics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      {/* 4 Pastel Statistics Cards matching Super Admin Portal Design */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div
           onClick={() => setActiveTab('schedules')}
-          className={`bg-white rounded-xl p-3.5 sm:p-4 border shadow-xs flex items-center space-x-3.5 cursor-pointer transition-all ${activeTab === 'schedules' ? 'border-[#F47716] ring-1 ring-[#F47716]' : 'border-gray-200 hover:border-gray-300'
-            }`}
+          className={`rounded-2xl p-4 sm:p-5 border transition-all flex items-center space-x-3.5 cursor-pointer bg-gradient-to-br from-[#FFF3E6] to-[#FFECD9] ${
+            activeTab === 'schedules'
+              ? 'border-[#F47716]/50 shadow-sm ring-1 ring-[#F47716]/30'
+              : 'border-[#FDE2C8] hover:border-[#F47716]/40'
+          }`}
         >
-          <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#F47716] flex items-center justify-center flex-shrink-0">
-            <CalendarCheck className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#F47716] border border-[#FDE2C8] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <CalendarCheck className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xl sm:text-2xl font-black text-[#10264B] leading-tight font-mono">{exams.length}</div>
-            <div className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-tight mt-0.5">
-              Scheduled Exams
-            </div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Scheduled Exams</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{exams.length}</div>
           </div>
         </div>
 
         <div
           onClick={() => setActiveTab('questions')}
-          className={`bg-white rounded-xl p-3.5 sm:p-4 border shadow-xs flex items-center space-x-3.5 cursor-pointer transition-all ${activeTab === 'questions' ? 'border-[#F47716] ring-1 ring-[#F47716]' : 'border-gray-200 hover:border-gray-300'
-            }`}
+          className={`rounded-2xl p-4 sm:p-5 border transition-all flex items-center space-x-3.5 cursor-pointer bg-gradient-to-br from-[#EAF4FF] to-[#E0EEFF] ${
+            activeTab === 'questions'
+              ? 'border-[#2563EB]/50 shadow-sm ring-1 ring-[#2563EB]/30'
+              : 'border-[#D4E7FC] hover:border-[#2563EB]/40'
+          }`}
         >
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#10264B] flex items-center justify-center flex-shrink-0">
-            <HelpCircle className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#2563EB] border border-[#D4E7FC] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Layers className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xl sm:text-2xl font-black text-[#10264B] leading-tight font-mono">{questions.length}</div>
-            <div className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-tight mt-0.5">
-              Question Bank Items
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Question Bank Items</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{questions.length}</div>
+          </div>
+        </div>
+
+        <div
+          onClick={() => setActiveTab('monitoring')}
+          className={`rounded-2xl p-4 sm:p-5 border transition-all flex items-center space-x-3.5 cursor-pointer bg-gradient-to-br from-[#EAFBF0] to-[#DFF7E8] ${
+            activeTab === 'monitoring'
+              ? 'border-[#16A34A]/50 shadow-sm ring-1 ring-[#16A34A]/30'
+              : 'border-[#CEF2DB] hover:border-[#16A34A]/40'
+          }`}
+        >
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#16A34A] border border-[#CEF2DB] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Users className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Total Candidates</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">
+              {totalCandidatesCount || registrationsList.length}
             </div>
           </div>
         </div>
 
         <div
           onClick={() => setActiveTab('results')}
-          className={`bg-white rounded-xl p-3.5 sm:p-4 border shadow-xs flex items-center space-x-3.5 cursor-pointer transition-all ${activeTab === 'results' ? 'border-[#F47716] ring-1 ring-[#F47716]' : 'border-gray-200 hover:border-gray-300'
-            }`}
+          className={`rounded-2xl p-4 sm:p-5 border transition-all flex items-center space-x-3.5 cursor-pointer bg-gradient-to-br from-[#F3EEFF] to-[#ECE4FF] ${
+            activeTab === 'results'
+              ? 'border-[#7C3AED]/50 shadow-sm ring-1 ring-[#7C3AED]/30'
+              : 'border-[#E4DAFC] hover:border-[#7C3AED]/40'
+          }`}
         >
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
-            <FileCheck2 className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-xl bg-white/90 text-[#7C3AED] border border-[#E4DAFC] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <FileCheck2 className="w-6 h-6" />
           </div>
           <div>
-            <div className="text-xl sm:text-2xl font-black text-purple-700 leading-tight font-mono">{resultsList.length}</div>
-            <div className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-tight mt-0.5">
-              Approved Results
-            </div>
+            <div className="text-[11px] font-bold text-[#0A1F3D]">Results Approved</div>
+            <div className="text-2xl font-black text-[#0A1F3D] leading-tight mt-0.5">{resultsList.length}</div>
           </div>
         </div>
       </div>
 
-      {/* Module Tabs Navigation */}
-      <div className="flex items-center space-x-2 border-b border-gray-200 bg-white px-2 sm:px-4 rounded-xl shadow-xs overflow-x-auto text-xs">
+      {/* Pill Module Tabs Navigation */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
           onClick={() => setActiveTab('schedules')}
-          className={`flex items-center space-x-2 py-3 px-3 sm:px-4 font-bold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${activeTab === 'schedules' ? 'border-[#F47716] text-[#F47716]' : 'border-transparent text-gray-500 hover:text-[#10264B]'
-            }`}
+          className={`flex items-center space-x-2 py-2.5 px-4 font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'schedules'
+              ? 'bg-[#F47716] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-[#0A1D37] hover:bg-slate-50'
+          }`}
         >
           <CalendarCheck className="w-4 h-4" />
           <span>Scheduled Examinations ({exams.length})</span>
@@ -877,40 +967,49 @@ export const AdminExaminations: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('questions')}
-          className={`flex items-center space-x-2 py-3 px-3 sm:px-4 font-bold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${activeTab === 'questions' ? 'border-[#F47716] text-[#F47716]' : 'border-transparent text-gray-500 hover:text-[#10264B]'
-            }`}
+          className={`flex items-center space-x-2 py-2.5 px-4 font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'questions'
+              ? 'bg-[#F47716] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-[#0A1D37] hover:bg-slate-50'
+          }`}
         >
-          <HelpCircle className="w-4 h-4" />
+          <Layers className="w-4 h-4" />
           <span>Question Bank ({questions.length})</span>
         </button>
 
         <button
           onClick={() => setActiveTab('monitoring')}
-          className={`flex items-center space-x-2 py-3 px-3 sm:px-4 font-bold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${activeTab === 'monitoring' ? 'border-[#F47716] text-[#F47716]' : 'border-transparent text-gray-500 hover:text-[#10264B]'
-            }`}
+          className={`flex items-center space-x-2 py-2.5 px-4 font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'monitoring'
+              ? 'bg-[#F47716] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-[#0A1D37] hover:bg-slate-50'
+          }`}
         >
           <Shield className="w-4 h-4" />
-          <span className="flex items-center space-x-1.5">
-            <span>Live Exam Monitoring</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          </span>
+          <span>Live Exam Monitoring</span>
         </button>
 
         <button
           onClick={() => setActiveTab('results')}
-          className={`flex items-center space-x-2 py-3 px-3 sm:px-4 font-bold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${activeTab === 'results' ? 'border-[#F47716] text-[#F47716]' : 'border-transparent text-gray-500 hover:text-[#10264B]'
-            }`}
+          className={`flex items-center space-x-2 py-2.5 px-4 font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'results'
+              ? 'bg-[#F47716] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-[#0A1D37] hover:bg-slate-50'
+          }`}
         >
           <Award className="w-4 h-4" />
-          <span>Result Management & Scorecards ({resultsList.length})</span>
+          <span>Result Management &amp; Scorecards ({resultsList.length})</span>
         </button>
 
         <button
           onClick={() => setActiveTab('levels')}
-          className={`flex items-center space-x-2 py-3 px-3 sm:px-4 font-bold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${activeTab === 'levels' ? 'border-[#F47716] text-[#F47716]' : 'border-transparent text-gray-500 hover:text-[#10264B]'
-            }`}
+          className={`flex items-center space-x-2 py-2.5 px-4 font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'levels'
+              ? 'bg-[#F47716] text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-[#0A1D37] hover:bg-slate-50'
+          }`}
         >
-          <GraduationCap className="w-4 h-4" />
+          <Settings className="w-4 h-4" />
           <span>Exam Level Configuration ({examLevelsList.length})</span>
         </button>
       </div>
@@ -921,35 +1020,70 @@ export const AdminExaminations: React.FC = () => {
       {activeTab === 'schedules' && (
         <div className="space-y-4">
           {/* Search & Filter Bar */}
-          <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4 shadow-sm flex flex-col sm:flex-row gap-2.5 sm:gap-3 text-xs">
-            <div className="flex items-center space-x-2">
-              <Filter className="w-4 h-4 text-gray-400" />
-              <select
-                value={examStatusFilter}
-                onChange={(e) => setExamStatusFilter(e.target.value)}
-                className="w-full sm:w-auto px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700 focus:outline-none cursor-pointer"
-              >
-                <option value="All">All Status ({exams.length})</option>
-                <option value="Scheduled">Scheduled</option>
-                <option value="Active">Active</option>
-                <option value="Completed">Completed</option>
-              </select>
-            </div>
+          <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3 text-xs">
+            <select
+              value={examStatusFilter}
+              onChange={(e) => {
+                setExamStatusFilter(e.target.value);
+                setExamPage(1);
+              }}
+              className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] focus:outline-none cursor-pointer shadow-sm"
+            >
+              <option value="All">All Status ({exams.length})</option>
+              <option value="Scheduled">Scheduled</option>
+              <option value="Active">Active</option>
+              <option value="Completed">Completed</option>
+            </select>
+
+            <select
+              value={examCertFilter}
+              onChange={(e) => {
+                setExamCertFilter(e.target.value);
+                setExamPage(1);
+              }}
+              className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] focus:outline-none cursor-pointer shadow-sm"
+            >
+              <option value="All">All Certifications</option>
+              {certificationsList.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.code})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={examLevelFilter}
+              onChange={(e) => {
+                setExamLevelFilter(e.target.value);
+                setExamPage(1);
+              }}
+              className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] focus:outline-none cursor-pointer shadow-sm"
+            >
+              <option value="All">All Exam Levels</option>
+              {EXAM_LEVELS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl}
+                </option>
+              ))}
+            </select>
 
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-2.5" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={examSearch}
-                onChange={(e) => setExamSearch(e.target.value)}
-                placeholder="Search examination name, code, or certification..."
-                className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium"
+                onChange={(e) => {
+                  setExamSearch(e.target.value);
+                  setExamPage(1);
+                }}
+                placeholder="Search exam title, code or certification..."
+                className="w-full pl-9 pr-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] font-medium shadow-sm"
               />
             </div>
             {examSearch && (
               <button
                 onClick={() => setExamSearch('')}
-                className="text-xs font-bold text-gray-400 hover:text-red-600 self-center"
+                className="text-xs font-bold text-slate-400 hover:text-red-600 self-center px-2 cursor-pointer"
               >
                 Clear
               </button>
@@ -970,7 +1104,7 @@ export const AdminExaminations: React.FC = () => {
               </div>
             ) : (
               filteredExams.map((exam) => (
-                <div key={exam.id || exam.examCode} className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs space-y-3">
+                <div key={exam.id || exam.examCode} className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-3">
                   <div className="flex items-start justify-between gap-2 border-b pb-2">
                     <div>
                       <span className="font-mono font-bold text-sm text-[#F47716] block">{exam.examCode}</span>
@@ -1003,11 +1137,11 @@ export const AdminExaminations: React.FC = () => {
                       <span>Edit</span>
                     </button>
                     <button
-                      onClick={() => handleDeleteExamDirect(exam.id, exam.examCode)}
-                      disabled={deletingId === exam.id}
+                      onClick={() => handleDeleteExamDirect(exam.id || exam._id || exam.examCode, exam.examCode)}
+                      disabled={deletingId === (exam.id || exam._id || exam.examCode)}
                       className="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 text-xs font-semibold flex items-center space-x-1 cursor-pointer"
                     >
-                      {deletingId === exam.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                      {deletingId === (exam.id || exam._id || exam.examCode) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                       <span>Delete</span>
                     </button>
                   </div>
@@ -1017,31 +1151,34 @@ export const AdminExaminations: React.FC = () => {
           </div>
 
           {/* Desktop Table View (>= md) */}
-          <div className="hidden md:block bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200">
+                <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
                   <tr>
-                    <th className="py-3.5 px-6">Exam Code</th>
-                    <th className="py-3.5 px-6">Examination Title</th>
-                    <th className="py-3.5 px-6">Scheduled Date & Time</th>
-                    <th className="py-3.5 px-6">Duration</th>
-                    <th className="py-3.5 px-6">Candidates</th>
-                    <th className="py-3.5 px-6">Status</th>
-                    <th className="py-3.5 px-6 text-right">Actions (Direct CRUD)</th>
+                    <th className="py-3.5 px-4 text-center w-10">#</th>
+                    <th className="py-3.5 px-4">Exam Code</th>
+                    <th className="py-3.5 px-4">Examination Title</th>
+                    <th className="py-3.5 px-4">Certification</th>
+                    <th className="py-3.5 px-4">Level</th>
+                    <th className="py-3.5 px-4">Scheduled Date &amp; Time</th>
+                    <th className="py-3.5 px-4">Duration</th>
+                    <th className="py-3.5 px-4">Candidates</th>
+                    <th className="py-3.5 px-4">Status</th>
+                    <th className="py-3.5 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-gray-400">
+                      <td colSpan={10} className="py-12 text-center text-gray-400">
                         <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
                         <p className="font-semibold text-xs">Loading scheduled exams...</p>
                       </td>
                     </tr>
                   ) : filteredExams.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-gray-500">
+                      <td colSpan={10} className="py-12 text-center text-gray-500">
                         <p className="font-bold text-sm text-[#10264B]">No scheduled exams found</p>
                         <p className="text-xs text-gray-400 mt-1">Click "Schedule New Exam" to create an assessment window.</p>
                       </td>
@@ -1049,45 +1186,99 @@ export const AdminExaminations: React.FC = () => {
                   ) : (
                     filteredExams
                       .slice((examPage - 1) * examPageSize, examPage * examPageSize)
-                      .map((exam) => (
-                        <tr key={exam.id || exam.examCode} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-4 px-6 font-mono font-bold text-[#F47716]">{exam.examCode}</td>
-                          <td className="py-4 px-6">
-                            <div className="font-bold text-[#10264B] text-[13px]">{exam.examName}</div>
-                            <span className="text-[11px] text-gray-500 font-mono">{exam.certificationCode || 'AICQB-CERT'}</span>
-                          </td>
-                          <td className="py-4 px-6 text-gray-700 font-medium">
-                            <div>{exam.dateFormatted || exam.scheduledDate}</div>
-                            <div className="text-[11px] text-gray-400 font-mono">{exam.timeFormatted || exam.scheduledTime}</div>
-                          </td>
-                          <td className="py-4 px-6 font-mono font-bold text-gray-700">{exam.durationMinutes || 90} Mins</td>
-                          <td className="py-4 px-6 font-bold text-[#10264B]">
-                            <span className="px-2.5 py-1 bg-slate-100 rounded-lg">{exam.candidatesCount || 0} Enrolled</span>
-                          </td>
-                          <td className="py-4 px-6">
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-50 text-[#10264B] border border-blue-200">
-                              {exam.status || 'Scheduled'}
-                            </span>
-                          </td>
-                          <td className="py-4 px-6 text-right space-x-1 whitespace-nowrap">
-                            <button
-                              onClick={() => handleOpenEditExam(exam)}
-                              className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition-colors inline-flex cursor-pointer"
-                              title="Edit Exam Window"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteExamDirect(exam.id, exam.examCode)}
-                              disabled={deletingId === exam.id}
-                              className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors inline-flex cursor-pointer"
-                              title="Delete Exam (Direct, no popup)"
-                            >
-                              {deletingId === exam.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                            </button>
-                          </td>
-                        </tr>
-                      ))
+                      .map((exam, idx) => {
+                        const rowLvl = exam.level || exam.examLevel || 'Foundation';
+                        const isLvlProf = rowLvl.toLowerCase().includes('professional');
+                        const isLvlExp = rowLvl.toLowerCase().includes('expert');
+                        const lvlDot = isLvlExp
+                          ? 'bg-[#7C3AED]'
+                          : isLvlProf
+                            ? 'bg-[#2563EB]'
+                            : 'bg-[#16A34A]';
+                        const lvlClass = isLvlExp
+                          ? 'bg-[#F3E8FF] text-[#6B21A8] border-[#E9D5FF]'
+                          : isLvlProf
+                            ? 'bg-[#DBEAFE] text-[#1D4ED8] border-[#BFDBFE]'
+                            : 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]';
+                        const stLower = String(exam.status || 'Scheduled').toLowerCase();
+                        const stPill =
+                          stLower === 'completed'
+                            ? 'bg-[#F3E8FF] text-[#6B21A8] border-[#E9D5FF]'
+                            : stLower === 'active' || stLower.includes('progress')
+                              ? 'bg-[#DBEAFE] text-[#1D4ED8] border-[#BFDBFE]'
+                              : stLower === 'draft'
+                                ? 'bg-[#FFEDD5] text-[#C2410C] border-[#FED7AA]'
+                                : 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]';
+                        return (
+                          <tr key={exam.id || exam.examCode} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-3.5 px-4 text-center font-bold text-slate-600">
+                              {(examPage - 1) * examPageSize + idx + 1}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span className="inline-block px-2.5 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[11px] whitespace-nowrap">
+                                {exam.examCode}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-bold text-[#0A1F3D] text-[12.5px] leading-snug">{exam.examName}</div>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span className="inline-block px-2.5 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-semibold text-[#0A1F3D] text-[11px] whitespace-nowrap">
+                                {exam.certificationCode || 'AIICQB-CERT'}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${lvlClass}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${lvlDot}`} />
+                                <span>{rowLvl.replace(' Level', '')}</span>
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-slate-700 font-medium whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <CalendarCheck className="w-3.5 h-3.5 text-slate-400" />
+                                <span>{exam.dateFormatted || exam.scheduledDate}</span>
+                              </div>
+                              <div className="text-[10.5px] text-slate-400 pl-5 font-mono">
+                                {exam.timeFormatted || exam.scheduledTime}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 font-bold text-slate-700 whitespace-nowrap">
+                              {exam.durationMinutes || 90} min
+                            </td>
+                            <td className="py-3.5 px-4 font-bold text-[#0A1D37] whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Users className="w-3.5 h-3.5 text-slate-400" />
+                                <span>{exam.candidatesCount || 0}</span>
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${stPill}`}>
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{exam.status || 'Scheduled'}</span>
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  onClick={() => handleOpenEditExam(exam)}
+                                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 text-blue-600 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  title="Edit Exam Window"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteExamDirect(exam.id || exam._id || exam.examCode, exam.examCode)}
+                                  disabled={deletingId === (exam.id || exam._id || exam.examCode)}
+                                  className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50/50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  title="Delete Exam"
+                                >
+                                  {deletingId === (exam.id || exam._id || exam.examCode) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                   )}
                 </tbody>
               </table>
@@ -1189,7 +1380,10 @@ export const AdminExaminations: React.FC = () => {
               <Award className="w-4 h-4 text-[#F47716] flex-shrink-0" />
               <select
                 value={questionLevelFilter}
-                onChange={(e) => setQuestionLevelFilter(e.target.value)}
+                onChange={(e) => {
+                  setQuestionLevelFilter(e.target.value);
+                  setQuestionPage(1);
+                }}
                 className="w-full sm:w-auto px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700 focus:outline-none cursor-pointer"
               >
                 <option value="All">All Exam Levels</option>
@@ -1206,13 +1400,25 @@ export const AdminExaminations: React.FC = () => {
               <input
                 type="text"
                 value={questionSearch}
-                onChange={(e) => setQuestionSearch(e.target.value)}
+                onChange={(e) => {
+                  setQuestionSearch(e.target.value);
+                  setQuestionPage(1);
+                }}
                 placeholder="Search question prompt, level, certification, ID..."
                 className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium"
               />
             </div>
 
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleDownloadQuestionsPdf}
+                disabled={filteredQuestions.length === 0}
+                className="px-3 py-2 bg-[#F47716] hover:bg-[#d9620a] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer shadow-sm"
+                title="Download filtered Questions & Answers as PDF"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Q&A PDF ({filteredQuestions.length})</span>
+              </button>
               <button
                 onClick={() => setShowJsonModal(true)}
                 className="px-3 py-2 bg-[#10264B] hover:bg-[#1E3A6E] text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer"
@@ -1237,7 +1443,7 @@ export const AdminExaminations: React.FC = () => {
               </div>
             ) : (
               filteredQuestions.map((q) => (
-                <div key={q.id} className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs space-y-2.5">
+                <div key={q.id} className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold text-xs text-[#F47716]">{q.id}</span>
                     <div className="flex items-center space-x-1.5">
@@ -1255,11 +1461,11 @@ export const AdminExaminations: React.FC = () => {
                   <div className="bg-slate-50 p-2 rounded-lg text-xs space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-bold text-emerald-700">
-                        Correct: Option {String.fromCharCode(65 + (q.correctAnswer ?? 0))}
+                        Correct: Option {String.fromCharCode(65 + (q.correctAnswer ?? q.correctOptionIndex ?? 0))}
                       </span>
                       <span className="font-mono text-[#F47716] font-bold">+{q.points || 10} Marks</span>
                     </div>
-                    <p className="text-[11px] text-gray-600 truncate">{q.options?.[q.correctAnswer ?? 0]}</p>
+                    <p className="text-[11px] text-gray-600 truncate">{q.options?.[q.correctAnswer ?? q.correctOptionIndex ?? 0]}</p>
                   </div>
 
                   <div className="flex items-center justify-end space-x-2 pt-1 border-t">
@@ -1292,12 +1498,12 @@ export const AdminExaminations: React.FC = () => {
           </div>
 
           {/* Desktop Table View (>= md) */}
-          <div className="hidden md:block bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200">
+                <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
                   <tr>
-                    <th className="py-3.5 px-6">ID & Program</th>
+                    <th className="py-3.5 px-6">ID &amp; Program</th>
                     <th className="py-3.5 px-6">Assessment Question Prompt</th>
                     <th className="py-3.5 px-6">Type & Points</th>
                     <th className="py-3.5 px-6">Correct Answer Key</th>
@@ -1354,10 +1560,10 @@ export const AdminExaminations: React.FC = () => {
 
                           <td className="py-4 px-6">
                             <span className="font-mono font-bold px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg inline-block">
-                              Option {String.fromCharCode(65 + (q.correctAnswer ?? 0))}
+                              Option {String.fromCharCode(65 + (q.correctAnswer ?? q.correctOptionIndex ?? 0))}
                             </span>
                             <p className="text-[11px] text-gray-600 truncate max-w-xs mt-1">
-                              {q.options?.[q.correctAnswer ?? 0]}
+                              {q.options?.[q.correctAnswer ?? q.correctOptionIndex ?? 0]}
                             </p>
                           </td>
 
@@ -1423,7 +1629,7 @@ export const AdminExaminations: React.FC = () => {
             <div className="flex items-center space-x-2 self-start sm:self-auto">
               <button
                 onClick={handleExportProctoringReport}
-                className="px-3 py-1.5 bg-[#F47716] hover:bg-[#E35D00] text-white rounded-lg font-bold text-xs flex items-center space-x-1.5 transition-all shadow-xs cursor-pointer"
+                className="px-3 py-1.5 bg-[#F47716] hover:bg-[#E35D00] text-white rounded-lg font-bold text-xs flex items-center space-x-1.5 transition-all shadow-sm cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export Proctoring Report</span>
@@ -1469,7 +1675,7 @@ export const AdminExaminations: React.FC = () => {
                             <img
                               src={s.candidatePhoto}
                               alt="Live Photo"
-                              className="w-10 h-10 rounded-xl object-cover border-2 border-emerald-400 shadow-xs flex-shrink-0"
+                              className="w-10 h-10 rounded-xl object-cover border-2 border-emerald-400 shadow-sm flex-shrink-0"
                             />
                           ) : (
                             <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center font-bold text-xs flex-shrink-0">
@@ -1496,7 +1702,7 @@ export const AdminExaminations: React.FC = () => {
                             <img
                               src={s.idCardPhoto}
                               alt="ID Document"
-                              className="w-10 h-7 rounded object-cover border border-slate-300 shadow-xs"
+                              className="w-10 h-7 rounded object-cover border border-slate-300 shadow-sm"
                             />
                           )}
                           <div>
@@ -1520,7 +1726,7 @@ export const AdminExaminations: React.FC = () => {
                         ) : (
                           <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                            <span>0 Alerts • Clean Stream</span>
+                            <span>0 Alerts â€¢ Clean Stream</span>
                           </span>
                         )}
                       </td>
@@ -1581,7 +1787,7 @@ export const AdminExaminations: React.FC = () => {
         <div className="space-y-4">
           {/* Summary Stat Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Total Evaluated Results</p>
                 <h3 className="text-2xl font-black text-[#10264B] mt-1">{resultsList.length}</h3>
@@ -1590,9 +1796,9 @@ export const AdminExaminations: React.FC = () => {
                 <Users className="w-5 h-5" />
               </div>
             </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Passed (Score ≥ 70%)</p>
+                <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Passed (Score â‰¥ 70%)</p>
                 <h3 className="text-2xl font-black text-emerald-600 mt-1">
                   {resultsList.filter((r) => r.passed || r.percentage >= 70).length}
                 </h3>
@@ -1601,7 +1807,7 @@ export const AdminExaminations: React.FC = () => {
                 <CheckCircle2 className="w-5 h-5" />
               </div>
             </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold text-red-600 uppercase tracking-wider">Failed (Score &lt; 70%)</p>
                 <h3 className="text-2xl font-black text-red-600 mt-1">
@@ -1653,10 +1859,10 @@ export const AdminExaminations: React.FC = () => {
           </div>
 
           {/* Results Table */}
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[11px] border-b border-gray-200">
+                <thead className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
                   <tr>
                     <th className="py-3.5 px-6">Candidate</th>
                     <th className="py-3.5 px-6">Certification Exam</th>
@@ -1702,7 +1908,7 @@ export const AdminExaminations: React.FC = () => {
                           {isPass ? (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                              <span>PASSED (≥ 70%)</span>
+                              <span>PASSED (â‰¥ 70%)</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
@@ -1716,7 +1922,7 @@ export const AdminExaminations: React.FC = () => {
                           {isPass ? (
                             <span className="font-mono font-bold text-[#F47716]">{r.certificateNo || 'Pending Issuance'}</span>
                           ) : (
-                            <span className="text-red-700 font-semibold text-[11px]">Exam Failed • Re-Enroll Payment Required</span>
+                            <span className="text-red-700 font-semibold text-[11px]">Exam Failed â€¢ Re-Enroll Payment Required</span>
                           )}
                         </td>
 
@@ -1751,7 +1957,7 @@ export const AdminExaminations: React.FC = () => {
         <div className="space-y-4">
           {/* Top KPI Metrics for Exam Levels */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Configured Levels</p>
                 <h3 className="text-2xl font-black text-[#10264B] mt-1">{examLevelsList.length}</h3>
@@ -1761,7 +1967,7 @@ export const AdminExaminations: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Active Tiers</p>
                 <h3 className="text-2xl font-black text-emerald-600 mt-1">
@@ -1773,7 +1979,7 @@ export const AdminExaminations: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Total Registrations</p>
                 <h3 className="text-2xl font-black text-[#F47716] mt-1">{registrationsList.length}</h3>
@@ -1783,11 +1989,11 @@ export const AdminExaminations: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs flex items-center justify-between">
+            <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Registration Volume</p>
                 <h3 className="text-xl sm:text-2xl font-black text-purple-700 mt-1 font-mono">
-                  ₹{registrationsList.reduce((acc, r) => acc + (Number(r.examFee) || 0), 0).toLocaleString('en-IN')}
+                  â‚¹{registrationsList.reduce((acc, r) => acc + (Number(r.examFee) || 0), 0).toLocaleString('en-IN')}
                 </h3>
               </div>
               <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center font-bold">
@@ -1837,7 +2043,7 @@ export const AdminExaminations: React.FC = () => {
             <div className="flex items-center space-x-2">
               <button
                 onClick={() => setShowRegistrationsModal(true)}
-                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-[#10264B] font-bold rounded-lg border border-slate-300 transition-colors flex items-center space-x-1.5 cursor-pointer shadow-xs"
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-[#10264B] font-bold rounded-lg border border-slate-300 transition-colors flex items-center space-x-1.5 cursor-pointer shadow-sm"
               >
                 <Users className="w-3.5 h-3.5 text-[#F47716]" />
                 <span>Level Registrations ({registrationsList.length})</span>
@@ -1879,11 +2085,11 @@ export const AdminExaminations: React.FC = () => {
           </div>
 
           {/* Exam Levels Table */}
-          <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50/80 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
+                  <tr className="bg-[#0A1D37] text-white font-bold text-[11.5px]">
                     <th className="py-3 px-4">Program & Code</th>
                     <th className="py-3 px-4">Exam Level Tier</th>
                     <th className="py-3 px-4">Examination Fee</th>
@@ -1930,13 +2136,13 @@ export const AdminExaminations: React.FC = () => {
                             <span className="text-gray-400 font-mono text-[10px]">{lvl.certificationId}</span>
                           </td>
                           <td className="py-3 px-4">
-                            <span className={`px-2.5 py-1 rounded-full font-extrabold text-[11px] border shadow-2xs inline-flex items-center space-x-1 ${badgeClass}`}>
+                            <span className={`px-2.5 py-1 rounded-full font-extrabold text-[11px] border shadow-sm inline-flex items-center space-x-1 ${badgeClass}`}>
                               <GraduationCap className={`w-3.5 h-3.5 ${capColor}`} />
                               <span>{lvlName}</span>
                             </span>
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-[#10264B]">
-                            <span>₹{Number(lvl.examFee).toLocaleString('en-IN')}</span>
+                            <span>â‚¹{Number(lvl.examFee).toLocaleString('en-IN')}</span>
                             {lvl.examFeeUSD && <span className="text-gray-400 text-[10px] block font-normal">${lvl.examFeeUSD} USD</span>}
                           </td>
                           <td className="py-3 px-4 text-gray-700 font-semibold">
@@ -1977,7 +2183,7 @@ export const AdminExaminations: React.FC = () => {
                                   : 'bg-gray-100 text-gray-500 border-gray-300 hover:bg-gray-200'
                               }`}
                             >
-                              {(lvl.levelStatus || 'Active') === 'Active' ? '● Active' : '○ Inactive'}
+                              {(lvl.levelStatus || 'Active') === 'Active' ? 'â— Active' : 'â—‹ Inactive'}
                             </button>
                           </td>
                           <td className="py-3 px-4 text-right">
@@ -2158,7 +2364,7 @@ export const AdminExaminations: React.FC = () => {
                 {jsonValidation.isValid ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-green-600 flex-shrink-0" />
-                    <span>✓ Valid JSON Syntax: Found <strong>{jsonValidation.count}</strong> questions ready to import into {jsonTargetCert} [<strong>{jsonTargetLevel}</strong>]</span>
+                    <span>âœ“ Valid JSON Syntax: Found <strong>{jsonValidation.count}</strong> questions ready to import into {jsonTargetCert} [<strong>{jsonTargetLevel}</strong>]</span>
                   </>
                 ) : (
                   <>
@@ -2266,7 +2472,7 @@ export const AdminExaminations: React.FC = () => {
                     value={examForm.scheduledTime}
                     onChange={(e) => setExamForm({ ...examForm, scheduledTime: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none"
-                    placeholder="10:00 AM – 11:30 AM (IST)"
+                    placeholder="10:00 AM â€“ 11:30 AM (IST)"
                   />
                 </div>
               </div>
@@ -2352,7 +2558,14 @@ export const AdminExaminations: React.FC = () => {
                   <label className="block font-semibold text-gray-700 mb-1">Target Certification *</label>
                   <select
                     value={questionForm.certificationCode}
-                    onChange={(e) => setQuestionForm({ ...questionForm, certificationCode: e.target.value })}
+                    onChange={(e) => {
+                      const nextCode = e.target.value;
+                      setQuestionForm({
+                        ...questionForm,
+                        certificationCode: nextCode,
+                        points: !editingQuestion ? getDefaultPointsForCert(nextCode) : questionForm.points,
+                      });
+                    }}
                     className="w-full p-2 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700"
                   >
                     {certificationsList.map((c) => (
@@ -2430,7 +2643,7 @@ export const AdminExaminations: React.FC = () => {
                     />
                     {questionForm.correctAnswer === opt.idx && (
                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 whitespace-nowrap">
-                        ✓ Correct
+                        âœ“ Correct
                       </span>
                     )}
                   </div>
@@ -2540,7 +2753,7 @@ export const AdminExaminations: React.FC = () => {
             <div className="space-y-3">
               <div className="bg-slate-50 p-3 rounded-xl border border-gray-200 space-y-1">
                 <p className="font-bold text-sm text-[#10264B]">{selectedResult.candidateName}</p>
-                <p className="text-gray-500 font-mono text-[11px]">{selectedResult.candidateId} • {selectedResult.candidateEmail || 'Candidate'}</p>
+                <p className="text-gray-500 font-mono text-[11px]">{selectedResult.candidateId} â€¢ {selectedResult.candidateEmail || 'Candidate'}</p>
                 <p className="text-gray-700 font-medium text-xs mt-1">{selectedResult.certificationName}</p>
               </div>
 
@@ -2592,18 +2805,18 @@ export const AdminExaminations: React.FC = () => {
 
       {/* Proctoring Audit & Verification Evidence Modal (Requirement 10) */}
       {showAuditModal && selectedAuditSession && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-3xl w-full p-6 sm:p-7 space-y-5 shadow-2xl border border-gray-100 my-auto animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center shadow-xs">
+                <div className="w-10 h-10 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center shadow-sm">
                   <ShieldCheck className="w-5 h-5 stroke-[2.2]" />
                 </div>
                 <div>
                   <h3 className="text-base font-black text-[#10264B]">AIICQB Proctoring Audit & Biometric Evidence Vault</h3>
                   <p className="text-xs text-gray-500">
-                    Candidate: <strong className="text-slate-800">{selectedAuditSession.candidateName}</strong> ({selectedAuditSession.candidateId}) • {selectedAuditSession.certificationName}
+                    Candidate: <strong className="text-slate-800">{selectedAuditSession.candidateName}</strong> ({selectedAuditSession.candidateId}) â€¢ {selectedAuditSession.certificationName}
                   </p>
                 </div>
               </div>
@@ -2663,7 +2876,7 @@ export const AdminExaminations: React.FC = () => {
                     No ID Document Uploaded
                   </div>
                 )}
-                <p className="text-[10px] text-slate-500 text-center font-mono">Restricted Access • Encrypted Gov ID Vault</p>
+                <p className="text-[10px] text-slate-500 text-center font-mono">Restricted Access â€¢ Encrypted Gov ID Vault</p>
               </div>
             </div>
 
@@ -2759,7 +2972,7 @@ export const AdminExaminations: React.FC = () => {
       {/* MODAL: CONFIGURE / EDIT EXAM LEVEL                       */}
       {/* ======================================================== */}
       {showLevelModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-gray-100 my-auto max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center space-x-2.5">
@@ -2872,11 +3085,11 @@ export const AdminExaminations: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Exam Fee (INR ₹) *</label>
+                  <label className="block font-semibold text-gray-700 mb-1">Exam Fee (INR â‚¹) *</label>
                   <input
                     type="number"
                     min="0"
-                    step="100"
+                    step="any"
                     value={levelForm.examFee}
                     onChange={(e) => setLevelForm({ ...levelForm, examFee: Number(e.target.value) })}
                     className="w-full p-2.5 bg-slate-50 border border-gray-300 rounded-lg focus:ring-1 focus:ring-[#F47716] font-mono font-bold"
@@ -2889,7 +3102,7 @@ export const AdminExaminations: React.FC = () => {
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="any"
                     value={levelForm.examFeeUSD}
                     onChange={(e) => setLevelForm({ ...levelForm, examFeeUSD: Number(e.target.value) })}
                     className="w-full p-2.5 bg-slate-50 border border-gray-300 rounded-lg focus:ring-1 focus:ring-[#F47716] font-mono"
@@ -3100,7 +3313,7 @@ export const AdminExaminations: React.FC = () => {
       {/* MODAL: CANDIDATE LEVEL REGISTRATIONS & PAYMENTS          */}
       {/* ======================================================== */}
       {showRegistrationsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl max-w-4xl w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-gray-100 my-auto max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center space-x-2.5">
@@ -3148,7 +3361,7 @@ export const AdminExaminations: React.FC = () => {
             </div>
 
             {/* Registrations List Table */}
-            <div className="border border-gray-200 rounded-xl overflow-hidden shadow-xs">
+            <div className="border border-gray-200 rounded-xl overflow-hidden shadow-sm">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
@@ -3205,7 +3418,7 @@ export const AdminExaminations: React.FC = () => {
                               </span>
                             </td>
                             <td className="py-2.5 px-3 font-mono font-bold text-[#10264B]">
-                              ₹{Number(r.examFee || 0).toLocaleString('en-IN')}
+                              â‚¹{Number(r.examFee || 0).toLocaleString('en-IN')}
                             </td>
                             <td className="py-2.5 px-3">
                               <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">

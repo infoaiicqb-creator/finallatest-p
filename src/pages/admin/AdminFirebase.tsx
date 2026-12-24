@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { firebaseConfig } from '../../config/firebase';
 import {
@@ -263,12 +263,12 @@ export const AdminFirebase: React.FC = () => {
         {/* Live Status Badge */}
         <div className="flex items-center space-x-3">
           {status?.isConnected ? (
-            <div className="flex items-center space-x-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2 rounded-xl shadow-xs">
+            <div className="flex items-center space-x-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2 rounded-xl shadow-sm">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className="text-xs font-black">Google Cloud Live Connected</span>
             </div>
           ) : (
-            <div className="flex items-center space-x-2 bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 rounded-xl shadow-xs">
+            <div className="flex items-center space-x-2 bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2 rounded-xl shadow-sm">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
               <span className="text-xs font-black">Local Hybrid Persistent Storage</span>
             </div>
@@ -277,7 +277,7 @@ export const AdminFirebase: React.FC = () => {
           <button
             onClick={loadAll}
             disabled={loading}
-            className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-xs"
+            className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-sm"
             title="Refresh Status"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#F47716]' : ''}`} />
@@ -288,7 +288,7 @@ export const AdminFirebase: React.FC = () => {
       {/* 4 Summary Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Cloud Mode */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-200 text-[#F47716] flex items-center justify-center flex-shrink-0">
             <Cloud className="w-6 h-6" />
           </div>
@@ -298,13 +298,13 @@ export const AdminFirebase: React.FC = () => {
               {status?.isConnected ? 'Cloud Firestore' : 'Local Hybrid (JSON)'}
             </span>
             <span className="text-[11px] font-semibold text-emerald-600">
-              {status?.isConnected ? '● Synchronizing in Real-Time' : '● Auto-Cached Offline'}
+              {status?.isConnected ? 'â— Synchronizing in Real-Time' : 'â— Auto-Cached Offline'}
             </span>
           </div>
         </div>
 
         {/* Card 2: Firebase Project ID */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center flex-shrink-0">
             <Server className="w-6 h-6" />
           </div>
@@ -320,7 +320,7 @@ export const AdminFirebase: React.FC = () => {
         </div>
 
         {/* Card 3: Synced Collections */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center flex-shrink-0">
             <Database className="w-6 h-6" />
           </div>
@@ -336,7 +336,7 @@ export const AdminFirebase: React.FC = () => {
         </div>
 
         {/* Card 4: Total Live Documents */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-2xl bg-purple-50 border border-purple-200 text-purple-600 flex items-center justify-center flex-shrink-0">
             <FileText className="w-6 h-6" />
           </div>
@@ -353,7 +353,7 @@ export const AdminFirebase: React.FC = () => {
       </div>
 
       {/* Main Action Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={handleTestConnection}
@@ -460,7 +460,7 @@ export const AdminFirebase: React.FC = () => {
             return (
               <div
                 key={col.name}
-                className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-[#F47716] transition-all flex flex-col justify-between space-y-4"
+                className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:border-[#F47716] transition-all flex flex-col justify-between space-y-4"
               >
                 <div className="flex items-start justify-between">
                   <div className="flex items-center space-x-3">
@@ -509,7 +509,7 @@ export const AdminFirebase: React.FC = () => {
       </div>
 
       {/* Firebase Credentials Configuration Section */}
-      <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6">
+      <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
           <div>
             <h3 className="text-base sm:text-lg font-black text-[#10264B] flex items-center space-x-2">
@@ -526,7 +526,7 @@ export const AdminFirebase: React.FC = () => {
               type="button"
               onClick={() => setActiveConfigTab('web')}
               className={`px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${activeConfigTab === 'web'
-                ? 'bg-white text-[#10264B] shadow-xs'
+                ? 'bg-white text-[#10264B] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
                 }`}
             >
@@ -536,7 +536,7 @@ export const AdminFirebase: React.FC = () => {
               type="button"
               onClick={() => setActiveConfigTab('json')}
               className={`px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${activeConfigTab === 'json'
-                ? 'bg-white text-[#10264B] shadow-xs'
+                ? 'bg-white text-[#10264B] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
                 }`}
             >
@@ -546,7 +546,7 @@ export const AdminFirebase: React.FC = () => {
               type="button"
               onClick={() => setActiveConfigTab('manual')}
               className={`px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${activeConfigTab === 'manual'
-                ? 'bg-white text-[#10264B] shadow-xs'
+                ? 'bg-white text-[#10264B] shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
                 }`}
             >
@@ -586,7 +586,7 @@ export const AdminFirebase: React.FC = () => {
                       setCopiedWebConfig(true);
                       setTimeout(() => setCopiedWebConfig(false), 3000);
                     }}
-                    className="px-3 py-1.5 bg-white border border-slate-300 hover:border-slate-400 text-slate-700 font-bold text-xs rounded-lg shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
+                    className="px-3 py-1.5 bg-white border border-slate-300 hover:border-slate-400 text-slate-700 font-bold text-xs rounded-lg shadow-sm flex items-center space-x-1.5 transition-all cursor-pointer"
                   >
                     {copiedWebConfig ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
                     <span>{copiedWebConfig ? 'Copied!' : 'Copy Config'}</span>
@@ -596,27 +596,27 @@ export const AdminFirebase: React.FC = () => {
 
               {/* Grid of Key Config Attributes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
-                <div className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-blue-100">
+                <div className="bg-white/80 backdrop-blur-sm p-3 rounded-xl border border-blue-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Project ID</span>
                   <span className="text-xs font-mono font-bold text-[#10264B] block mt-0.5">{firebaseConfig.projectId}</span>
                 </div>
-                <div className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-blue-100">
+                <div className="bg-white/80 backdrop-blur-sm p-3 rounded-xl border border-blue-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Auth Domain</span>
                   <span className="text-xs font-mono font-bold text-[#10264B] block mt-0.5">{firebaseConfig.authDomain}</span>
                 </div>
-                <div className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-blue-100">
+                <div className="bg-white/80 backdrop-blur-sm p-3 rounded-xl border border-blue-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Storage Bucket</span>
                   <span className="text-xs font-mono font-bold text-[#10264B] block mt-0.5">{firebaseConfig.storageBucket}</span>
                 </div>
-                <div className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-blue-100">
+                <div className="bg-white/80 backdrop-blur-sm p-3 rounded-xl border border-blue-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Messaging Sender ID</span>
                   <span className="text-xs font-mono font-bold text-[#10264B] block mt-0.5">{firebaseConfig.messagingSenderId}</span>
                 </div>
-                <div className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-blue-100">
+                <div className="bg-white/80 backdrop-blur-sm p-3 rounded-xl border border-blue-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">App ID</span>
                   <span className="text-xs font-mono font-bold text-[#10264B] block mt-0.5 truncate" title={firebaseConfig.appId}>{firebaseConfig.appId}</span>
                 </div>
-                <div className="bg-white/80 backdrop-blur-xs p-3 rounded-xl border border-blue-100">
+                <div className="bg-white/80 backdrop-blur-sm p-3 rounded-xl border border-blue-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Measurement ID (GA4)</span>
                   <span className="text-xs font-mono font-bold text-[#10264B] block mt-0.5">{firebaseConfig.measurementId}</span>
                 </div>
@@ -662,7 +662,7 @@ const firebaseConfig = {
                 </a>
               </div>
               <p className="text-slate-600 leading-relaxed text-[11px]">
-                1. Open your Firebase project &gt; Click <strong>Project Settings ⚙️</strong> &gt; Select <strong>Service accounts</strong> tab.<br />
+                1. Open your Firebase project &gt; Click <strong>Project Settings âš™ï¸</strong> &gt; Select <strong>Service accounts</strong> tab.<br />
                 2. Click <strong>Generate new private key</strong> &gt; Open the downloaded <code className="bg-white px-1.5 py-0.5 rounded border">.json</code> file.<br />
                 3. Paste the complete JSON contents below and click <strong>Activate Service Account</strong>.
               </p>
@@ -694,7 +694,7 @@ const firebaseConfig = {
 
               {configSuccess && (
                 <span className="text-xs text-emerald-700 font-bold bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
-                  ✓ {configSuccess}
+                  âœ“ {configSuccess}
                 </span>
               )}
             </div>
@@ -756,7 +756,7 @@ const firebaseConfig = {
 
               {configSuccess && (
                 <span className="text-xs text-emerald-700 font-bold bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
-                  ✓ {configSuccess}
+                  âœ“ {configSuccess}
                 </span>
               )}
             </div>
@@ -766,7 +766,7 @@ const firebaseConfig = {
 
       {/* Collection Data Inspector Modal */}
       {viewingCollection && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-fadeIn">
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-fadeIn">
           <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
             <div className="bg-[#10264B] text-white px-6 py-4 flex items-center justify-between">
               <div>
@@ -801,7 +801,7 @@ const firebaseConfig = {
               <button
                 onClick={() => handleSyncSingle(viewingCollection)}
                 disabled={syncingSingle === viewingCollection}
-                className="px-3.5 py-1.5 bg-[#F47716] hover:bg-[#E35D00] text-white text-xs font-bold rounded-xl transition-all flex items-center space-x-1.5 cursor-pointer shadow-xs disabled:opacity-50"
+                className="px-3.5 py-1.5 bg-[#F47716] hover:bg-[#E35D00] text-white text-xs font-bold rounded-xl transition-all flex items-center space-x-1.5 cursor-pointer shadow-sm disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingSingle === viewingCollection ? 'animate-spin' : ''}`} />
                 <span>Sync Now</span>

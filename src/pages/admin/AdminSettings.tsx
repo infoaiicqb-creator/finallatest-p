@@ -20,6 +20,7 @@ import {
   Zap,
   Check,
   AlertCircle,
+  Upload,
 } from 'lucide-react';
 
 export const AdminSettings: React.FC = () => {
@@ -33,8 +34,10 @@ export const AdminSettings: React.FC = () => {
   const [settingsForm, setSettingsForm] = useState({
     ceoName: '',
     ceoTitle: 'Chief Executive Officer (CEO)',
+    ceoSignature: '',
     directorName: '',
-    directorTitle: 'Director – Certification',
+    directorTitle: 'Director â€“ Certification',
+    directorSignature: '',
     boardName: 'AI International Certification & Qualification Board (AIICQB)',
     supportEmail: 'support@aiicqb.org',
     razorpayKeyId: '',
@@ -123,12 +126,14 @@ export const AdminSettings: React.FC = () => {
         setSettingsForm({
           ceoName: res.settings.ceoName || '',
           ceoTitle: res.settings.ceoTitle || '',
+          ceoSignature: res.settings.ceoSignature || '',
           directorName: res.settings.directorName || '',
           directorTitle: res.settings.directorTitle || '',
+          directorSignature: res.settings.directorSignature || '',
           boardName: res.settings.boardName || '',
           supportEmail: res.settings.supportEmail || '',
           razorpayKeyId: res.settings.razorpayKeyId || '',
-          razorpayKeySecret: res.settings.razorpayKeySecret ? '••••••••••••••••' : '',
+          razorpayKeySecret: res.settings.razorpayKeySecret ? 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢' : '',
         });
       }
     } catch (e) {
@@ -154,15 +159,30 @@ export const AdminSettings: React.FC = () => {
   };
 
   const settingCards = [
-    { id: 'general', title: 'General Settings', desc: 'Board name, timezone, contact info', icon: Settings },
-    { id: 'roles', title: 'Users & Roles', desc: 'RBAC permissions, admins & evaluators', icon: Users },
-    { id: 'access', title: 'Access Control', desc: 'Role permissions matrix, IP restrictions', icon: ShieldAlert },
-    { id: 'email', title: 'Email & SMS', desc: 'SMTP relays, transaction templates', icon: Mail },
-    { id: 'integrations', title: 'Integrations (API)', desc: 'Razorpay keys, Firebase SDK, Webhooks', icon: Sliders },
-    { id: 'branding', title: 'Branding & Theme', desc: 'Logo assets, color palettes (#10264B)', icon: Palette },
-    { id: 'audit', title: 'Audit Logs', desc: 'Real-time security log and trail', icon: FileText },
-    { id: 'backup', title: 'Backup & Security', desc: 'Firestore snapshots, export database', icon: Database },
+    { id: 'general', title: 'General Settings', desc: 'Platform, timezone, contact info', icon: Settings, color: 'text-[#F47716] bg-[#FFF3E6] border-[#FDE2C8]' },
+    { id: 'integrations', title: 'Integrations (API)', desc: 'Razorpay, Firebase SDK, Webhooks', icon: Sliders, color: 'text-[#2563EB] bg-[#EFF6FF] border-[#DBEAFE]' },
+    { id: 'branding', title: 'Branding & Theme', desc: 'Logo, colors, themes (#0A1F3D)', icon: Palette, color: 'text-[#7C3AED] bg-[#F5F3FF] border-[#EDE9FE]' },
+    { id: 'audit', title: 'Audit Logs', desc: 'Real-time activity & security logs', icon: FileText, color: 'text-[#F47716] bg-[#FFF7ED] border-[#FFEDD5]' },
+    { id: 'roles', title: 'Users & Roles', desc: 'RBAC, admins & evaluators', icon: Users, color: 'text-[#2563EB] bg-[#EFF6FF] border-[#DBEAFE]' },
+    { id: 'access', title: 'Access Control', desc: 'Role permissions, IP restrictions', icon: ShieldAlert, color: 'text-[#F47716] bg-[#FFF7ED] border-[#FFEDD5]' },
+    { id: 'email', title: 'Email & SMS', desc: 'SMTP, alerts & templates', icon: Mail, color: 'text-[#F47716] bg-[#FFF7ED] border-[#FFEDD5]' },
+    { id: 'backup', title: 'Backup & Security', desc: 'Firestore backups, export database', icon: Database, color: 'text-[#2563EB] bg-[#EFF6FF] border-[#DBEAFE]' },
   ];
+
+  const handleSignatureUpload = (field: 'ceoSignature' | 'directorSignature', file?: File | null) => {
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      alert('Signature image must be under 1 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSettingsForm((prev) => ({ ...prev, [field]: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleOpenAudit = async () => {
     setActiveTab('audit');
@@ -186,16 +206,21 @@ export const AdminSettings: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header matching Image 5 #13 */}
-      <div>
-        <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">System & Settings</h1>
-        <p className="text-xs text-gray-500 mt-0.5">
-          Configure platform, users, integrations and security.
-        </p>
+      {/* Header matching Mockup */}
+      <div className="flex items-start space-x-3">
+        <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200 text-[#F47716] flex items-center justify-center flex-shrink-0">
+          <Settings className="w-5 h-5" />
+        </div>
+        <div>
+          <h1 className="text-xl sm:text-2xl font-black text-[#0A1D37]">System &amp; Settings</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Configure platform users, integrations, security, branding, and official certificate signatories.
+          </p>
+        </div>
       </div>
 
-      {/* 8 Module Cards Grid matching Image 5 #13 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      {/* 8 Horizontal Module Cards Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {settingCards.map((c) => {
           const Icon = c.icon;
           const active = activeTab === c.id;
@@ -207,137 +232,212 @@ export const AdminSettings: React.FC = () => {
                 else if (c.id === 'backup') navigate('/admin/firebase');
                 else setActiveTab(c.id);
               }}
-              className={`p-6 rounded-2xl border transition-all cursor-pointer text-center space-y-3 shadow-sm ${
+              className={`p-4 rounded-2xl border transition-all cursor-pointer flex items-center space-x-3.5 ${
                 active
-                  ? 'border-[#F47716] bg-orange-50/50 shadow-md ring-2 ring-orange-200'
-                  : 'bg-white border-gray-200 hover:border-gray-300 hover:shadow'
+                  ? 'border-[#F47716]/60 bg-[#FFF3E6] shadow-sm ring-1 ring-[#F47716]/25'
+                  : 'bg-white border-slate-200 hover:border-slate-300 shadow-sm'
               }`}
             >
-              <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mx-auto text-[#10264B]">
-                <Icon className={`w-6 h-6 ${active ? 'text-[#F47716]' : 'text-gray-600'}`} />
+              <div className={`w-11 h-11 rounded-xl border flex items-center justify-center flex-shrink-0 ${c.color}`}>
+                <Icon className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="text-xs sm:text-sm font-bold text-[#10264B] leading-tight">{c.title}</h3>
-                <p className="text-[11px] text-gray-400 mt-1 line-clamp-1">{c.desc}</p>
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-[13px] font-extrabold text-[#0A1D37] leading-tight truncate">{c.title}</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{c.desc}</p>
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* General Settings / Certificate Signatories Editor matching Image 4 & Image 5 #13 */}
+      {/* General Settings & Certificate Signatories Editor */}
       {activeTab === 'general' && (
-        <form onSubmit={handleSaveSettings} className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-6">
-          <div className="flex items-center justify-between border-b pb-3">
-            <div>
-              <h3 className="font-bold text-base text-[#10264B] flex items-center space-x-2">
-                <Settings className="w-5 h-5 text-[#F47716]" />
-                <span>General Settings & Certificate Signatories</span>
-              </h3>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Configure official certificate signers, board identification, and organizational details.
-              </p>
+        <form onSubmit={handleSaveSettings} className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+            <div className="flex items-start space-x-3">
+              <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 text-[#F47716] flex items-center justify-center flex-shrink-0">
+                <Users className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="font-black text-base text-[#0A1D37]">
+                  General Settings &amp; Certificate Signatories
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure official certificate signers, board identification, and organizational details.
+                </p>
+              </div>
             </div>
             {settingsSuccess && (
-              <span className="flex items-center space-x-1.5 text-xs text-green-700 bg-green-100 px-3 py-1 rounded-lg font-semibold animate-pulse">
-                <CheckCircle2 className="w-4 h-4 text-green-600" />
+              <span className="flex items-center space-x-1.5 text-xs text-emerald-700 bg-emerald-100 px-3 py-1 rounded-lg font-semibold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 <span>{settingsSuccess}</span>
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* CEO Signatory */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-              <span className="text-xs font-bold text-[#F47716] uppercase tracking-wider block">
-                Certificate Signatory #2 (CEO)
-              </span>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">CEO Full Name</label>
-                <input
-                  type="text"
-                  value={settingsForm.ceoName}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, ceoName: e.target.value })}
-                  placeholder="e.g. Pushpak Wani"
-                  className="w-full text-sm px-3.5 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-[#F47716] focus:outline-none"
-                  required
-                />
+            <div className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50/40">
+              <div className="px-4 py-2.5 bg-orange-50/90 border-b border-orange-100">
+                <span className="text-[11px] font-black text-[#F47716] uppercase tracking-wider">
+                  CERTIFICATE SIGNATORY #2 (CEO)
+                </span>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">CEO Designation Title</label>
-                <input
-                  type="text"
-                  value={settingsForm.ceoTitle}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, ceoTitle: e.target.value })}
-                  placeholder="Chief Executive Officer (CEO)"
-                  className="w-full text-sm px-3.5 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-[#F47716] focus:outline-none"
-                  required
-                />
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-center">
+                <div className="sm:col-span-7 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#0A1D37] mb-1">
+                      CEO Full Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.ceoName}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, ceoName: e.target.value })}
+                      placeholder="e.g. Pushpak Wani"
+                      className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#0A1D37] mb-1">
+                      CEO Designation Title <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.ceoTitle}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, ceoTitle: e.target.value })}
+                      placeholder="Chief Executive Officer (CEO)"
+                      className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-5 bg-white border border-slate-200 rounded-xl p-3 flex flex-col items-center justify-center space-y-2 text-center">
+                  <div className="h-14 w-full flex items-center justify-center overflow-hidden">
+                    {settingsForm.ceoSignature ? (
+                      <img src={settingsForm.ceoSignature} alt="CEO Signature" className="max-h-14 w-auto object-contain" />
+                    ) : (
+                      <span className="font-serif italic text-lg text-[#0A1D37] px-2 truncate">
+                        {settingsForm.ceoName || 'Signature'}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-500 font-semibold">Signature (PNG/JPG)</span>
+                  <label className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-[#0A1D37] cursor-pointer">
+                    <Upload className="w-3 h-3" />
+                    <span>Upload</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      className="hidden"
+                      onChange={(e) => handleSignatureUpload('ceoSignature', e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
               </div>
             </div>
 
             {/* Director Signatory */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-              <span className="text-xs font-bold text-[#10264B] uppercase tracking-wider block">
-                Certificate Signatory #1 (Director)
-              </span>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Director Full Name</label>
-                <input
-                  type="text"
-                  value={settingsForm.directorName}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, directorName: e.target.value })}
-                  placeholder="e.g. Dr. Neha Kulkarni"
-                  className="w-full text-sm px-3.5 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-[#F47716] focus:outline-none"
-                  required
-                />
+            <div className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50/40">
+              <div className="px-4 py-2.5 bg-orange-50/90 border-b border-orange-100">
+                <span className="text-[11px] font-black text-[#F47716] uppercase tracking-wider">
+                  CERTIFICATE SIGNATORY #1 (DIRECTOR)
+                </span>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Director Designation Title</label>
-                <input
-                  type="text"
-                  value={settingsForm.directorTitle}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, directorTitle: e.target.value })}
-                  placeholder="Director – Certification"
-                  className="w-full text-sm px-3.5 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-[#F47716] focus:outline-none"
-                  required
-                />
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-center">
+                <div className="sm:col-span-7 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#0A1D37] mb-1">
+                      Director Full Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.directorName}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, directorName: e.target.value })}
+                      placeholder="e.g. Dr. Neha Kulkarni"
+                      className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#0A1D37] mb-1">
+                      Director Designation Title <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.directorTitle}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, directorTitle: e.target.value })}
+                      placeholder="Director â€“ Certification"
+                      className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-5 bg-white border border-slate-200 rounded-xl p-3 flex flex-col items-center justify-center space-y-2 text-center">
+                  <div className="h-14 w-full flex items-center justify-center overflow-hidden">
+                    {settingsForm.directorSignature ? (
+                      <img src={settingsForm.directorSignature} alt="Director Signature" className="max-h-14 w-auto object-contain" />
+                    ) : (
+                      <span className="font-serif italic text-lg text-[#0A1D37] px-2 truncate">
+                        {settingsForm.directorName || 'Signature'}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-500 font-semibold">Signature (PNG/JPG)</span>
+                  <label className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-bold text-[#0A1D37] cursor-pointer">
+                    <Upload className="w-3 h-3" />
+                    <span>Upload</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      className="hidden"
+                      onChange={(e) => handleSignatureUpload('directorSignature', e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
               </div>
             </div>
 
             {/* Board Information */}
-            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Board Name</label>
+                <label className="block text-xs font-bold text-[#0A1D37] mb-1">
+                  Board Name <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
                   value={settingsForm.boardName}
                   onChange={(e) => setSettingsForm({ ...settingsForm, boardName: e.target.value })}
-                  className="w-full text-sm px-3.5 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-[#F47716] focus:outline-none"
+                  className="w-full text-xs font-medium px-3.5 py-2.5 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
                   required
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Support Email</label>
-                <input
-                  type="email"
-                  value={settingsForm.supportEmail}
-                  onChange={(e) => setSettingsForm({ ...settingsForm, supportEmail: e.target.value })}
-                  className="w-full text-sm px-3.5 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-[#F47716] focus:outline-none"
-                  required
-                />
+                <label className="block text-xs font-bold text-[#0A1D37] mb-1">
+                  Support Email <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    value={settingsForm.supportEmail}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, supportEmail: e.target.value })}
+                    className="w-full text-xs font-medium pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
+                    required
+                  />
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-start pt-1">
             <button
               type="submit"
               disabled={savingSettings}
-              className="bg-[#F47716] hover:bg-[#DC660E] text-white px-6 py-2.5 rounded-xl font-bold text-sm shadow-md transition-all flex items-center space-x-2"
+              className="bg-[#F47716] hover:bg-[#DC660E] text-white px-5 py-2.5 rounded-xl font-bold text-xs shadow-sm transition-all flex items-center space-x-2 cursor-pointer"
             >
-              {savingSettings && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Save Signatories & Settings</span>
+              {savingSettings ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+              <span>Save Signatories &amp; Settings</span>
             </button>
           </div>
         </form>
@@ -390,9 +490,9 @@ export const AdminSettings: React.FC = () => {
                         <td className="py-3 px-4 font-medium text-[#10264B]">{l.module || 'System'}</td>
                         <td className="py-3 px-4 text-gray-600">{l.details}</td>
                         <td className="py-3 px-4 text-gray-500">{l.userEmail || l.adminEmail || 'System'}</td>
-                        <td className="py-3 px-4 font-mono text-gray-400">{l.ipAddress || '—'}</td>
+                        <td className="py-3 px-4 font-mono text-gray-400">{l.ipAddress || 'â€”'}</td>
                         <td className="py-3 px-4 text-gray-400 text-right font-mono text-[11px]">
-                          {l.timestamp ? new Date(l.timestamp).toLocaleString() : '—'}
+                          {l.timestamp ? new Date(l.timestamp).toLocaleString() : 'â€”'}
                         </td>
                       </tr>
                     ))
@@ -424,7 +524,7 @@ export const AdminSettings: React.FC = () => {
                 </span>
               </div>
               <p className="text-gray-500 text-[11px]">
-                Enter your original Razorpay Key ID and Key Secret from your Razorpay Dashboard (Settings → API Keys).
+                Enter your original Razorpay Key ID and Key Secret from your Razorpay Dashboard (Settings â†’ API Keys).
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -466,10 +566,10 @@ export const AdminSettings: React.FC = () => {
           </form>
 
           {/* Dynamic Firebase Cloud Firestore & Auth Integration Card */}
-          <div className="p-5 bg-gradient-to-br from-slate-50 to-white rounded-2xl border border-slate-200 shadow-xs space-y-4">
+          <div className="p-5 bg-gradient-to-br from-slate-50 to-white rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
               <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center flex-shrink-0 shadow-xs">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center flex-shrink-0 shadow-sm">
                   <Cloud className="w-5 h-5 text-amber-500" />
                 </div>
                 <div>
@@ -505,7 +605,7 @@ export const AdminSettings: React.FC = () => {
                 type="button"
                 onClick={handleTestFirebase}
                 disabled={testingFirebase}
-                className="px-4 py-2 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center space-x-2 disabled:opacity-50"
+                className="px-4 py-2 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-lg shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50"
               >
                 {testingFirebase ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
@@ -519,7 +619,7 @@ export const AdminSettings: React.FC = () => {
                 type="button"
                 onClick={handleSyncFirebase}
                 disabled={syncingFirebase}
-                className="px-4 py-2 bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center space-x-2 disabled:opacity-50"
+                className="px-4 py-2 bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] text-white text-xs font-bold rounded-lg shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50"
               >
                 {syncingFirebase ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />

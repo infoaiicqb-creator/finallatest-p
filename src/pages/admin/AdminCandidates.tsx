@@ -21,6 +21,8 @@ import {
   Clock,
   ClipboardList,
   BookOpen,
+  FileCheck2,
+  XCircle,
 } from 'lucide-react';
 
 export const AdminCandidates: React.FC = () => {
@@ -265,30 +267,118 @@ export const AdminCandidates: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2.5">
-            <h1 className="text-xl sm:text-2xl font-black text-[#10264B]">Live Candidate Roster</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#10264B]/10 text-[#10264B]">
-              {candidates.length} Registered Candidates in AIICQB Database
-            </span>
+            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 text-[#F47716] flex items-center justify-center flex-shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-black text-[#0A1D37]">Live Candidate Roster</h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Monitor exam attempts, enrollments, payments, certificate eligibility, and active login sessions.
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Monitor exam attempts, re-enrollments, Razorpay payments, certificate eligibility, and active login sessions.
-          </p>
         </div>
         <button
           onClick={handleOpenAdd}
-          className="px-4 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-lg shadow-sm transition-all flex items-center space-x-1.5 self-start sm:self-auto cursor-pointer"
+          className="px-4 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-1.5 self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Add Candidate</span>
         </button>
       </div>
 
+      {/* 5 Pastel KPI Cards (100% Real Computed Totals) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5">
+        <div className="rounded-2xl p-4 bg-gradient-to-br from-[#FFF3E6] to-[#FFECD9] border border-[#FDE2C8] flex items-center space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-white/90 text-[#F47716] border border-[#FDE2C8] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Users className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xl font-black text-[#0A1F3D] leading-tight">{candidates.length}</div>
+            <div className="text-[11px] font-bold text-slate-700">Total Candidates</div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl p-4 bg-gradient-to-br from-[#EAFBF0] to-[#DFF7E8] border border-[#CEF2DB] flex items-center space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-white/90 text-[#16A34A] border border-[#CEF2DB] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xl font-black text-[#0A1F3D] leading-tight">
+              {
+                candidates.filter(
+                  (c: any) =>
+                    Number(c.activeEnrollmentsCount || 0) > 0 ||
+                    String(c.paymentStatusSummary || '').toLowerCase().includes('paid')
+                ).length
+              }
+            </div>
+            <div className="text-[11px] font-bold text-slate-700">Paid Enrollments</div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl p-4 bg-gradient-to-br from-[#EAF4FF] to-[#E0EEFF] border border-[#D4E7FC] flex items-center space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-white/90 text-[#2563EB] border border-[#D4E7FC] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <ClipboardList className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xl font-black text-[#0A1F3D] leading-tight">
+              {
+                candidates.filter(
+                  (c: any) =>
+                    Number(c.activeEnrollmentsCount || 0) === 0 &&
+                    !String(c.paymentStatusSummary || '').toLowerCase().includes('paid')
+                ).length
+              }
+            </div>
+            <div className="text-[11px] font-bold text-slate-700">Unpaid Enrollments</div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl p-4 bg-gradient-to-br from-[#F3EEFF] to-[#ECE4FF] border border-[#E4DAFC] flex items-center space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-white/90 text-[#7C3AED] border border-[#E4DAFC] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <Award className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xl font-black text-[#0A1F3D] leading-tight">
+              {
+                candidates.filter(
+                  (c: any) =>
+                    Number(c.activeEnrollmentsCount || 0) > 0 &&
+                    !String(c.certificateEligibility || '').startsWith('Issued') &&
+                    String(c.certificateEligibility || '') !== 'Eligible'
+                ).length
+              }
+            </div>
+            <div className="text-[11px] font-bold text-slate-700">In Progress (Exams)</div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl p-4 bg-gradient-to-br from-[#FEF7E6] to-[#FDF0D5] border border-[#FBE6B8] flex items-center space-x-3 col-span-2 md:col-span-1">
+          <div className="w-10 h-10 rounded-xl bg-white/90 text-[#F47716] border border-[#FBE6B8] flex items-center justify-center flex-shrink-0 shadow-sm">
+            <FileCheck2 className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xl font-black text-[#0A1F3D] leading-tight">
+              {
+                candidates.filter(
+                  (c: any) =>
+                    String(c.certificateEligibility || '').startsWith('Issued') ||
+                    c.certificateEligibility === 'Eligible'
+                ).length
+              }
+            </div>
+            <div className="text-[11px] font-bold text-slate-700">Certificate Eligible</div>
+          </div>
+        </div>
+      </div>
+
       {/* Filter Bar */}
-      <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex flex-col sm:flex-row gap-3 text-xs">
+      <div className="flex flex-col sm:flex-row gap-3 text-xs">
         <select
           value={selectedDomain}
           onChange={(e) => setSelectedDomain(e.target.value)}
-          className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-medium"
+          className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold shadow-sm cursor-pointer"
         >
           <option value="All Domains">All Domains</option>
           <option value="Software Testing & Quality Engineering">Software Testing &amp; Quality Engineering</option>
@@ -302,7 +392,7 @@ export const AdminCandidates: React.FC = () => {
         <select
           value={selectedStatus}
           onChange={(e) => setSelectedStatus(e.target.value)}
-          className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-medium"
+          className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold shadow-sm cursor-pointer"
         >
           <option value="All">Status: All</option>
           <option value="Active">Active</option>
@@ -312,44 +402,47 @@ export const AdminCandidates: React.FC = () => {
         <select
           value={reEnrollFilter}
           onChange={(e) => setReEnrollFilter(e.target.value as any)}
-          className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none text-gray-700 font-medium"
+          className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none text-[#0A1D37] font-bold shadow-sm cursor-pointer"
         >
           <option value="all">Re-Enroll: All Candidates</option>
-          <option value="failed_max">Failed 3/3 • Re-Enroll Required</option>
+          <option value="failed_max">Failed 3/3 â€¢ Re-Enroll Required</option>
           <option value="re_enrolled">Re-Enrolled (Active / Completed)</option>
         </select>
 
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-2.5" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search by Candidate ID (AIICQB-...), name or email..."
-            className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716]"
+            className="w-full pl-9 pr-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] shadow-sm"
           />
         </div>
       </div>
 
       {/* Candidates Table */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
+            <thead className="bg-[#0A1D37] text-white font-bold text-[11px]">
               <tr>
-                <th className="py-3.5 px-4">Candidate</th>
-                <th className="py-3.5 px-4">Exam Attempts &amp; Re-Enroll</th>
-                <th className="py-3.5 px-4">Payments &amp; Enrollments</th>
-                <th className="py-3.5 px-4">Cert Eligibility</th>
-                <th className="py-3.5 px-4">Session &amp; Last Login</th>
-                <th className="py-3.5 px-4">Account Status</th>
+                <th className="py-3.5 px-3 text-center w-10">#</th>
+                <th className="py-3.5 px-3">Candidate ID</th>
+                <th className="py-3.5 px-3">Candidate Name</th>
+                <th className="py-3.5 px-3">Email</th>
+                <th className="py-3.5 px-3">Exam Attempts &amp; Result</th>
+                <th className="py-3.5 px-3">Payments &amp; Enrollments</th>
+                <th className="py-3.5 px-3">Cert Eligibility</th>
+                <th className="py-3.5 px-3">Session &amp; Last Login</th>
+                <th className="py-3.5 px-3">Account Status</th>
                 <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-slate-100">
               {displayCandidates.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400">
+                  <td colSpan={10} className="py-12 text-center text-gray-400">
                     {loading ? (
                       <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#F47716]" />
                     ) : (
@@ -366,135 +459,149 @@ export const AdminCandidates: React.FC = () => {
               ) : (
                 displayCandidates
                   .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                  .map((c: any) => {
+                  .map((c: any, idx: number) => {
                     const acctSt = String(c.accountStatus || c.status || 'Active');
                     const isActiveAcct = acctSt.toLowerCase() === 'active';
+                    const isPaidCand =
+                      Number(c.activeEnrollmentsCount || 0) > 0 ||
+                      String(c.paymentStatusSummary || '').toLowerCase().includes('paid');
+                    const isEligibleCand =
+                      String(c.certificateEligibility || '').startsWith('Issued') ||
+                      c.certificateEligibility === 'Eligible';
                     return (
                       <tr key={c.id || c.candidateId} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3.5 px-4 align-top">
-                          <span className="font-mono font-bold text-[#F47716] block">{c.candidateId}</span>
-                          <span className="font-bold text-[#10264B] block">{c.fullName}</span>
-                          <span className="text-[11px] text-gray-500 block">{c.email}</span>
+                        <td className="py-3.5 px-3 text-center font-bold text-slate-600 align-middle">
+                          {(currentPage - 1) * pageSize + idx + 1}
                         </td>
-                        <td className="py-3.5 px-4 align-top space-y-1">
-                          <div className="font-semibold text-slate-700">
-                            Total: <span className="text-[#10264B] font-bold">{c.totalAttempts ?? 0}</span> • Failed:{' '}
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                          <span className="inline-block px-3 py-1 rounded-full bg-[#E0ECFF] border border-[#BFDBFE] font-mono font-bold text-[#0A1F3D] text-[11px]">
+                            {c.candidateId}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 align-middle font-bold text-[#0A1D37] whitespace-nowrap">
+                          {c.fullName}
+                        </td>
+                        <td className="py-3.5 px-3 align-middle text-slate-600 text-[11.5px]">
+                          {c.email}
+                        </td>
+                        <td className="py-3.5 px-3 align-middle space-y-1">
+                          <div className="font-semibold text-slate-700 whitespace-nowrap">
+                            Total: <span className="text-[#0A1D37] font-bold">{c.totalAttempts ?? 0}</span>{' '}
+                            <span className="text-slate-300 mx-1">|</span> Failed:{' '}
                             <span className="text-rose-600 font-bold">{c.failedAttempts ?? 0}</span>
                           </div>
-                          {c.maxAttemptsReached ? (
+                          {c.maxAttemptsReached && (
                             <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                              Max Reached • {c.reEnrollmentStatus || 'Re-Enroll Required'}
-                            </span>
-                          ) : (
-                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
-                              {c.reEnrollmentStatus || 'Not Required'}
+                              {c.reEnrollmentStatus || 'Re-Enroll Required'}
                             </span>
                           )}
                           {(Number(c.reEnrollmentCount || 0) > 0 || Number(c.reEnrollmentPaymentsCount || 0) > 0) && (
-                            <div className="text-[10.5px] text-slate-600 space-y-0.5 pt-0.5">
-                              <div>
-                                Re-Enrolls: <strong>{c.reEnrollmentCount ?? 0}</strong> • Active: <strong>{c.activeReEnrollmentsCount ?? 0}</strong> • Done: <strong>{c.completedReEnrollmentsCount ?? 0}</strong>
-                              </div>
-                              <div>
-                                Re-Enroll Pay: <span className="font-bold uppercase text-purple-700">{c.latestReEnrollmentPaymentStatus || 'N/A'}</span>
-                                {Number(c.postReEnrollmentAttemptsCount || 0) > 0 && (
-                                  <> • Post-Re-Enroll: <strong>{c.postReEnrollmentPassedCount ?? 0}/{c.postReEnrollmentAttemptsCount}</strong></>
-                                )}
-                              </div>
+                            <div className="text-[10px] text-slate-500">
+                              Re-Enrolls: <strong>{c.reEnrollmentCount ?? 0}</strong> â€¢ Active: <strong>{c.activeReEnrollmentsCount ?? 0}</strong>
                             </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 align-top space-y-1">
-                          <span className="block font-bold text-[#10264B]">{c.paymentStatusSummary || 'Unpaid'}</span>
-                          <span className="text-[11px] text-slate-500 block">
-                            Active Enrollments: <strong>{c.activeEnrollmentsCount ?? 0}</strong>
+                        <td className="py-3.5 px-3 align-middle space-y-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1 font-bold text-[11px] ${
+                              isPaidCand ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {isPaidCand ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                            <span>{c.paymentStatusSummary || 'Unpaid'}</span>
+                          </span>
+                          <span className="text-[10.5px] text-slate-500 block">
+                            Active Enrollments: <strong className="text-slate-700">{c.activeEnrollmentsCount ?? 0}</strong>
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 align-top">
+                        <td className="py-3.5 px-3 align-middle">
                           <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                              String(c.certificateEligibility || '').startsWith('Issued') || c.certificateEligibility === 'Eligible'
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                              isEligibleCand
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                 : String(c.certificateEligibility || '').startsWith('Blocked')
                                   ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                                  : isPaidCand
+                                    ? 'bg-sky-50 text-blue-700 border-sky-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
                             }`}
                           >
-                            {c.certificateEligibility || 'Not Enrolled'}
+                            {c.certificateEligibility || 'Unpaid'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 align-top space-y-1">
+                        <td className="py-3.5 px-3 align-middle space-y-0.5">
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`w-2 h-2 rounded-full flex-shrink-0 ${
                                 c.activeSession?.isActive ? 'bg-emerald-500' : 'bg-slate-300'
                               }`}
                             />
-                            <span className="font-semibold text-[11px] text-slate-700 truncate max-w-[140px]">
+                            <span className="font-semibold text-[11px] text-[#0A1D37] truncate max-w-[140px]">
                               {c.activeSession?.isActive ? c.activeSession.deviceInfo || 'Active Session' : 'Offline'}
                             </span>
                           </div>
-                          <span className="text-[10.5px] text-gray-400 block">
+                          <span className="text-[10px] text-slate-400 block">
                             Last Login: {formatDateTime(c.lastLoginAt)}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 align-top">
+                        <td className="py-3.5 px-3 align-middle">
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
                               isActiveAcct
-                                ? 'bg-green-50 text-green-700 border-green-200'
-                                : 'bg-red-50 text-red-700 border-red-200'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
                             }`}
                           >
-                            {acctSt}
+                            <span className={`w-1.5 h-1.5 rounded-full ${isActiveAcct ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                            <span>{acctSt}</span>
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 align-top text-right space-x-1 whitespace-nowrap">
-                          <button
-                            onClick={() => handleViewCandidate(c.candidateId || c.uid)}
-                            className="p-1.5 rounded-lg text-slate-600 hover:text-[#10264B] hover:bg-slate-100 transition-colors cursor-pointer"
-                            title="View History & Details"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleOpenEdit(c)}
-                            className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition-colors cursor-pointer"
-                            title="Edit Candidate"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleRevokeSessions(c)}
-                            className="p-1.5 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer"
-                            title="Revoke Active Sessions"
-                          >
-                            <ShieldOff className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleToggleAccountStatus(c)}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                              isActiveAcct
-                                ? 'text-orange-600 hover:bg-orange-50'
-                                : 'text-emerald-600 hover:bg-emerald-50'
-                            }`}
-                            title={isActiveAcct ? 'Deactivate Candidate' : 'Reactivate Candidate'}
-                          >
-                            <Power className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() =>
-                              setConfirmDeleteTarget({
-                                candidateId: c.candidateId || c.uid || c.id,
-                                fullName: c.fullName,
-                                email: c.email,
-                              })
-                            }
-                            className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                            title="Delete Candidate Account"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                        <td className="py-3.5 px-4 align-middle text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() => handleViewCandidate(c.candidateId || c.uid)}
+                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0A1D37] hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              title="View History & Details"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleOpenEdit(c)}
+                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              title="Edit Candidate"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleRevokeSessions(c)}
+                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-amber-600 hover:bg-amber-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              title="Revoke Active Sessions"
+                            >
+                              <ShieldOff className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleToggleAccountStatus(c)}
+                              className={`w-7 h-7 rounded-lg border border-slate-200 bg-white inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                isActiveAcct ? 'text-orange-600 hover:bg-orange-50' : 'text-emerald-600 hover:bg-emerald-50'
+                              }`}
+                              title={isActiveAcct ? 'Deactivate Candidate' : 'Reactivate Candidate'}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setConfirmDeleteTarget({
+                                  candidateId: c.candidateId || c.uid || c.id,
+                                  fullName: c.fullName,
+                                  email: c.email,
+                                })
+                              }
+                              className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              title="Delete Candidate Account"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -519,7 +626,7 @@ export const AdminCandidates: React.FC = () => {
 
       {/* Confirmation Popup before Deleting User */}
       {confirmDeleteTarget && (
-        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-100">
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
@@ -729,7 +836,7 @@ export const AdminCandidates: React.FC = () => {
                                 <span className="font-semibold text-[#10264B]">{cert.certificationName}</span>
                               </div>
                               <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
-                                {cert.status || 'Issued'} • {cert.examScore ?? cert.score}%
+                                {cert.status || 'Issued'} â€¢ {cert.examScore ?? cert.score}%
                               </span>
                             </div>
                           ))}
@@ -751,7 +858,7 @@ export const AdminCandidates: React.FC = () => {
                               {att.certificationName} ({att.levelName || att.certificationLevel || 'Standard'})
                             </span>
                             <span className="text-[11px] text-slate-500">
-                              Cycle {att.attemptCycle || 1} • Attempt {att.attemptNumber || 1} of {att.allowedAttempts || 3} •{' '}
+                              Cycle {att.attemptCycle || 1} â€¢ Attempt {att.attemptNumber || 1} of {att.allowedAttempts || 3} â€¢{' '}
                               {formatDateTime(att.submittedAt || att.startTime || att.createdAt)}
                             </span>
                           </div>
@@ -791,7 +898,7 @@ export const AdminCandidates: React.FC = () => {
                               )}
                             </span>
                             <span className="font-mono text-[11px] text-slate-500 block">
-                              Order: {pay.razorpayOrderId || 'N/A'} • Payment: {pay.razorpayPaymentId || pay.paymentId}
+                              Order: {pay.razorpayOrderId || 'N/A'} â€¢ Payment: {pay.razorpayPaymentId || pay.paymentId}
                             </span>
                           </div>
                           <div className="text-right">
@@ -831,11 +938,11 @@ export const AdminCandidates: React.FC = () => {
                               )}
                             </span>
                             <span className="font-mono text-[11px] text-slate-500 block">
-                              {enr.enrollmentId || enr.id} • Cycle {enr.attemptCycle || 1} • Remaining Attempts: {enr.attemptsRemaining ?? 1}/{enr.totalAttemptsAllowed ?? 1}
+                              {enr.enrollmentId || enr.id} â€¢ Cycle {enr.attemptCycle || 1} â€¢ Remaining Attempts: {enr.attemptsRemaining ?? 1}/{enr.totalAttemptsAllowed ?? 1}
                             </span>
                             {(enr.isReEnrollment || Number(enr.previousAttemptCount || 0) > 0) && (
                               <span className="text-[10.5px] text-slate-600 block mt-0.5">
-                                Prev Failed Attempts: {enr.previousAttemptCount ?? 1} • Order: {enr.razorpayOrderId || 'N/A'} • Payment: {enr.paymentId || 'N/A'}
+                                Prev Failed Attempts: {enr.previousAttemptCount ?? 1} â€¢ Order: {enr.razorpayOrderId || 'N/A'} â€¢ Payment: {enr.paymentId || 'N/A'}
                               </span>
                             )}
                           </div>

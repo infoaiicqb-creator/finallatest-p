@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import {
@@ -309,14 +309,14 @@ export const AdminMemberships: React.FC = () => {
         {/* Action Controls & Permissions Badge */}
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           {/* Permission Badge */}
-          <span className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+          <span className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Full CRUD Authorized ✓</span>
+            <span>Full CRUD Authorized âœ“</span>
           </span>
 
           <button
             onClick={exportCSV}
-            className="p-2.5 bg-white border border-gray-300 hover:border-[#10264B] text-gray-600 rounded-xl hover:text-[#10264B] transition-all cursor-pointer shadow-2xs flex items-center space-x-1.5 text-xs font-bold"
+            className="p-2.5 bg-white border border-gray-300 hover:border-[#10264B] text-gray-600 rounded-xl hover:text-[#10264B] transition-all cursor-pointer shadow-sm flex items-center space-x-1.5 text-xs font-bold"
             title="Export CSV"
           >
             <Download className="w-4 h-4" />
@@ -326,7 +326,7 @@ export const AdminMemberships: React.FC = () => {
           <button
             onClick={fetchMemberships}
             disabled={loading}
-            className="p-2.5 bg-white border border-gray-300 hover:border-[#10264B] text-gray-600 rounded-xl hover:text-[#10264B] transition-all cursor-pointer shadow-2xs"
+            className="p-2.5 bg-white border border-gray-300 hover:border-[#10264B] text-gray-600 rounded-xl hover:text-[#10264B] transition-all cursor-pointer shadow-sm"
             title="Refresh Memberships"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -344,7 +344,7 @@ export const AdminMemberships: React.FC = () => {
 
       {/* 4 Overview Statistics Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-[#10264B] flex items-center justify-center flex-shrink-0">
             <BadgeCheck className="w-6 h-6" />
           </div>
@@ -358,7 +358,7 @@ export const AdminMemberships: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
             <CheckCircle2 className="w-6 h-6" />
           </div>
@@ -372,7 +372,7 @@ export const AdminMemberships: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-orange-50 text-[#F47716] flex items-center justify-center flex-shrink-0">
             <Building2 className="w-6 h-6" />
           </div>
@@ -386,7 +386,7 @@ export const AdminMemberships: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs flex items-center space-x-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm flex items-center space-x-4">
           <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
             <User className="w-6 h-6" />
           </div>
@@ -468,7 +468,7 @@ export const AdminMemberships: React.FC = () => {
             </p>
             <button
               onClick={openAddModal}
-              className="inline-flex items-center space-x-1.5 px-4 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
+              className="inline-flex items-center space-x-1.5 px-4 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
             >
               <Plus className="w-4 h-4" />
               <span>Add Membership Now</span>
@@ -614,7 +614,7 @@ export const AdminMemberships: React.FC = () => {
       {/* ADD / EDIT MEMBERSHIP MODAL DIALOG                       */}
       {/* ======================================================== */}
       {isAddEditOpen && (
-        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden transform animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="bg-[#10264B] px-6 py-5 text-white flex items-center justify-between border-b border-slate-800">
@@ -803,7 +803,7 @@ export const AdminMemberships: React.FC = () => {
       {/* VIEW DETAILS MODAL                                      */}
       {/* ======================================================== */}
       {viewingMember && (
-        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden transform animate-in zoom-in-95 duration-150">
             {/* Header */}
             <div className="bg-[#10264B] p-6 text-white flex items-center justify-between border-b border-slate-800">
@@ -900,7 +900,7 @@ export const AdminMemberships: React.FC = () => {
                     setViewingMember(null);
                     openEditModal(toEdit);
                   }}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-sm transition-colors flex items-center space-x-1.5 cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>Edit Membership</span>
@@ -921,7 +921,7 @@ export const AdminMemberships: React.FC = () => {
       {/* DELETE CONFIRMATION DIALOG                               */}
       {/* ======================================================== */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden p-6 space-y-4 animate-in zoom-in-95 duration-150">
             <div className="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
               <AlertCircle className="w-6 h-6" />

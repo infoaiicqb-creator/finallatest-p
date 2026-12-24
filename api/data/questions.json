@@ -3436,7 +3436,6 @@
     "rubric": "Tests standard Java package knowledge.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.792Z",
     "options": [
@@ -3447,7 +3446,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.792Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_11",
@@ -3459,7 +3459,6 @@
     "rubric": "Tests compile-time polymorphism.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.797Z",
     "options": [
@@ -3470,7 +3469,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.798Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_12",
@@ -3482,7 +3482,6 @@
     "rubric": "Tests Java Collections Framework.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.801Z",
     "options": [
@@ -3493,7 +3492,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.801Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_13",
@@ -3505,7 +3505,6 @@
     "rubric": "Tests exception handling.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.803Z",
     "options": [
@@ -3516,7 +3515,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.803Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_14",
@@ -3528,7 +3528,6 @@
     "rubric": "Tests String API knowledge.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.807Z",
     "options": [
@@ -3539,7 +3538,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.807Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_15",
@@ -3551,7 +3551,6 @@
     "rubric": "Tests this keyword.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.813Z",
     "options": [
@@ -3562,7 +3561,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.813Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_16",
@@ -3574,7 +3574,6 @@
     "rubric": "Tests primitive and reference types.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.816Z",
     "options": [
@@ -3585,7 +3584,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.816Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_17",
@@ -3597,7 +3597,6 @@
     "rubric": "Tests Java default field values.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.818Z",
     "options": [
@@ -3608,7 +3607,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.818Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_18",
@@ -3620,7 +3620,6 @@
     "rubric": "Tests interface implementation.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.822Z",
     "options": [
@@ -3631,7 +3630,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.822Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_19",
@@ -3643,7 +3643,6 @@
     "rubric": "Tests Set collection fundamentals.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.828Z",
     "options": [
@@ -3654,7 +3653,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.828Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_2",
@@ -3666,7 +3666,6 @@
     "rubric": "Tests knowledge of the Java application entry point.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.755Z",
     "options": [
@@ -3677,7 +3676,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.755Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_20",
@@ -3689,7 +3689,6 @@
     "rubric": "Tests object initialization.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.830Z",
     "options": [
@@ -3700,7 +3699,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.830Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_21",
@@ -3712,7 +3712,6 @@
     "rubric": "Tests Java syntax fundamentals.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.833Z",
     "options": [
@@ -3723,7 +3722,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.833Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_22",
@@ -3735,7 +3735,6 @@
     "rubric": "Tests variable declaration.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.835Z",
     "options": [
@@ -3746,7 +3745,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.836Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_23",
@@ -3758,7 +3758,6 @@
     "rubric": "Tests logical operators.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.839Z",
     "options": [
@@ -3769,7 +3768,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.839Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_24",
@@ -3781,7 +3781,6 @@
     "rubric": "Tests array indexing.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.843Z",
     "options": [
@@ -3792,7 +3791,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.843Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_25",
@@ -3804,7 +3804,6 @@
     "rubric": "Tests array properties.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.846Z",
     "options": [
@@ -3815,7 +3814,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.846Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_26",
@@ -3827,7 +3827,6 @@
     "rubric": "Tests mutable string handling.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.849Z",
     "options": [
@@ -3838,7 +3837,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.849Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_27",
@@ -3850,7 +3850,6 @@
     "rubric": "Tests wrapper class methods.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.852Z",
     "options": [
@@ -3861,7 +3860,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.852Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_28",
@@ -3873,7 +3873,6 @@
     "rubric": "Tests loop control statements.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.854Z",
     "options": [
@@ -3884,7 +3883,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.855Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_29",
@@ -3896,7 +3896,6 @@
     "rubric": "Tests continue statement usage.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.857Z",
     "options": [
@@ -3907,7 +3906,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.857Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_3",
@@ -3919,7 +3919,6 @@
     "rubric": "Tests primitive data type knowledge.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.759Z",
     "options": [
@@ -3930,7 +3929,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.760Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_30",
@@ -3942,7 +3942,6 @@
     "rubric": "Tests object-oriented abstraction.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.860Z",
     "options": [
@@ -3953,7 +3952,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.860Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_31",
@@ -3965,7 +3965,6 @@
     "rubric": "Tests encapsulation fundamentals.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.865Z",
     "options": [
@@ -3976,7 +3975,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.865Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_32",
@@ -3988,7 +3988,6 @@
     "rubric": "Tests superclass constructor usage.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.868Z",
     "options": [
@@ -3999,7 +3998,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.868Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_33",
@@ -4011,7 +4011,6 @@
     "rubric": "Tests Java platform architecture.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.873Z",
     "options": [
@@ -4022,7 +4021,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.874Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_34",
@@ -4034,7 +4034,6 @@
     "rubric": "Tests Java development environment knowledge.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.877Z",
     "options": [
@@ -4045,7 +4044,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.877Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_35",
@@ -4057,7 +4057,6 @@
     "rubric": "Tests Java compilation commands.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.880Z",
     "options": [
@@ -4068,7 +4067,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.881Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_36",
@@ -4080,7 +4080,6 @@
     "rubric": "Tests common runtime exceptions.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.886Z",
     "options": [
@@ -4091,7 +4090,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.886Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_37",
@@ -4103,7 +4103,6 @@
     "rubric": "Tests finally block behavior.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.890Z",
     "options": [
@@ -4114,7 +4113,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.890Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_38",
@@ -4126,7 +4126,6 @@
     "rubric": "Tests exception throwing syntax.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.893Z",
     "options": [
@@ -4137,7 +4136,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.893Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_39",
@@ -4149,7 +4149,6 @@
     "rubric": "Tests String comparison.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.896Z",
     "options": [
@@ -4160,7 +4159,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.897Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_4",
@@ -4172,7 +4172,6 @@
     "rubric": "Tests Java object creation.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.768Z",
     "options": [
@@ -4183,7 +4182,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.768Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_40",
@@ -4195,7 +4195,6 @@
     "rubric": "Tests String manipulation.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.905Z",
     "options": [
@@ -4206,7 +4205,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.905Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_41",
@@ -4218,7 +4218,6 @@
     "rubric": "Tests Java class hierarchy.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.909Z",
     "options": [
@@ -4229,7 +4228,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.909Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_42",
@@ -4241,7 +4241,6 @@
     "rubric": "Tests List collection behavior.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.913Z",
     "options": [
@@ -4252,7 +4251,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.913Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_43",
@@ -4264,7 +4264,6 @@
     "rubric": "Tests collection iteration.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.916Z",
     "options": [
@@ -4275,7 +4274,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.916Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_44",
@@ -4287,7 +4287,6 @@
     "rubric": "Tests static method fundamentals.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.919Z",
     "options": [
@@ -4298,7 +4297,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.920Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_45",
@@ -4310,7 +4310,6 @@
     "rubric": "Tests conditional statements.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.923Z",
     "options": [
@@ -4321,7 +4320,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.924Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_46",
@@ -4333,7 +4333,6 @@
     "rubric": "Tests abstract class declarations.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.929Z",
     "options": [
@@ -4344,7 +4343,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.929Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_47",
@@ -4356,7 +4356,6 @@
     "rubric": "Tests Java identifier naming rules.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.936Z",
     "options": [
@@ -4367,7 +4366,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.936Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_48",
@@ -4379,7 +4379,6 @@
     "rubric": "Tests arithmetic remainder operator.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.940Z",
     "options": [
@@ -4390,7 +4389,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.940Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_49",
@@ -4402,7 +4402,6 @@
     "rubric": "Tests Java method return statements.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.944Z",
     "options": [
@@ -4413,7 +4412,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.944Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_5",
@@ -4425,7 +4425,6 @@
     "rubric": "Tests comparison operators.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.773Z",
     "options": [
@@ -4436,7 +4435,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.773Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_50",
@@ -4448,7 +4448,6 @@
     "rubric": "Tests basic console input handling.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.949Z",
     "options": [
@@ -4459,7 +4458,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.949Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_51",
@@ -4471,7 +4471,6 @@
     "rubric": "Tests interface declaration syntax.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.953Z",
     "options": [
@@ -4482,7 +4481,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.953Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_6",
@@ -4494,7 +4494,6 @@
     "rubric": "Tests Java looping structures.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.778Z",
     "options": [
@@ -4505,7 +4504,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.778Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_7",
@@ -4517,7 +4517,6 @@
     "rubric": "Tests inheritance fundamentals.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.782Z",
     "options": [
@@ -4528,7 +4527,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.782Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_8",
@@ -4540,7 +4540,6 @@
     "rubric": "Tests access modifier knowledge.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.785Z",
     "options": [
@@ -4551,7 +4550,8 @@
     ],
     "correctAnswer": 3,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.786Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796370464737_9",
@@ -4563,7 +4563,6 @@
     "rubric": "Tests final keyword usage.",
     "examLevel": "Foundation Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Easy",
     "createdAt": "2026-12-04T07:47:44.789Z",
     "options": [
@@ -4574,7 +4573,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T07:47:44.789Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_25",
@@ -4586,7 +4586,6 @@
     "rubric": "Evaluates Spring container fundamentals.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.321Z",
     "options": [
@@ -4597,7 +4596,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.321Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_26",
@@ -4609,7 +4609,6 @@
     "rubric": "Assesses Spring transaction management configuration.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.325Z",
     "options": [
@@ -4620,7 +4619,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.325Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_27",
@@ -4632,7 +4632,6 @@
     "rubric": "Evaluates advanced Spring AOP and transaction proxy behavior.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.329Z",
     "options": [
@@ -4643,7 +4642,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.329Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_28",
@@ -4655,7 +4655,6 @@
     "rubric": "Tests REST API semantics and idempotency.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.332Z",
     "options": [
@@ -4666,7 +4665,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.332Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_29",
@@ -4678,7 +4678,6 @@
     "rubric": "Evaluates REST API response design and asynchronous workflows.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.337Z",
     "options": [
@@ -4689,7 +4688,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.337Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_30",
@@ -4701,7 +4701,6 @@
     "rubric": "Assesses enterprise API security and access-control implementation.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.341Z",
     "options": [
@@ -4712,7 +4711,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.341Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_31",
@@ -4724,7 +4724,6 @@
     "rubric": "Tests token-based authentication and security fundamentals.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.344Z",
     "options": [
@@ -4735,7 +4734,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.344Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_32",
@@ -4747,7 +4747,6 @@
     "rubric": "Evaluates knowledge of object-oriented design patterns.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.349Z",
     "options": [
@@ -4758,7 +4757,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.349Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_33",
@@ -4770,7 +4770,6 @@
     "rubric": "Tests behavioral design patterns and flexible application architecture.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.356Z",
     "options": [
@@ -4781,7 +4780,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.356Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_34",
@@ -4793,7 +4793,6 @@
     "rubric": "Evaluates creational design patterns and object construction.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.360Z",
     "options": [
@@ -4804,7 +4803,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.360Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_35",
@@ -4816,7 +4816,6 @@
     "rubric": "Assesses SOLID principles and loosely coupled architecture.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.364Z",
     "options": [
@@ -4827,7 +4826,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.364Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_36",
@@ -4839,7 +4839,6 @@
     "rubric": "Tests structural design patterns and integration techniques.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.368Z",
     "options": [
@@ -4850,7 +4849,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.368Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_37",
@@ -4862,7 +4862,6 @@
     "rubric": "Evaluates JDBC implementation and secure database access.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.371Z",
     "options": [
@@ -4873,7 +4872,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.371Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_38",
@@ -4885,7 +4885,6 @@
     "rubric": "Assesses database performance optimization and resource management.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.378Z",
     "options": [
@@ -4896,7 +4895,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.378Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_39",
@@ -4908,7 +4908,6 @@
     "rubric": "Tests relational database transaction fundamentals.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.381Z",
     "options": [
@@ -4919,7 +4918,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.381Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_40",
@@ -4931,7 +4931,6 @@
     "rubric": "Evaluates ORM performance analysis and database query optimization.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.384Z",
     "options": [
@@ -4942,7 +4941,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.384Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_41",
@@ -4954,7 +4954,6 @@
     "rubric": "Tests Hibernate association fetching and query optimization.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.388Z",
     "options": [
@@ -4965,7 +4964,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.388Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_42",
@@ -4977,7 +4977,6 @@
     "rubric": "Evaluates Hibernate caching architecture and persistence performance.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.390Z",
     "options": [
@@ -4988,7 +4987,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.391Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_43",
@@ -5000,7 +5000,6 @@
     "rubric": "Tests advanced database concurrency and transaction isolation.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.396Z",
     "options": [
@@ -5011,7 +5010,8 @@
     ],
     "correctAnswer": 3,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.397Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_44",
@@ -5023,7 +5023,6 @@
     "rubric": "Assesses distributed systems architecture and service boundaries.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.401Z",
     "options": [
@@ -5034,7 +5033,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.401Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_45",
@@ -5046,7 +5046,6 @@
     "rubric": "Evaluates microservices infrastructure and API management.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.405Z",
     "options": [
@@ -5057,7 +5056,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.406Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_46",
@@ -5069,7 +5069,6 @@
     "rubric": "Tests fault tolerance and distributed service resilience.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.409Z",
     "options": [
@@ -5080,7 +5079,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.409Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_47",
@@ -5092,7 +5092,6 @@
     "rubric": "Assesses distributed transaction coordination and compensation strategies.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.412Z",
     "options": [
@@ -5103,7 +5102,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.413Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_48",
@@ -5115,7 +5115,6 @@
     "rubric": "Evaluates reliable event processing and duplicate message handling.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.421Z",
     "options": [
@@ -5126,7 +5125,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.421Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_49",
@@ -5138,7 +5138,6 @@
     "rubric": "Tests event-driven architecture reliability and consistency.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.424Z",
     "options": [
@@ -5149,7 +5148,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.424Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_50",
@@ -5161,7 +5161,6 @@
     "rubric": "Evaluates production configuration management and deployment practices.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.428Z",
     "options": [
@@ -5172,7 +5171,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.428Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_51",
@@ -5184,7 +5184,6 @@
     "rubric": "Assesses software testing strategy and component integration.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.431Z",
     "options": [
@@ -5195,7 +5194,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.431Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_52",
@@ -5207,7 +5207,6 @@
     "rubric": "Tests Java unit testing and mocking framework fundamentals.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.434Z",
     "options": [
@@ -5218,7 +5217,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.434Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_53",
@@ -5230,7 +5230,6 @@
     "rubric": "Evaluates modern integration testing and reproducible test environments.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.440Z",
     "options": [
@@ -5241,7 +5240,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.440Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_54",
@@ -5253,7 +5253,6 @@
     "rubric": "Tests JVM troubleshooting and memory analysis capabilities.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.443Z",
     "options": [
@@ -5264,7 +5263,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.443Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_55",
@@ -5276,7 +5276,6 @@
     "rubric": "Assesses JVM monitoring and diagnostic tool knowledge.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.446Z",
     "options": [
@@ -5287,7 +5286,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.447Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_56",
@@ -5299,7 +5299,6 @@
     "rubric": "Evaluates production troubleshooting and performance diagnosis.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.449Z",
     "options": [
@@ -5310,7 +5309,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.450Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_57",
@@ -5322,7 +5322,6 @@
     "rubric": "Tests memory optimization and garbage collection awareness.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.453Z",
     "options": [
@@ -5333,7 +5332,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.453Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_58",
@@ -5345,7 +5345,6 @@
     "rubric": "Evaluates advanced Java runtime introspection.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.460Z",
     "options": [
@@ -5356,7 +5355,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.460Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_59",
@@ -5368,7 +5368,6 @@
     "rubric": "Assesses secure coding and deserialization vulnerability awareness.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.464Z",
     "options": [
@@ -5379,7 +5378,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.464Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_60",
@@ -5391,7 +5391,6 @@
     "rubric": "Tests password security and enterprise secure coding practices.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.468Z",
     "options": [
@@ -5402,7 +5401,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.468Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_61",
@@ -5414,7 +5414,6 @@
     "rubric": "Evaluates immutability, encapsulation, and thread-safety design.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.471Z",
     "options": [
@@ -5425,7 +5424,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.471Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_62",
@@ -5437,7 +5437,6 @@
     "rubric": "Tests advanced generic programming and runtime type behavior.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.475Z",
     "options": [
@@ -5448,7 +5447,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.475Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_63",
@@ -5460,7 +5460,6 @@
     "rubric": "Assesses wildcard variance and generic API design.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.480Z",
     "options": [
@@ -5471,7 +5470,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.481Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_64",
@@ -5483,7 +5483,6 @@
     "rubric": "Tests Java object contracts and collection correctness.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.484Z",
     "options": [
@@ -5494,7 +5493,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.485Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_65",
@@ -5506,7 +5506,6 @@
     "rubric": "Evaluates collection selection, sorting, and complexity.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.489Z",
     "options": [
@@ -5517,7 +5516,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.489Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_66",
@@ -5529,7 +5529,6 @@
     "rubric": "Tests advanced concurrent collection implementation concepts.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.493Z",
     "options": [
@@ -5540,7 +5539,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.493Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_67",
@@ -5552,7 +5552,6 @@
     "rubric": "Assesses efficient Java I/O and memory-conscious processing.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.497Z",
     "options": [
@@ -5563,7 +5562,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.497Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_68",
@@ -5575,7 +5575,6 @@
     "rubric": "Evaluates advanced Java networking and non-blocking I/O.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.504Z",
     "options": [
@@ -5586,7 +5585,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.504Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_69",
@@ -5598,7 +5598,6 @@
     "rubric": "Tests exception handling and resource lifecycle management.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.508Z",
     "options": [
@@ -5609,7 +5608,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.508Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_70",
@@ -5621,7 +5621,6 @@
     "rubric": "Evaluates robust exception handling and diagnostic traceability.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.514Z",
     "options": [
@@ -5632,7 +5631,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.514Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_71",
@@ -5644,7 +5644,6 @@
     "rubric": "Assesses production-grade distributed messaging reliability.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.518Z",
     "options": [
@@ -5655,7 +5654,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.518Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_72",
@@ -5667,7 +5667,6 @@
     "rubric": "Evaluates SQL performance optimization and application database engineering.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.523Z",
     "options": [
@@ -5678,7 +5677,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.523Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_73",
@@ -5690,7 +5690,6 @@
     "rubric": "Tests scalable application design and production concurrency management.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T08:48:47.528Z",
     "options": [
@@ -5701,7 +5700,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.528Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796374127173_74",
@@ -5713,7 +5713,6 @@
     "rubric": "Evaluates production monitoring, diagnostics, and distributed tracing.",
     "examLevel": "Professional Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Medium",
     "createdAt": "2026-12-04T08:48:47.532Z",
     "options": [
@@ -5724,7 +5723,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T08:48:47.532Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_34",
@@ -5736,7 +5736,6 @@
     "rubric": "Assesses secure observability and production data protection.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.273Z",
     "options": [
@@ -5747,7 +5746,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.273Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_35",
@@ -5759,7 +5759,6 @@
     "rubric": "Evaluates distributed data consistency and system architecture.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.278Z",
     "options": [
@@ -5770,7 +5769,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.279Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_36",
@@ -5782,7 +5782,6 @@
     "rubric": "Tests distributed event publishing and reliable transactional integration.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.283Z",
     "options": [
@@ -5793,7 +5792,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.283Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_37",
@@ -5805,7 +5805,6 @@
     "rubric": "Evaluates distributed transaction orchestration and compensation.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.291Z",
     "options": [
@@ -5816,7 +5815,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.292Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_38",
@@ -5828,7 +5828,6 @@
     "rubric": "Tests financial transaction reliability and distributed idempotency.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.297Z",
     "options": [
@@ -5839,7 +5838,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.298Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_39",
@@ -5851,7 +5851,6 @@
     "rubric": "Assesses resilience engineering and fault isolation.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:08:41.302Z",
     "options": [
@@ -5862,7 +5861,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.302Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_40",
@@ -5874,7 +5874,6 @@
     "rubric": "Evaluates distributed retry strategies and cascading failure prevention.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.307Z",
     "options": [
@@ -5885,7 +5884,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.307Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_41",
@@ -5897,7 +5897,6 @@
     "rubric": "Tests fault isolation and resilient microservice architecture.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.315Z",
     "options": [
@@ -5908,7 +5907,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.315Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_42",
@@ -5920,7 +5920,6 @@
     "rubric": "Assesses database concurrency control and transaction isolation.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.321Z",
     "options": [
@@ -5931,7 +5930,8 @@
     ],
     "correctAnswer": 3,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.321Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_43",
@@ -5943,7 +5943,6 @@
     "rubric": "Tests advanced relational database isolation anomalies.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.325Z",
     "options": [
@@ -5954,7 +5953,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.325Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_44",
@@ -5966,7 +5966,6 @@
     "rubric": "Evaluates concurrency-safe persistence and optimistic locking.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.330Z",
     "options": [
@@ -5977,7 +5976,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.330Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_45",
@@ -5989,7 +5989,6 @@
     "rubric": "Tests Hibernate versioning and persistence concurrency.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:08:41.337Z",
     "options": [
@@ -6000,7 +5999,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.337Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_46",
@@ -6012,7 +6012,6 @@
     "rubric": "Evaluates ORM fetching strategy and persistence performance.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.341Z",
     "options": [
@@ -6023,7 +6022,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.341Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_47",
@@ -6035,7 +6035,6 @@
     "rubric": "Assesses advanced database performance engineering.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.346Z",
     "options": [
@@ -6046,7 +6045,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.346Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_48",
@@ -6058,7 +6058,6 @@
     "rubric": "Tests database resource management and throughput optimization.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.350Z",
     "options": [
@@ -6069,7 +6068,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.350Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_49",
@@ -6081,7 +6081,6 @@
     "rubric": "Evaluates advanced cache consistency and high-concurrency performance.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.357Z",
     "options": [
@@ -6092,7 +6091,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.357Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_50",
@@ -6104,7 +6104,6 @@
     "rubric": "Tests caching algorithms and memory management.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:08:41.361Z",
     "options": [
@@ -6115,7 +6114,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.361Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_51",
@@ -6127,7 +6127,6 @@
     "rubric": "Assesses distributed cache consistency and invalidation design.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.366Z",
     "options": [
@@ -6138,7 +6137,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.366Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_52",
@@ -6150,7 +6150,6 @@
     "rubric": "Tests concurrent collection selection and scalable data access.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:08:41.372Z",
     "options": [
@@ -6161,7 +6160,8 @@
     ],
     "correctAnswer": 2,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.372Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_53",
@@ -6173,7 +6173,6 @@
     "rubric": "Evaluates Java extensibility and service-provider architecture.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.379Z",
     "options": [
@@ -6184,7 +6183,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.379Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_54",
@@ -6196,7 +6196,6 @@
     "rubric": "Tests Java module system architecture and dependency encapsulation.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.383Z",
     "options": [
@@ -6207,7 +6206,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.384Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_55",
@@ -6219,7 +6219,6 @@
     "rubric": "Evaluates API compatibility and enterprise library design.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.388Z",
     "options": [
@@ -6230,7 +6229,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.388Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_56",
@@ -6242,7 +6242,6 @@
     "rubric": "Assesses modern Java type-system design and sealed hierarchies.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.394Z",
     "options": [
@@ -6253,7 +6252,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.394Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_57",
@@ -6265,7 +6265,6 @@
     "rubric": "Tests modern Java language features and type-safe branching.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.403Z",
     "options": [
@@ -6276,7 +6275,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.403Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_58",
@@ -6288,7 +6288,6 @@
     "rubric": "Evaluates advanced Java native interoperability and memory management.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.408Z",
     "options": [
@@ -6299,7 +6298,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.408Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_59",
@@ -6311,7 +6311,6 @@
     "rubric": "Tests JVM performance diagnosis and garbage collection tuning.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.413Z",
     "options": [
@@ -6322,7 +6321,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.413Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_60",
@@ -6334,7 +6334,6 @@
     "rubric": "Assesses rigorous JVM benchmarking and performance measurement.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.419Z",
     "options": [
@@ -6345,7 +6344,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.420Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_61",
@@ -6357,7 +6357,6 @@
     "rubric": "Evaluates JIT behavior and benchmark correctness.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.427Z",
     "options": [
@@ -6368,7 +6367,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.427Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_62",
@@ -6380,7 +6380,6 @@
     "rubric": "Tests production concurrency diagnosis and lock-contention analysis.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.433Z",
     "options": [
@@ -6391,7 +6390,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.433Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_63",
@@ -6403,7 +6403,6 @@
     "rubric": "Evaluates thread safety and immutable domain modeling.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:08:41.443Z",
     "options": [
@@ -6414,7 +6413,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.443Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_64",
@@ -6426,7 +6426,6 @@
     "rubric": "Assesses safe publication and Java Memory Model guarantees.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.449Z",
     "options": [
@@ -6437,7 +6436,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.450Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_65",
@@ -6449,7 +6449,6 @@
     "rubric": "Evaluates serialization compatibility and object versioning.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.456Z",
     "options": [
@@ -6460,7 +6459,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.457Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_66",
@@ -6472,7 +6472,6 @@
     "rubric": "Tests advanced Java security and deserialization threat modeling.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.464Z",
     "options": [
@@ -6483,7 +6482,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.464Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_67",
@@ -6495,7 +6495,6 @@
     "rubric": "Assesses advanced concurrency verification and stress testing.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.470Z",
     "options": [
@@ -6506,7 +6505,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.471Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_68",
@@ -6518,7 +6518,6 @@
     "rubric": "Tests advanced software quality engineering and test effectiveness.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.476Z",
     "options": [
@@ -6529,7 +6528,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.477Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_69",
@@ -6541,7 +6541,6 @@
     "rubric": "Evaluates deterministic testing and reliable CI pipelines.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.483Z",
     "options": [
@@ -6552,7 +6551,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.484Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_70",
@@ -6564,7 +6564,6 @@
     "rubric": "Assesses distributed API compatibility and service integration quality.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.490Z",
     "options": [
@@ -6575,7 +6574,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.490Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_71",
@@ -6587,7 +6587,6 @@
     "rubric": "Evaluates domain-driven design and enterprise architecture.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.496Z",
     "options": [
@@ -6598,7 +6597,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.496Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_72",
@@ -6610,7 +6610,6 @@
     "rubric": "Tests ports-and-adapters architecture and dependency isolation.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.505Z",
     "options": [
@@ -6621,7 +6620,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.505Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_73",
@@ -6633,7 +6633,6 @@
     "rubric": "Assesses architectural dependency direction and maintainability.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.512Z",
     "options": [
@@ -6644,7 +6643,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.513Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_74",
@@ -6656,7 +6656,6 @@
     "rubric": "Tests high-load system design and resource protection.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.523Z",
     "options": [
@@ -6667,7 +6666,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.523Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_75",
@@ -6679,7 +6679,6 @@
     "rubric": "Evaluates observability and distributed request diagnostics.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:08:41.530Z",
     "options": [
@@ -6690,7 +6689,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.531Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_76",
@@ -6702,7 +6702,6 @@
     "rubric": "Assesses capacity monitoring and production observability.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.537Z",
     "options": [
@@ -6713,7 +6712,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.538Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_77",
@@ -6725,7 +6725,6 @@
     "rubric": "Tests advanced deployment strategies and release risk management.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.546Z",
     "options": [
@@ -6736,7 +6735,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.546Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_78",
@@ -6748,7 +6748,6 @@
     "rubric": "Evaluates API evolution and enterprise compatibility management.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.554Z",
     "options": [
@@ -6759,7 +6758,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.555Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_79",
@@ -6771,7 +6771,6 @@
     "rubric": "Assesses resource lifecycle, graceful shutdown and production reliability.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.566Z",
     "options": [
@@ -6782,7 +6781,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.566Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_80",
@@ -6794,7 +6794,6 @@
     "rubric": "Evaluates queue management and overload control.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.574Z",
     "options": [
@@ -6805,7 +6804,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.574Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_81",
@@ -6817,7 +6817,6 @@
     "rubric": "Tests large-scale data processing and memory-efficient application design.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.580Z",
     "options": [
@@ -6828,7 +6827,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.581Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_82",
@@ -6840,7 +6840,6 @@
     "rubric": "Assesses distributed scheduling and duplicate execution prevention.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.590Z",
     "options": [
@@ -6851,7 +6850,8 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.590Z"
+    "points": 2,
+    "updatedAt": "2026-12-23T11:33:02.189Z"
   },
   {
     "id": "q_imp_1796375321017_83",
@@ -6863,7 +6863,6 @@
     "rubric": "Evaluates end-to-end event-driven reliability and fault tolerance.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-JD-CP-001",
-    "points": 5,
     "difficulty": "Expert",
     "createdAt": "2026-12-04T09:08:41.595Z",
     "options": [
@@ -6874,7 +6873,9 @@
     ],
     "correctAnswer": 1,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:08:41.595Z"
+    "type": "mcq",
+    "points": 2,
+    "updatedAt": "2026-12-23T13:55:29.738Z"
   },
   {
     "id": "q_imp_1796375771292_1",
@@ -6886,7 +6887,6 @@
     "rubric": "High-assurance enterprise systems reliability standard for Expert Level.",
     "examLevel": "Expert Level",
     "certificationCode": "AIICQB-ST-CP-001",
-    "points": 15,
     "difficulty": "Hard",
     "createdAt": "2026-12-04T09:16:11.292Z",
     "options": [
@@ -6897,6 +6897,8 @@
     ],
     "correctAnswer": 0,
     "questionType": "mcq",
-    "updatedAt": "2026-12-04T09:16:11.292Z"
+    "type": "mcq",
+    "points": 2,
+    "updatedAt": "2026-12-23T13:58:51.919Z"
   }
 ]

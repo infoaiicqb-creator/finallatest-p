@@ -1,11 +1,7 @@
 [
   {
     "id": "ex_lvl_exp_st_001",
-    "totalQuestions": 100,
-    "examFee": 1,
-    "examFeeUSD": 0.01,
     "examDuration": 120,
-    "totalMarks": 200,
     "examEligibility": "Minimum 3+ years in QA engineering or architectural experience.",
     "intermediatePercentage": 40,
     "questionBankId": "qb_exp_st_001",
@@ -20,8 +16,6 @@
       "Advanced telemetry, flaky test quarantine strategies, and security validation",
       "Enterprise AI-driven self-healing test automation and executive compliance"
     ],
-    "examFeeINR": 1,
-    "updatedAt": "2026-11-28T22:20:00.000Z",
     "negativeMarkingValue": 0,
     "negativeMarkingEnabled": false,
     "certificationId": "cert_aiicqb_st_cp_001",
@@ -30,7 +24,15 @@
     "certificationCode": "AIICQB-ST-CP-001",
     "hardPercentage": 50,
     "allowedAttempts": 3,
-    "levelStatus": "Active"
+    "levelStatus": "Active",
+    "totalQuestions": 50,
+    "levelCode": "EL",
+    "passingThreshold": 75,
+    "totalMarks": 100,
+    "examFee": 1,
+    "examFeeUSD": 0.01,
+    "examFeeINR": 1,
+    "updatedAt": "2026-12-23T13:57:53.121Z"
   },
   {
     "id": "ex_lvl_exp_wd_001",
@@ -68,8 +70,6 @@
   {
     "id": "ex_lvl_fnd_st_001",
     "totalQuestions": 50,
-    "examFee": 1,
-    "examFeeUSD": 0.01,
     "examDuration": 60,
     "totalMarks": 100,
     "examEligibility": "Open to all software developers, manual testers, QA engineers, and students.",
@@ -86,8 +86,6 @@
       "Locators, page object models, and test reporting",
       "Debugging, traces, and CI/CD basics"
     ],
-    "examFeeINR": 1,
-    "updatedAt": "2026-11-28T22:20:00.000Z",
     "negativeMarkingValue": 0,
     "negativeMarkingEnabled": false,
     "certificationId": "cert_aiicqb_st_cp_001",
@@ -96,7 +94,13 @@
     "certificationCode": "AIICQB-ST-CP-001",
     "hardPercentage": 10,
     "allowedAttempts": 3,
-    "levelStatus": "Active"
+    "levelStatus": "Active",
+    "levelCode": "FL",
+    "passingThreshold": 70,
+    "examFee": 1,
+    "examFeeUSD": 0.01,
+    "examFeeINR": 1,
+    "updatedAt": "2026-12-23T13:57:53.111Z"
   },
   {
     "id": "ex_lvl_fnd_wd_001",
@@ -133,11 +137,7 @@
   },
   {
     "id": "ex_lvl_prf_st_001",
-    "totalQuestions": 75,
-    "examFee": 1,
-    "examFeeUSD": 0.01,
     "examDuration": 90,
-    "totalMarks": 150,
     "examEligibility": "Minimum 1+ years in automation testing or completion of Foundation level.",
     "intermediatePercentage": 50,
     "questionBankId": "qb_prf_st_001",
@@ -152,8 +152,6 @@
       "Custom reporters, authentication reuse, and multi-tenant test suites",
       "Performance testing, visual regression testing, and CI pipeline gating"
     ],
-    "examFeeINR": 1,
-    "updatedAt": "2026-11-28T22:20:00.000Z",
     "negativeMarkingValue": 0,
     "negativeMarkingEnabled": false,
     "certificationId": "cert_aiicqb_st_cp_001",
@@ -162,7 +160,15 @@
     "certificationCode": "AIICQB-ST-CP-001",
     "hardPercentage": 20,
     "allowedAttempts": 3,
-    "levelStatus": "Active"
+    "levelStatus": "Active",
+    "totalQuestions": 50,
+    "levelCode": "PL",
+    "passingThreshold": 70,
+    "totalMarks": 100,
+    "examFee": 1,
+    "examFeeUSD": 0.01,
+    "examFeeINR": 1,
+    "updatedAt": "2026-12-23T13:57:53.116Z"
   },
   {
     "id": "ex_lvl_prf_wd_001",

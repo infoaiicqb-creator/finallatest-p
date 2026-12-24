@@ -582,6 +582,7 @@ export async function getCandidates(req, res) {
 
 export async function createCandidate(req, res) {
   try {
+    await db.hydrateCollections(['users', 'candidates'], { force: true });
     const { fullName, email, phoneNumber, country, domain = 'Technology & IT', status = 'Active' } = req.body;
     if (!fullName || !email) {
       return res.status(400).json({ success: false, message: 'Full name and email are required.' });
@@ -634,6 +635,7 @@ export async function createCandidate(req, res) {
 
 export async function updateCandidate(req, res) {
   try {
+    await db.hydrateCollections(['candidates', 'users'], { force: true });
     const { candidateId } = req.params;
     const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.id === candidateId || c.uid === candidateId);
     if (!candidate) {
@@ -1003,6 +1005,7 @@ export async function addPartner(req, res) {
 
 export async function updatePartner(req, res) {
   try {
+    await db.hydrateCollection('trainingPartners', { force: true });
     const { id } = req.params;
     const partner = db.findOne('trainingPartners', p => p.id === id || p.partnerId === id);
     if (!partner) {
@@ -1023,6 +1026,7 @@ export async function updatePartner(req, res) {
 
 export async function deletePartner(req, res) {
   try {
+    await db.hydrateCollection('trainingPartners', { force: true });
     const { id } = req.params;
     const partner = db.findOne('trainingPartners', p => p.id === id || p.partnerId === id);
     if (!partner) {
@@ -1095,6 +1099,7 @@ export async function addMembership(req, res) {
 
 export async function updateMembership(req, res) {
   try {
+    await db.hydrateCollection('memberships', { force: true });
     const { id } = req.params;
     const member = db.findOne('memberships', m => m.id === id || m.memberId === id);
     if (!member) {
@@ -1114,6 +1119,7 @@ export async function updateMembership(req, res) {
 
 export async function deleteMembership(req, res) {
   try {
+    await db.hydrateCollection('memberships', { force: true });
     const { id } = req.params;
     const member = db.findOne('memberships', m => m.id === id || m.memberId === id);
     if (!member) {
@@ -1164,6 +1170,7 @@ export async function addLMSCourse(req, res) {
 
 export async function updateLMSCourse(req, res) {
   try {
+    await db.hydrateCollection('learningMaterials', { force: true });
     const { id } = req.params;
     const course = db.findOne('learningMaterials', c => c.id === id || c.courseCode === id);
     if (!course) {
@@ -1183,6 +1190,7 @@ export async function updateLMSCourse(req, res) {
 
 export async function deleteLMSCourse(req, res) {
   try {
+    await db.hydrateCollection('learningMaterials', { force: true });
     const { id } = req.params;
     const course = db.findOne('learningMaterials', c => c.id === id || c.courseCode === id);
     if (!course) {
@@ -1231,6 +1239,7 @@ export async function createAnnouncement(req, res) {
 
 export async function updateAnnouncement(req, res) {
   try {
+    await db.hydrateCollection('announcements', { force: true });
     const { id } = req.params;
     const ann = db.findOne('announcements', a => a.id === id);
     if (!ann) {
@@ -1250,6 +1259,7 @@ export async function updateAnnouncement(req, res) {
 
 export async function deleteAnnouncement(req, res) {
   try {
+    await db.hydrateCollection('announcements', { force: true });
     const { id } = req.params;
     const ann = db.findOne('announcements', a => a.id === id);
     if (!ann) {
@@ -1289,13 +1299,27 @@ export async function getSystemSettings(req, res) {
 
 export async function updateSystemSettings(req, res) {
   try {
-    const { ceoName, ceoTitle, directorName, directorTitle, boardName, supportEmail, razorpayKeyId, razorpayKeySecret } = req.body;
+    await db.hydrateCollections(['systemSettings', 'certificates'], { force: true });
+    const {
+      ceoName,
+      ceoTitle,
+      ceoSignature,
+      directorName,
+      directorTitle,
+      directorSignature,
+      boardName,
+      supportEmail,
+      razorpayKeyId,
+      razorpayKeySecret,
+    } = req.body;
     let settings = db.findOne('systemSettings', s => s.id === 'general');
     const updates = {
       ...(ceoName && { ceoName }),
       ...(ceoTitle && { ceoTitle }),
+      ...(ceoSignature && { ceoSignature }),
       ...(directorName && { directorName }),
       ...(directorTitle && { directorTitle }),
+      ...(directorSignature && { directorSignature }),
       ...(boardName && { boardName }),
       ...(supportEmail && { supportEmail }),
       ...(razorpayKeyId && { razorpayKeyId }),
@@ -1308,6 +1332,7 @@ export async function updateSystemSettings(req, res) {
     } else {
       settings = db.addDoc('systemSettings', { id: 'general', ...updates });
     }
+    await db.flushFirestoreWrites();
 
     // Also update existing certificates if requested
     if (ceoName || directorName) {

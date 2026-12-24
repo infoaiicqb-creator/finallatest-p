@@ -32,6 +32,10 @@ import {
   TrendingUp,
   Clock,
   Ban,
+  Users,
+  ClipboardCheck,
+  MousePointerClick,
+  Activity,
 } from 'lucide-react';
 
 interface VerificationLog {
@@ -53,6 +57,7 @@ export const AdminVerification: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Quick lookup state
+  const lookupInputRef = React.useRef<HTMLInputElement | null>(null);
   const [lookupCertNo, setLookupCertNo] = useState('');
   const [lookupResult, setLookupResult] = useState<any>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -115,7 +120,7 @@ export const AdminVerification: React.FC = () => {
         const mapped: VerificationLog[] = certsRes.verificationHistory.map((item: any) => ({
           certNo: item.certificateNo || 'N/A',
           name: item.candidateName || 'Candidate',
-          ip: item.ipAddress || '—',
+          ip: item.ipAddress || 'â€”',
           time: item.verifiedAt
             ? new Date(item.verifiedAt).toLocaleString('en-IN', {
               dateStyle: 'short',
@@ -403,151 +408,206 @@ export const AdminVerification: React.FC = () => {
 
       {/* Top Header */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center space-x-2.5">
-            <h1 className="text-xl sm:text-2xl font-black text-[#10264B] flex items-center space-x-2">
-              <ShieldCheck className="w-6 h-6 text-[#F47716]" />
-              <span>Super Admin Certificate Verification</span>
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#10264B] border border-blue-200">
-              ISO/IEC 17024 Trust Node
-            </span>
+        <div className="flex items-start space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200 text-[#F47716] flex items-center justify-center flex-shrink-0">
+            <ShieldCheck className="w-5 h-5" />
           </div>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Cryptographic credential verification, state management, reason-logged administrative actions, and audit inspection.
-          </p>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-[#0A1D37]">Certificate Verification</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Cryptographic credential verification, state management, reason-logged administrative actions, and audit inspection.
+            </p>
+          </div>
         </div>
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => exportVerificationReport('csv')}
-            className="flex items-center space-x-1.5 px-3 py-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-xs font-bold text-gray-700 shadow-xs cursor-pointer transition-all"
+            className="flex items-center space-x-1.5 px-3.5 py-2 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-[#0A1D37] shadow-sm cursor-pointer transition-all"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <Download className="w-3.5 h-3.5 text-slate-600" />
             <span>Export CSV</span>
           </button>
 
           <button
             onClick={() => exportVerificationReport('json')}
-            className="flex items-center space-x-1.5 px-3 py-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-xs font-bold text-gray-700 shadow-xs cursor-pointer transition-all"
+            className="flex items-center space-x-1.5 px-3.5 py-2 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-[#0A1D37] shadow-sm cursor-pointer transition-all"
           >
-            <FileText className="w-3.5 h-3.5 text-blue-600" />
+            <FileText className="w-3.5 h-3.5 text-slate-600" />
             <span>Export JSON</span>
           </button>
 
           <button
-            onClick={fetchData}
-            disabled={isRefreshing}
-            className="p-2 bg-white border border-gray-200 hover:border-gray-300 rounded-xl text-gray-600 hover:text-[#10264B] shadow-xs cursor-pointer transition-all"
-            title="Refresh Verification Records"
+            onClick={() => {
+              lookupInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              lookupInputRef.current?.focus();
+            }}
+            className="flex items-center space-x-1.5 px-4 py-2 bg-[#0A1D37] hover:bg-[#142f56] rounded-xl text-xs font-bold text-white shadow-sm cursor-pointer transition-all"
           >
-            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#F47716]' : ''}`} />
+            <Search className="w-3.5 h-3.5 text-[#F47716]" />
+            <span>Direct Certificate Lookup</span>
           </button>
         </div>
       </div>
 
-      {/* Verification Dashboard (10 Real Metric Cards) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        {/* Total Issued */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Total Issued</span>
-          <span className="text-xl font-black text-[#10264B] font-mono mt-0.5 block">
-            {(stats?.totalIssued ?? certificates.length).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-gray-500">100% Unique ID registry</span>
+      {/* Verification Dashboard (Row 1: 6 Pastel Cards + Row 2: 4 Clean Metric Cards) */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+          {/* Total Issued */}
+          <div className="rounded-2xl p-4 bg-gradient-to-br from-[#FFF3E6] to-[#FFECD9] border border-[#FDE2C8] flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 text-[#F47716] border border-[#FDE2C8] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-bold text-[#0A1F3D] block truncate">Total Issued</span>
+              <span className="text-xl font-black text-[#0A1F3D] leading-tight block">
+                {(stats?.totalIssued ?? certificates.length).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-slate-600 block truncate">100% Unique ID registry</span>
+            </div>
+          </div>
+
+          {/* Verified Registry */}
+          <div className="rounded-2xl p-4 bg-gradient-to-br from-[#EAFBF0] to-[#DFF7E8] border border-[#CEF2DB] flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 text-[#16A34A] border border-[#CEF2DB] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-bold text-[#0A1F3D] block truncate">Verified Registry</span>
+              <span className="text-xl font-black text-[#0A1F3D] leading-tight block">
+                {(stats?.totalVerified ?? 0).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-[#15803D] block truncate">Validated requests</span>
+            </div>
+          </div>
+
+          {/* Rejected */}
+          <div className="rounded-2xl p-4 bg-gradient-to-br from-[#FEEEEE] to-[#FDE3E3] border border-[#FBCFCF] flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 text-[#DC2626] border border-[#FBCFCF] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <XCircle className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-bold text-[#0A1F3D] block truncate">Rejected</span>
+              <span className="text-xl font-black text-[#0A1F3D] leading-tight block">
+                {(stats?.rejectedCertificates ?? certificates.filter((c) => c.status === 'Rejected').length).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-[#B91C1C] block truncate">Verification rejected</span>
+            </div>
+          </div>
+
+          {/* Suspended */}
+          <div className="rounded-2xl p-4 bg-gradient-to-br from-[#FEF7E6] to-[#FDF0D5] border border-[#FBE6B8] flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 text-[#D97706] border border-[#FBE6B8] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <PauseCircle className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-bold text-[#0A1F3D] block truncate">Suspended</span>
+              <span className="text-xl font-black text-[#0A1F3D] leading-tight block">
+                {(stats?.suspendedCertificates ?? certificates.filter((c) => c.status === 'Suspended').length).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-[#B45309] block truncate">Temporarily on hold</span>
+            </div>
+          </div>
+
+          {/* Revoked */}
+          <div className="rounded-2xl p-4 bg-gradient-to-br from-[#F3EEFF] to-[#ECE4FF] border border-[#E4DAFC] flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 text-[#7C3AED] border border-[#E4DAFC] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <Ban className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-bold text-[#0A1F3D] block truncate">Revoked</span>
+              <span className="text-xl font-black text-[#0A1F3D] leading-tight block">
+                {(stats?.revokedCertificates ?? certificates.filter((c) => c.status === 'Revoked').length).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-[#6D28D9] block truncate">Permanently nullified</span>
+            </div>
+          </div>
+
+          {/* Expired */}
+          <div className="rounded-2xl p-4 bg-gradient-to-br from-[#EAF4FF] to-[#E0EEFF] border border-[#D4E7FC] flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 text-[#2563EB] border border-[#D4E7FC] flex items-center justify-center flex-shrink-0 shadow-sm">
+              <Calendar className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-bold text-[#0A1F3D] block truncate">Expired</span>
+              <span className="text-xl font-black text-[#0A1F3D] leading-tight block">
+                {(stats?.expiredCertificates ?? 0).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-slate-600 block truncate">Validity ended</span>
+            </div>
+          </div>
         </div>
 
-        {/* Verified */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Verified Registry</span>
-          <span className="text-xl font-black text-emerald-600 font-mono mt-0.5 block">
-            {(stats?.totalVerified ?? 0).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-emerald-700">Validated requests</span>
-        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Active & Valid */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center space-x-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center flex-shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-[#0A1D37] block">Active &amp; Valid</span>
+              <span className="text-xl font-black text-[#0A1D37] leading-tight block">
+                {(stats?.activeCertificates ?? certificates.filter((c) => c.status === 'Issued' || !c.status).length).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-slate-500">In good standing</span>
+            </div>
+          </div>
 
-        {/* Pending Verification */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Pending Approval</span>
-          <span className="text-xl font-black text-amber-600 font-mono mt-0.5 block">
-            {(stats?.pendingVerification ?? 0).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-amber-700">Awaiting board sign-off</span>
-        </div>
+          {/* Pending Approval */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center space-x-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center flex-shrink-0">
+              <ClipboardCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-[#0A1D37] block">Pending Approval</span>
+              <span className="text-xl font-black text-[#0A1D37] leading-tight block">
+                {(stats?.pendingVerification ?? 0).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-slate-500">Awaiting board sign-off</span>
+            </div>
+          </div>
 
-        {/* Active Certificates */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Active & Valid</span>
-          <span className="text-xl font-black text-blue-600 font-mono mt-0.5 block">
-            {(stats?.activeCertificates ?? certificates.filter((c) => c.status === 'Issued' || !c.status).length).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-blue-700">In good standing</span>
-        </div>
+          {/* Requests Today */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center space-x-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 border border-sky-100 flex items-center justify-center flex-shrink-0">
+              <MousePointerClick className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-[#0A1D37] block">Requests Today</span>
+              <span className="text-xl font-black text-[#0A1D37] leading-tight block">
+                {(stats?.requestsToday ?? 0).toLocaleString('en-IN')}
+              </span>
+              <span className="text-[10px] text-slate-500">Live query traffic</span>
+            </div>
+          </div>
 
-        {/* Requests Today */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Requests Today</span>
-          <span className="text-xl font-black text-[#F47716] font-mono mt-0.5 block">
-            {(stats?.requestsToday ?? 0).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-gray-500">Live query traffic</span>
-        </div>
-
-        {/* Rejected Certificates */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Rejected</span>
-          <span className="text-xl font-black text-red-600 font-mono mt-0.5 block">
-            {(stats?.rejectedCertificates ?? certificates.filter((c) => c.status === 'Rejected').length).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-red-700">Verification rejected</span>
-        </div>
-
-        {/* Suspended Certificates */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Suspended</span>
-          <span className="text-xl font-black text-orange-600 font-mono mt-0.5 block">
-            {(stats?.suspendedCertificates ?? certificates.filter((c) => c.status === 'Suspended').length).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-orange-700">Temporarily on hold</span>
-        </div>
-
-        {/* Revoked Certificates */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Revoked</span>
-          <span className="text-xl font-black text-red-700 font-mono mt-0.5 block">
-            {(stats?.revokedCertificates ?? certificates.filter((c) => c.status === 'Revoked').length).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-red-800">Permanently nullified</span>
-        </div>
-
-        {/* Expired Certificates */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Expired</span>
-          <span className="text-xl font-black text-gray-600 font-mono mt-0.5 block">
-            {(stats?.expiredCertificates ?? 0).toLocaleString('en-IN')}
-          </span>
-          <span className="text-[10px] text-gray-500">Validity ended</span>
-        </div>
-
-        {/* Success Rate */}
-        <div className="bg-white rounded-xl p-3.5 border border-gray-200 shadow-xs">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Verification Health</span>
-          <span className="text-xl font-black text-emerald-700 font-mono mt-0.5 block">
-            {stats?.verificationHealth ?? '—'}
-          </span>
-          <span className="text-[10px] text-emerald-800">24/7 Registry Uptime</span>
+          {/* Verification Health */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center space-x-3.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center flex-shrink-0">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-[#0A1D37] block">Verification Health</span>
+              <span className="text-xl font-black text-[#0A1D37] leading-tight block">
+                {stats?.verificationHealth ?? '100%'}
+              </span>
+              <span className="text-[10px] text-slate-500">24/7 Registry Uptime</span>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Section: Direct Certificate Lookup / Verification Tester */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <div className="flex items-center space-x-2">
-            <Search className="w-4 h-4 text-[#F47716]" />
-            <h2 className="text-sm font-bold text-[#10264B]">Direct Certificate Instant Verification Lookup</h2>
+            <Search className="w-4 h-4 text-[#0A1D37]" />
+            <h2 className="text-sm font-black text-[#0A1D37]">Direct Certificate Instant Verification Lookup</h2>
           </div>
-          <span className="text-[11px] text-gray-400">Cryptographic Hash Validation</span>
+          <span className="text-[11px] italic text-slate-500">
+            Enter a valid certificate number to instantly verify its authenticity and status.
+          </span>
         </div>
 
         <form
@@ -555,15 +615,16 @@ export const AdminVerification: React.FC = () => {
             e.preventDefault();
             performLookup(lookupCertNo);
           }}
-          className="flex flex-col sm:flex-row items-center gap-2.5 max-w-2xl"
+          className="flex flex-col sm:flex-row items-center gap-3"
         >
           <div className="relative flex-1 w-full">
             <input
+              ref={lookupInputRef}
               type="text"
               value={lookupCertNo}
               onChange={(e) => setLookupCertNo(e.target.value)}
               placeholder="Enter Certificate Number (e.g. AIICQB-AT-PRF-2026-000002)..."
-              className="w-full pl-3.5 pr-10 py-2.5 text-xs font-mono font-bold bg-slate-50 border border-gray-300 rounded-xl focus:outline-hidden focus:border-[#F47716] focus:bg-white transition-all"
+              className="w-full pl-4 pr-10 py-2.5 text-xs font-mono font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden focus:border-[#F47716] focus:bg-white transition-all"
             />
             {lookupCertNo && (
               <button
@@ -579,9 +640,9 @@ export const AdminVerification: React.FC = () => {
           <button
             type="submit"
             disabled={lookupLoading || !lookupCertNo.trim()}
-            className="w-full sm:w-auto px-5 py-2.5 bg-[#10264B] hover:bg-[#1a3a6e] disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer flex-shrink-0"
+            className="w-full sm:w-auto px-6 py-2.5 bg-[#F47716] hover:bg-[#DC660E] disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-all flex items-center justify-center space-x-1.5 cursor-pointer flex-shrink-0"
           >
-            {lookupLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#F47716]" /> : <Search className="w-3.5 h-3.5 text-[#F47716]" />}
+            {lookupLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
             <span>Verify Record</span>
           </button>
         </form>
@@ -622,10 +683,10 @@ export const AdminVerification: React.FC = () => {
                         <strong className="text-[#10264B]">Candidate:</strong> {lookupResult.certificate.candidateName} (ID: {lookupResult.certificate.candidateId})
                       </p>
                       <p>
-                        <strong className="text-[#10264B]">Certification:</strong> {lookupResult.certificate.certificationName} — {lookupResult.certificate.credentialLevel || lookupResult.certificate.certificationLevel}
+                        <strong className="text-[#10264B]">Certification:</strong> {lookupResult.certificate.certificationName} â€” {lookupResult.certificate.credentialLevel || lookupResult.certificate.certificationLevel}
                       </p>
                       <p>
-                        <strong className="text-[#10264B]">Issued:</strong> {lookupResult.certificate.issueDate} • <strong className="text-[#10264B]">Score:</strong> {lookupResult.certificate.score || lookupResult.certificate.examScore}%
+                        <strong className="text-[#10264B]">Issued:</strong> {lookupResult.certificate.issueDate} â€¢ <strong className="text-[#10264B]">Score:</strong> {lookupResult.certificate.score || lookupResult.certificate.examScore}%
                       </p>
                     </div>
                   )}
@@ -642,13 +703,13 @@ export const AdminVerification: React.FC = () => {
                 <div className="flex items-center gap-2 self-start sm:self-center">
                   <button
                     onClick={() => setSelectedCertDetail(lookupResult.certificate)}
-                    className="px-3 py-1.5 bg-white border border-gray-300 hover:border-gray-400 rounded-lg text-xs font-bold text-gray-700 cursor-pointer shadow-xs"
+                    className="px-3 py-1.5 bg-white border border-gray-300 hover:border-gray-400 rounded-lg text-xs font-bold text-gray-700 cursor-pointer shadow-sm"
                   >
                     View Details & QR
                   </button>
                   <button
                     onClick={() => setSelectedCertForModal(lookupResult.certificate)}
-                    className="px-3 py-1.5 bg-[#10264B] hover:bg-[#1a3a6e] text-white rounded-lg text-xs font-bold cursor-pointer shadow-xs"
+                    className="px-3 py-1.5 bg-[#10264B] hover:bg-[#1a3a6e] text-white rounded-lg text-xs font-bold cursor-pointer shadow-sm"
                   >
                     View Full Certificate
                   </button>
@@ -660,7 +721,7 @@ export const AdminVerification: React.FC = () => {
       </div>
 
       {/* Main Certificates Verification Registry */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
         {/* Table Toolbar */}
         <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center space-x-2">
@@ -731,28 +792,29 @@ export const AdminVerification: React.FC = () => {
         {/* Table Content */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50/80 text-gray-500 font-bold border-b border-gray-200">
+            <thead className="bg-[#0A1D37] text-white font-bold text-[11px]">
               <tr>
-                <th className="py-3 px-4">Certificate ID & Number</th>
-                <th className="py-3 px-4">Candidate Details</th>
-                <th className="py-3 px-4">Certification & Level</th>
-                <th className="py-3 px-4">Score & Grade</th>
-                <th className="py-3 px-4">Issue & Expiry</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Super Admin Actions</th>
+                <th className="py-3.5 px-3 text-center w-10">#</th>
+                <th className="py-3.5 px-4">Certificate ID &amp; Number</th>
+                <th className="py-3.5 px-4">Candidate Details</th>
+                <th className="py-3.5 px-4">Certification &amp; Level</th>
+                <th className="py-3.5 px-4">Score &amp; Grade</th>
+                <th className="py-3.5 px-4">Issue &amp; Expiry</th>
+                <th className="py-3.5 px-4">Status</th>
+                <th className="py-3.5 px-4 text-right">Super Admin Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-slate-100">
               {paginatedCertificates.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-gray-400">
+                  <td colSpan={8} className="py-12 text-center text-gray-400">
                     <Award className="w-8 h-8 mx-auto text-gray-300 mb-2" />
                     <p className="font-semibold text-sm">No Certificate Records Found</p>
                     <p className="text-[11px] mt-0.5">Adjust your search or filter parameters.</p>
                   </td>
                 </tr>
               ) : (
-                paginatedCertificates.map((cert) => {
+                paginatedCertificates.map((cert, cIdx) => {
                   const certStatus = cert.status || 'Issued';
                   const isRevoked = certStatus === 'Revoked';
                   const isSuspended = certStatus === 'Suspended';
@@ -762,12 +824,15 @@ export const AdminVerification: React.FC = () => {
 
                   return (
                     <tr key={cert.id || cert.certificateNo} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="py-3.5 px-3 text-center font-bold text-slate-600">
+                        {(currentPage - 1) * pageSize + cIdx + 1}
+                      </td>
                       {/* Certificate ID & Number */}
                       <td className="py-3.5 px-4 font-mono">
-                        <span className="font-bold text-[#10264B] block text-xs">
+                        <span className="inline-block px-3 py-0.5 rounded-full bg-[#E0ECFF] border border-[#BFDBFE] font-bold text-[#0A1F3D] text-[11px]">
                           {cert.certificateNo || 'AIICQB-PENDING'}
                         </span>
-                        <span className="text-[10px] text-gray-400 block">
+                        <span className="text-[10px] text-slate-400 block mt-0.5">
                           ID: {cert.id || 'N/A'}
                         </span>
                       </td>
@@ -798,10 +863,10 @@ export const AdminVerification: React.FC = () => {
                       {/* Score & Grade */}
                       <td className="py-3.5 px-4 font-mono">
                         <span className="font-black text-emerald-700 text-xs block">
-                          {(cert.examScore ?? cert.score) != null ? `${cert.examScore ?? cert.score}%` : '—'}
+                          {(cert.examScore ?? cert.score) != null ? `${cert.examScore ?? cert.score}%` : 'â€”'}
                         </span>
                         <span className="text-[10px] text-gray-400 font-bold">
-                          {cert.grade || '—'}
+                          {cert.grade || 'â€”'}
                         </span>
                       </td>
 
@@ -942,7 +1007,7 @@ export const AdminVerification: React.FC = () => {
       </div>
 
       {/* Verification Audit History Table */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs space-y-4">
+      <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
           <div className="flex items-center space-x-2">
             <History className="w-4 h-4 text-[#F47716]" />
@@ -1000,7 +1065,7 @@ export const AdminVerification: React.FC = () => {
 
       {/* Mandatory Reason Prompt Modal for Sensitive Actions */}
       {actionModal.isOpen && actionModal.cert && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center space-x-2">
@@ -1070,7 +1135,7 @@ export const AdminVerification: React.FC = () => {
 
       {/* Certificate Details & Dynamic QR Code Modal */}
       {selectedCertDetail && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center space-x-2">
@@ -1094,7 +1159,7 @@ export const AdminVerification: React.FC = () => {
                   <img
                     src={selectedCertDetail.qrCodeDataUrl}
                     alt="Certificate QR Code"
-                    className="w-36 h-36 rounded-xl border border-gray-200 shadow-xs bg-white p-2"
+                    className="w-36 h-36 rounded-xl border border-gray-200 shadow-sm bg-white p-2"
                   />
                 ) : (
                   <div className="w-36 h-36 rounded-xl border border-dashed border-gray-300 flex items-center justify-center bg-white text-gray-400">
@@ -1131,7 +1196,7 @@ export const AdminVerification: React.FC = () => {
                 <div>
                   <span className="text-[10px] text-gray-400 uppercase font-bold block">Certification & Level</span>
                   <span className="font-medium text-gray-700">
-                    {selectedCertDetail.certificationName} — {selectedCertDetail.certificationLevel || selectedCertDetail.credentialLevel}
+                    {selectedCertDetail.certificationName} â€” {selectedCertDetail.certificationLevel || selectedCertDetail.credentialLevel}
                   </span>
                 </div>
 
@@ -1141,7 +1206,7 @@ export const AdminVerification: React.FC = () => {
                     <span className="font-mono font-bold text-emerald-700">
                       {(selectedCertDetail.examScore ?? selectedCertDetail.score) != null
                         ? `${selectedCertDetail.examScore ?? selectedCertDetail.score}%`
-                        : '—'}{' '}
+                        : 'â€”'}{' '}
                       {selectedCertDetail.grade ? `(${selectedCertDetail.grade})` : ''}
                     </span>
                   </div>

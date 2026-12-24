@@ -34,6 +34,17 @@ const cacheMtime = {};
 const firestoreHydratedAt = {};
 const inFlightHydrations = new Map();
 const pendingLocalMutations = {};
+const pendingFirestoreWrites = new Set();
+
+function trackFirestoreWrite(promise) {
+  if (!promise || typeof promise.then !== 'function') return;
+  const wrapped = Promise.resolve(promise)
+    .catch(() => {})
+    .finally(() => {
+      pendingFirestoreWrites.delete(wrapped);
+    });
+  pendingFirestoreWrites.add(wrapped);
+}
 
 const CATALOG_COLLECTIONS = new Set([
   'certifications',
@@ -63,7 +74,7 @@ function trackLocalMutation(name, id, op, doc = null) {
     op,
     doc,
     mutatedAt: Date.now(),
-    expiresAt: Date.now() + 20000,
+    expiresAt: Date.now() + 60000,
   });
   // Refresh local hydration freshness when local mutations occur via this container
   firestoreHydratedAt[name] = Date.now();
@@ -80,8 +91,10 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
     byId.set(String(r.id), r);
   }
 
-  // Union-merge local documents so seeded records (e.g. Super Admin) & in-flight local exam/enrollment records
-  // NEVER disappear if Firestore returns a partial or slightly lagging snapshot.
+  // For catalog/admin-managed collections already populated in Firestore, treat Firestore as
+  // single source of truth so deleted or modified items never resurrect from stale bundled JSON.
+  const isCatalogRemoteTruth = CATALOG_COLLECTIONS.has(name) && remoteDocs.length > 0;
+
   for (const localDoc of localList) {
     if (!localDoc || !localDoc.id) continue;
     const key = String(localDoc.id);
@@ -90,7 +103,9 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
     }
     const remoteDoc = byId.get(key);
     if (!remoteDoc) {
-      byId.set(key, localDoc);
+      if (!isCatalogRemoteTruth) {
+        byId.set(key, localDoc);
+      }
     } else {
       const lTime = localDoc.updatedAt ? new Date(localDoc.updatedAt).getTime() : 0;
       const rTime = remoteDoc.updatedAt ? new Date(remoteDoc.updatedAt).getTime() : 0;
@@ -250,7 +265,7 @@ export const db = {
       updatedAt: new Date().toISOString(),
     });
     trackLocalMutation(name, docData.id, 'upsert', docData);
-    syncDocToFirestore(name, docData.id, docData).catch(() => {});
+    trackFirestoreWrite(syncDocToFirestore(name, docData.id, docData));
     return docData;
   },
 
@@ -298,7 +313,7 @@ export const db = {
     list.push(docData);
     saveCollection(name, list);
     trackLocalMutation(name, docData.id, 'upsert', docData);
-    syncDocToFirestore(name, docData.id, docData).catch(() => {});
+    trackFirestoreWrite(syncDocToFirestore(name, docData.id, docData));
     return docData;
   },
 
@@ -374,7 +389,7 @@ export const db = {
       };
       saveCollection(name, list);
       trackLocalMutation(name, list[index].id || id, 'upsert', list[index]);
-      syncDocToFirestore(name, list[index].id || id, list[index]).catch(() => {});
+      trackFirestoreWrite(syncDocToFirestore(name, list[index].id || id, list[index]));
       return list[index];
     }
     return null;
@@ -387,8 +402,17 @@ export const db = {
     saveCollection(name, filtered);
     const targetId = target?.id || id;
     trackLocalMutation(name, targetId, 'delete');
-    deleteDocFromFirestore(name, targetId).catch(() => {});
+    trackFirestoreWrite(deleteDocFromFirestore(name, targetId));
     return true;
+  },
+
+  async flushFirestoreWrites({ timeoutMs = 4500 } = {}) {
+    if (pendingFirestoreWrites.size === 0) return;
+    const batch = Array.from(pendingFirestoreWrites);
+    await Promise.race([
+      Promise.allSettled(batch),
+      new Promise(resolve => setTimeout(resolve, timeoutMs)),
+    ]);
   },
 
   /**
@@ -404,8 +428,8 @@ export const db = {
       maxAgeMs !== undefined
         ? maxAgeMs
         : CATALOG_COLLECTIONS.has(name)
-          ? 120000
-          : 30000;
+          ? 10000
+          : 15000;
 
     const now = Date.now();
     const lastSync = firestoreHydratedAt[name] || 0;

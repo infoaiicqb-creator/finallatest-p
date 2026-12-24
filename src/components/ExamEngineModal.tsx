@@ -69,9 +69,18 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
-  const [timeLeft, setTimeLeft] = useState(90 * 60); // 90 mins in seconds
+  const [timeLeft, setTimeLeft] = useState(90 * 60); // Server-authoritative remaining seconds
   const [isAgreed, setIsAgreed] = useState(false);
   const [isExamStarted, setIsExamStarted] = useState(false);
+  const [isTimeExpiredLocked, setIsTimeExpiredLocked] = useState(false);
+  const [autoSubmittedNotice, setAutoSubmittedNotice] = useState(false);
+  const [autoSubmittedSummary, setAutoSubmittedSummary] = useState<{
+    submitTime?: string;
+    answeredCount: number;
+    unansweredCount: number;
+    totalQuestions: number;
+  } | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [result, setResult] = useState<any>(null);
   const [showCertificate, setShowCertificate] = useState(false);
   const [reEnrollPaymentData, setReEnrollPaymentData] = useState<any>(null);
@@ -93,10 +102,27 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const sessionRequestIdRef = useRef(0);
   const isExamStartedRef = useRef(false);
   const resultRef = useRef<any>(null);
+  const isTimeExpiredLockedRef = useRef(false);
+  const submitInFlightRef = useRef(false);
+  const hasSubmittedRef = useRef(false);
+  const serverExpiresAtRef = useRef<number | null>(null);
+  const clockOffsetMsRef = useRef<number>(0);
+  const answersRef = useRef<Record<string, any>>({});
+  const retryTimerRef = useRef<number | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const proctorVideoRef = useRef<HTMLVideoElement>(null);
   const proctorCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const pendingExamStorageKey = `aicqb_pending_exam_${scheduleId}`;
+
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
+
+  useEffect(() => {
+    isTimeExpiredLockedRef.current = isTimeExpiredLocked;
+  }, [isTimeExpiredLocked]);
 
   useEffect(() => {
     isExamStartedRef.current = isExamStarted;
@@ -344,44 +370,316 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     };
   }, [isExamStarted, result, mediaStream]);
 
-  // Periodic autosave answers + remaining timer every 12 seconds
+  // Persist active answers locally on every change so offline / refresh never loses candidate responses
   useEffect(() => {
-    if (!isExamStarted || result) return;
+    if (!sessionData || result || isTimeExpiredLocked) return;
+    if (!isExamStarted && !sessionData?.alreadyStarted) return;
+    try {
+      localStorage.setItem(
+        pendingExamStorageKey,
+        JSON.stringify({
+          attemptId: sessionData?.attemptId,
+          scheduleId,
+          certificationId: certificationId || sessionData?.certificationId || sessionData?.schedule?.certificationId,
+          examLevel: sessionData?.level || sessionData?.examLevel || examLevel || level,
+          answers,
+          expiresAt: serverExpiresAtRef.current ? new Date(serverExpiresAtRef.current).toISOString() : sessionData?.expiresAt || null,
+          status: 'active',
+          updatedAt: new Date().toISOString(),
+        })
+      );
+    } catch (_) {}
+  }, [answers, isExamStarted, result, isTimeExpiredLocked, sessionData, scheduleId]);
+
+  // Periodic server autosave every 10 seconds while active and unexpired
+  useEffect(() => {
+    if (!isExamStarted || result || isTimeExpiredLocked) return;
     const interval = setInterval(() => {
+      if (isTimeExpiredLockedRef.current || hasSubmittedRef.current) return;
       const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
       api.saveExamAnswers({
         attemptId,
         scheduleId,
-        answers,
+        answers: answersRef.current,
         remainingSeconds: timeLeft,
+      }).then((saveRes: any) => {
+        if (saveRes?.timeExpired) {
+          triggerTimeExpiredAutoSubmit(answersRef.current);
+        } else if (typeof saveRes?.remainingSeconds === 'number' && saveRes.expiresAt) {
+          const srvNow = saveRes.serverNow ? new Date(saveRes.serverNow).getTime() : Date.now();
+          clockOffsetMsRef.current = srvNow - Date.now();
+          serverExpiresAtRef.current = new Date(saveRes.expiresAt).getTime();
+        }
       }).catch(() => { });
-    }, 12000);
+    }, 10000);
     return () => clearInterval(interval);
-  }, [isExamStarted, result, answers, sessionData, scheduleId, timeLeft]);
+  }, [isExamStarted, result, isTimeExpiredLocked, sessionData, scheduleId, timeLeft]);
+
+  // Prevent accidental page refresh, closing tab, or browser back navigation while exam is active
+  useEffect(() => {
+    const isSessionActive = (isExamStarted || Boolean(sessionData?.alreadyStarted)) && !result && !hasSubmittedRef.current;
+    if (!isSessionActive) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasSubmittedRef.current || resultRef.current) return;
+      const attemptId = sessionData?.attemptId;
+      if (attemptId && !isTimeExpiredLockedRef.current) {
+        api.saveExamAnswers({
+          attemptId,
+          scheduleId,
+          answers: answersRef.current,
+        }).catch(() => {});
+      }
+      e.preventDefault();
+      e.returnValue = 'Your examination is currently active. The timer will continue running on the server if you leave.';
+      return e.returnValue;
+    };
+
+    try {
+      window.history.pushState({ aicqbExamActive: true }, '', window.location.href);
+    } catch (_) {}
+    const handlePopState = () => {
+      if (!hasSubmittedRef.current && !resultRef.current && (isExamStartedRef.current || sessionData?.alreadyStarted)) {
+        try {
+          window.history.pushState({ aicqbExamActive: true }, '', window.location.href);
+        } catch (_) {}
+        setProctorAlert({
+          type: 'Navigation Blocked',
+          message: 'Browser navigation is restricted during a proctored examination. Please submit the exam when ready.',
+          timestamp: new Date().toLocaleTimeString(),
+        });
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isExamStarted, result, sessionData?.alreadyStarted, sessionData?.attemptId, scheduleId]);
+
+  const stopProctoringMedia = () => {
+    try {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => { });
+      }
+    } catch (_) {}
+  };
+
+  const applyPostSubmissionSideEffects = (resData: any, resResults: any, sid: string) => {
+    if (resResults?.passed) {
+      confetti({
+        particleCount: 150,
+        spread: 90,
+        origin: { y: 0.5 },
+      });
+    }
+    try {
+      const cName = resData?.certificationName || sessionData?.certificationName || sessionData?.schedule?.certificationName || '';
+      const cCode = resData?.certificationCode || sessionData?.certificationCode || sessionData?.schedule?.certificationCode || '';
+      const cId = certificationId || resData?.certificationId || sessionData?.certificationId || sessionData?.schedule?.certificationId;
+      const lvlName = canonicalLevelName(
+        resResults?.certificationLevel ||
+          resData?.level ||
+          sessionData?.level ||
+          sessionData?.examLevel ||
+          sessionData?.certificationLevel ||
+          sessionData?.schedule?.level ||
+          'Professional Level'
+      );
+      const lvlKey = normalizeLevelKey(lvlName);
+      const scopedExamId = getScopedExamId(cId, lvlName);
+      const scopedExamCode = getLevelExamCode(cCode, lvlName);
+      const normCodeVal = (cCode || '').replace(/®/g, '').trim().toLowerCase();
+
+      if (resResults?.passed) {
+        const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
+        const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
+        localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
+
+        const completedItem = {
+          id: `comp_${resData?.attemptId || sessionData?.attemptId || Date.now()}`,
+          examId: scopedExamId,
+          examCode: scopedExamCode,
+          examName: cName || 'Certification Exam',
+          certificationName: cName || 'Certification Exam',
+          certificationCode: cCode,
+          certificationId: cId,
+          level: lvlName,
+          examLevel: lvlName,
+          certificationLevel: lvlName,
+          score: resResults.score,
+          maxScore: resResults.maxScore,
+          percentage: resResults.percentage,
+          passed: true,
+          completed: true,
+          examStatus: 'COMPLETED',
+          certificateNo: resResults.certificate?.certificateNo || null,
+          scheduledDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+        };
+        const prevComp = JSON.parse(localStorage.getItem('aicqb_my_completed') || '[]');
+        const filteredComp = Array.isArray(prevComp)
+          ? prevComp.filter((c: any) => !(c && (c.examId === scopedExamId || (c.certificationId === cId && normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === lvlKey))))
+          : [];
+        localStorage.setItem('aicqb_my_completed', JSON.stringify([completedItem, ...filteredComp]));
+
+        const filterNotThisLevelExam = (item: any) => {
+          if (!item) return false;
+          if (typeof item === 'string') return item !== scopedExamId && item !== scopedExamCode;
+          if (item.id && sid && (item.id === sid || item.scheduleId === sid)) return false;
+          if (item.examId && item.examId === scopedExamId) return false;
+          const iCode = (item.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
+          const sameCert = (cId && item.certificationId === cId) || (normCodeVal && iCode === normCodeVal);
+          if (!sameCert) return true;
+          return normalizeLevelKey(item.level || item.examLevel || item.certificationLevel) !== lvlKey;
+        };
+        ['aicqb_my_upcoming', 'aicqb_my_schedules', 'aicqb_enrolled_cert_ids'].forEach((key) => {
+          try {
+            const existing = JSON.parse(localStorage.getItem(key) || '[]');
+            if (Array.isArray(existing)) {
+              localStorage.setItem(key, JSON.stringify(existing.filter(filterNotThisLevelExam)));
+            }
+          } catch (_) {}
+        });
+
+        const rawEe = JSON.parse(localStorage.getItem('aicqb_exam_enrollments') || '[]');
+        if (Array.isArray(rawEe)) {
+          const updatedEe = rawEe.map((ee: any) => {
+            if (!ee) return ee;
+            const sameLevel =
+              ee.examId === scopedExamId ||
+              (ee.certificationId === cId && normalizeLevelKey(ee.examLevel || ee.certificationLevel) === lvlKey);
+            if (!sameLevel) return ee;
+            return {
+              ...ee,
+              examStatus: 'COMPLETED',
+              completedAt: new Date().toISOString(),
+              result: resResults,
+            };
+          });
+          localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(updatedEe));
+        }
+
+        if (resResults.certificate) {
+          const currentCerts = JSON.parse(localStorage.getItem('aicqb_my_certs') || '[]');
+          const exists = Array.isArray(currentCerts) && currentCerts.some((c: any) => c.certificateNo === resResults.certificate.certificateNo);
+          if (!exists) {
+            localStorage.setItem('aicqb_my_certs', JSON.stringify([resResults.certificate, ...(Array.isArray(currentCerts) ? currentCerts : [])]));
+          }
+          syncCertificateToClientFirestore(resResults.certificate).catch(() => {});
+          window.dispatchEvent(new CustomEvent('aicqb:certificate-earned', { detail: resResults.certificate }));
+        }
+
+        window.dispatchEvent(
+          new CustomEvent('aicqb:exam-completed', {
+            detail: {
+              certificationId: cId,
+              examId: scopedExamId,
+              examLevel: lvlName,
+              certificationCode: cCode,
+              certificationName: cName,
+              certificate: resResults.certificate,
+              results: resResults,
+            },
+          })
+        );
+      } else {
+        window.dispatchEvent(new CustomEvent('aicqb:exam-completed', { detail: { certificationId: cId, examId: scopedExamId, examLevel: lvlName, results: resResults } }));
+      }
+    } catch (_) {}
+  };
 
   const loadSession = async () => {
     const reqId = ++sessionRequestIdRef.current;
+    let pendingLocal: any = null;
+    try {
+      const rawPending = localStorage.getItem(pendingExamStorageKey);
+      if (rawPending) pendingLocal = JSON.parse(rawPending);
+    } catch (_) {}
+
     try {
       setLoading(true);
       setAccessError(null);
       const targetExamLvl = examLevel || level;
-      const res = await api.startExamSession(scheduleId, targetExamLvl, certificationId);
+      const res: any = await api.startExamSession(scheduleId, targetExamLvl, certificationId);
       // Ignore stale responses if StrictMode or retake triggered a newer request
       if (reqId !== sessionRequestIdRef.current) return;
       if (res && res.success) {
         setSessionData(res);
+        if (res.serverNow) {
+          clockOffsetMsRef.current = new Date(res.serverNow).getTime() - Date.now();
+        }
+        if (res.expiresAt) {
+          serverExpiresAtRef.current = new Date(res.expiresAt).getTime();
+        } else {
+          serverExpiresAtRef.current = null;
+        }
+
+        const mergedSavedAnswers = {
+          ...(res.savedAnswers && typeof res.savedAnswers === 'object' ? res.savedAnswers : {}),
+          ...(pendingLocal?.attemptId === res.attemptId && pendingLocal?.answers && typeof pendingLocal.answers === 'object'
+            ? pendingLocal.answers
+            : {}),
+        };
+        setAnswers(mergedSavedAnswers);
+        answersRef.current = mergedSavedAnswers;
+
+        // Case A: Server already auto-submitted because official time expired while candidate was refreshing / away
+        if ((res.autoSubmitted || res.alreadySubmitted) && res.results) {
+          try { localStorage.removeItem(pendingExamStorageKey); } catch (_) {}
+          hasSubmittedRef.current = true;
+          setIsTimeExpiredLocked(true);
+          isTimeExpiredLockedRef.current = true;
+          setAutoSubmittedSummary({
+            submitTime: res.results.submitTime,
+            answeredCount: Number(res.results.answeredCount ?? 0),
+            unansweredCount: Number(res.results.unansweredCount ?? 0),
+            totalQuestions: Number(res.results.totalQuestions ?? res.questions?.length ?? 0),
+          });
+          setAutoSubmittedNotice(true);
+          setResult(res.results);
+          applyPostSubmissionSideEffects(res, res.results, scheduleId);
+          onExamCompleted();
+          return;
+        }
+
+        // Case B: Timer was already running and remaining time hit <= 0 (or pending offline expired lock exists)
         const restoredSecs =
-          typeof res.remainingSeconds === 'number' && res.remainingSeconds > 0
-            ? res.remainingSeconds
+          typeof res.remainingSeconds === 'number'
+            ? Math.max(0, res.remainingSeconds)
             : (res.durationMinutes || 90) * 60;
         setTimeLeft(restoredSecs);
-        setAnswers(res.savedAnswers && typeof res.savedAnswers === 'object' ? res.savedAnswers : {});
+
+        const isPendingOfflineExpired =
+          pendingLocal?.status === 'pending_submit' &&
+          (!pendingLocal?.attemptId || pendingLocal.attemptId === res.attemptId);
+
+        if ((res.alreadyStarted && restoredSecs <= 0) || res.timeExpired || isPendingOfflineExpired) {
+          const lockedAnswersSnapshot = isPendingOfflineExpired ? pendingLocal.answers : mergedSavedAnswers;
+          const lockedAtTs = isPendingOfflineExpired && pendingLocal.lockedAt
+            ? pendingLocal.lockedAt
+            : (res.expiresAt || new Date(Date.now() + clockOffsetMsRef.current).toISOString());
+          triggerTimeExpiredAutoSubmit(lockedAnswersSnapshot, lockedAtTs, res);
+          return;
+        }
       } else {
         setAccessError(res?.message || 'Unable to verify exam eligibility or payment status.');
       }
     } catch (err: any) {
       if (reqId !== sessionRequestIdRef.current) return;
       console.error('Failed to load exam session:', err);
+      // If we have a locked pending submission from a time expiry offline state, retry instead of showing Access Restricted
+      if (pendingLocal?.status === 'pending_submit' && pendingLocal?.attemptId) {
+        triggerTimeExpiredAutoSubmit(pendingLocal.answers || {}, pendingLocal.lockedAt, pendingLocal);
+        return;
+      }
       setAccessError(err?.message || 'Access Restricted: Verified payment and enrollment are required to start this examination.');
     } finally {
       if (reqId === sessionRequestIdRef.current) {
@@ -392,6 +690,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
   // Toggle true browser full-screen
   const toggleBrowserFullscreen = () => {
+    if (isTimeExpiredLocked) return;
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().then(() => {
         setIsFullscreen(true);
@@ -404,6 +703,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
   // Handle clicking "Start Exam Now" -> Opens Identity Verification First!
   const handleStartExam = () => {
+    if (isTimeExpiredLocked || hasSubmittedRef.current) return;
+    if (sessionData?.expiresAt && Date.now() + clockOffsetMsRef.current >= new Date(sessionData.expiresAt).getTime()) {
+      triggerTimeExpiredAutoSubmit(answersRef.current);
+      return;
+    }
     setShowIdentityVerification(true);
   };
 
@@ -424,13 +728,39 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     }
     setIdentityVerified(true);
     setShowIdentityVerification(false);
+
+    // Preserve existing server expiresAt on refresh/reopen; fallback to current duration only if first start
+    if (!serverExpiresAtRef.current) {
+      const durMins = Number(sessionData?.durationMinutes || 90);
+      serverExpiresAtRef.current = sessionData?.expiresAt
+        ? new Date(sessionData.expiresAt).getTime()
+        : Date.now() + clockOffsetMsRef.current + durMins * 60 * 1000;
+    }
+
     setIsExamStarted(true);
 
-    // Explicitly mark exam as IN_PROGRESS on backend/Firestore ONLY when candidate actually starts the exam
+    // Anchor startedAt & expiresAt once on the backend and sync remaining time
     api.beginExamSession({
       attemptId: sessionData?.attemptId,
       scheduleId,
-    }).catch(() => { });
+    }).then((beginRes: any) => {
+      if (beginRes?.serverNow) {
+        clockOffsetMsRef.current = new Date(beginRes.serverNow).getTime() - Date.now();
+      }
+      if (beginRes?.expiresAt) {
+        serverExpiresAtRef.current = new Date(beginRes.expiresAt).getTime();
+      }
+      if (typeof beginRes?.remainingSeconds === 'number') {
+        setTimeLeft(Math.max(0, beginRes.remainingSeconds));
+      }
+      if (beginRes?.timeExpired || beginRes?.remainingSeconds <= 0) {
+        triggerTimeExpiredAutoSubmit(answersRef.current);
+      }
+    }).catch((err: any) => {
+      if (err?.alreadySubmitted) {
+        loadSession();
+      }
+    });
 
     // Send verification data to backend
     api.saveIdentityVerification({
@@ -454,24 +784,19 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     }
   };
 
-  // Immediate Exit Exam without any confirmation popup
+  // Immediate Exit Exam without resetting server timer
   const handleExitExamDirect = async () => {
+    if (isTimeExpiredLocked || submitting) return;
     try {
-      if (mediaStream) {
-        mediaStream.getTracks().forEach((t) => t.stop());
+      stopProctoringMedia();
+      const attemptId = sessionData?.attemptId;
+      if (attemptId) {
+        await api.exitExamSession({
+          attemptId,
+          scheduleId,
+          answers: answersRef.current,
+        }).catch(() => { });
       }
-      if (screenStream) {
-        screenStream.getTracks().forEach((t) => t.stop());
-      }
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => { });
-      }
-      const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
-      await api.exitExamSession({
-        attemptId,
-        scheduleId,
-        answers,
-      }).catch(() => { });
     } finally {
       onClose();
       window.location.href = '/portal/dashboard';
@@ -479,15 +804,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   };
 
   const handleExit = () => {
-    if (mediaStream) {
-      mediaStream.getTracks().forEach((t) => t.stop());
-    }
-    if (screenStream) {
-      screenStream.getTracks().forEach((t) => t.stop());
-    }
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => { });
-    }
+    stopProctoringMedia();
     if (result) {
       onExamCompleted();
     }
@@ -495,21 +812,24 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   };
 
   const handleRetakeExam = async () => {
-    if (mediaStream) {
-      mediaStream.getTracks().forEach((t) => t.stop());
-    }
-    if (screenStream) {
-      screenStream.getTracks().forEach((t) => t.stop());
-    }
+    stopProctoringMedia();
     setMediaStream(null);
     setScreenStream(null);
     mediaStreamRef.current = null;
     screenStreamRef.current = null;
+    hasSubmittedRef.current = false;
+    submitInFlightRef.current = false;
+    isTimeExpiredLockedRef.current = false;
+    serverExpiresAtRef.current = null;
+    setIsTimeExpiredLocked(false);
+    setAutoSubmittedNotice(false);
+    setAutoSubmittedSummary(null);
     setResult(null);
     setIsExamStarted(false);
     setIdentityVerified(false);
     setShowIdentityVerification(false);
     setAnswers({});
+    answersRef.current = {};
     setFlagged({});
     setCurrentIndex(0);
     setIsAgreed(false);
@@ -517,21 +837,75 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     await loadSession();
   };
 
-  // Timer countdown
+  // Automatically transition from the "Time Expired – Exam Automatically Submitted" screen to the Result screen
   useEffect(() => {
-    if (!isExamStarted || result) return;
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          handleSubmitExam();
-          return 0;
+    if (!autoSubmittedNotice || !result) return;
+    const redirectTimer = window.setTimeout(() => {
+      setAutoSubmittedNotice(false);
+    }, 3000);
+    return () => window.clearTimeout(redirectTimer);
+  }, [autoSubmittedNotice, result]);
+
+  // Server-authoritative timer loop (ticks cleanly using expiresAtMs - serverNowMs; prevents background tab drift or refresh reset)
+  useEffect(() => {
+    if (result || isTimeExpiredLocked || hasSubmittedRef.current) return;
+    const isRunningTimer = isExamStarted || Boolean(sessionData?.alreadyStarted);
+    if (!isRunningTimer) return;
+
+    const tick = () => {
+      if (hasSubmittedRef.current || isTimeExpiredLockedRef.current) return;
+      if (serverExpiresAtRef.current) {
+        const remaining = Math.max(0, Math.ceil((serverExpiresAtRef.current - (Date.now() + clockOffsetMsRef.current)) / 1000));
+        setTimeLeft(remaining);
+        if (remaining <= 0) {
+          triggerTimeExpiredAutoSubmit(answersRef.current);
         }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isExamStarted, result]);
+      } else {
+        setTimeLeft((prev) => {
+          if (prev <= 1) {
+            triggerTimeExpiredAutoSubmit(answersRef.current);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }
+    };
+
+    tick();
+    const interval = window.setInterval(tick, 500);
+    return () => window.clearInterval(interval);
+  }, [isExamStarted, sessionData?.alreadyStarted, result, isTimeExpiredLocked]);
+
+  // Auto-retry locked submission automatically when online or backoff timer fires
+  useEffect(() => {
+    if (!submitError || result || hasSubmittedRef.current) return;
+    const delayMs = Math.min(12000, 3000 * Math.pow(1.5, Math.min(retryCount, 4)));
+    retryTimerRef.current = window.setTimeout(() => {
+      if (!hasSubmittedRef.current && !submitInFlightRef.current) {
+        setRetryCount((c) => c + 1);
+        handleSubmitExam(
+          true,
+          isTimeExpiredLockedRef.current ? 'auto_timer_expired' : 'manual',
+          answersRef.current
+        );
+      }
+    }, delayMs);
+
+    const handleOnline = () => {
+      if (!hasSubmittedRef.current && !submitInFlightRef.current) {
+        handleSubmitExam(
+          true,
+          isTimeExpiredLockedRef.current ? 'auto_timer_expired' : 'manual',
+          answersRef.current
+        );
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [submitError, retryCount, result]);
 
   const formatTime = (secs: number) => {
     const mins = Math.floor(secs / 60);
@@ -540,160 +914,135 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   };
 
   const handleSelectAnswer = (qId: string, value: any) => {
+    if (isTimeExpiredLockedRef.current || submitting || hasSubmittedRef.current) return;
     setAnswers((prev) => ({ ...prev, [qId]: value }));
   };
 
   const toggleFlag = (qId: string) => {
+    if (isTimeExpiredLockedRef.current || submitting || hasSubmittedRef.current) return;
     setFlagged((prev) => ({ ...prev, [qId]: !prev[qId] }));
   };
 
-  const handleSubmitExam = async (_force: boolean = false) => {
+  const triggerTimeExpiredAutoSubmit = (
+    snapshotAnswers: Record<string, any>,
+    customLockedAt?: string,
+    overrideSession?: any
+  ) => {
+    if (hasSubmittedRef.current || submitInFlightRef.current) return;
+    // Immediately lock all exam interactions
+    isTimeExpiredLockedRef.current = true;
+    setIsTimeExpiredLocked(true);
+    setShowSubmitConfirm(false);
+    setShowIdentityVerification(false);
+    setTimeLeft(0);
+
+    const lockedSnapshot = { ...(snapshotAnswers || {}) };
+    answersRef.current = lockedSnapshot;
+    const lockedAtIso = customLockedAt || new Date(Date.now() + clockOffsetMsRef.current).toISOString();
+    const activeSess = overrideSession || sessionData;
+
     try {
+      localStorage.setItem(
+        pendingExamStorageKey,
+        JSON.stringify({
+          attemptId: activeSess?.attemptId,
+          scheduleId,
+          certificationId: certificationId || activeSess?.certificationId || activeSess?.schedule?.certificationId,
+          examLevel: activeSess?.level || activeSess?.examLevel || examLevel || level,
+          answers: lockedSnapshot,
+          submissionType: 'auto_timer_expired',
+          lockedAt: lockedAtIso,
+          expiresAt: activeSess?.expiresAt || (serverExpiresAtRef.current ? new Date(serverExpiresAtRef.current).toISOString() : null),
+          status: 'pending_submit',
+        })
+      );
+    } catch (_) {}
+
+    handleSubmitExam(true, 'auto_timer_expired', lockedSnapshot, lockedAtIso, activeSess);
+  };
+
+  const handleSubmitExam = async (
+    _force: boolean = false,
+    mode: 'manual' | 'auto_timer_expired' = 'manual',
+    overrideAnswers?: Record<string, any>,
+    lockedAtArg?: string,
+    overrideSession?: any
+  ) => {
+    if (hasSubmittedRef.current || submitInFlightRef.current) return;
+
+    try {
+      submitInFlightRef.current = true;
       setSubmitting(true);
       setSubmitError(null);
-      const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
-      const targetCertId = certificationId || sessionData?.certificationId || sessionData?.schedule?.certificationId;
-      const targetLvl = sessionData?.level || sessionData?.examLevel || examLevel || level;
-      const res = await api.submitExam({
+      if (mode === 'auto_timer_expired') {
+        isTimeExpiredLockedRef.current = true;
+        setIsTimeExpiredLocked(true);
+        setShowSubmitConfirm(false);
+      }
+
+      const activeSess = overrideSession || sessionData;
+      let storedPending: any = null;
+      try {
+        const raw = localStorage.getItem(pendingExamStorageKey);
+        if (raw) storedPending = JSON.parse(raw);
+      } catch (_) {}
+
+      const attemptId = activeSess?.attemptId || storedPending?.attemptId || `att_${Date.now()}`;
+      const targetCertId =
+        certificationId ||
+        activeSess?.certificationId ||
+        activeSess?.schedule?.certificationId ||
+        storedPending?.certificationId;
+      const targetLvl =
+        activeSess?.level ||
+        activeSess?.examLevel ||
+        storedPending?.examLevel ||
+        examLevel ||
+        level;
+      const finalAnswers = overrideAnswers ?? answersRef.current;
+      const effectiveLockedAt = lockedAtArg || storedPending?.lockedAt;
+
+      const res: any = await api.submitExam({
         attemptId,
-        answers,
+        answers: finalAnswers,
         scheduleId,
         certificationId: targetCertId,
         examLevel: targetLvl,
+        submissionType: mode,
+        lockedAt: effectiveLockedAt,
       });
 
       if (res && res.success && res.results) {
-        setResult(res.results);
-        if (res.results.passed) {
-          confetti({
-            particleCount: 150,
-            spread: 90,
-            origin: { y: 0.5 },
+        hasSubmittedRef.current = true;
+        try { localStorage.removeItem(pendingExamStorageKey); } catch (_) {}
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        stopProctoringMedia();
+
+        const isAutoMode = mode === 'auto_timer_expired' || Boolean(res.autoSubmitted || res.results?.autoSubmitted);
+        if (isAutoMode) {
+          setAutoSubmittedSummary({
+            submitTime: res.results.submitTime || new Date().toISOString(),
+            answeredCount: Number(res.results.answeredCount ?? Object.keys(finalAnswers).length),
+            unansweredCount: Number(res.results.unansweredCount ?? 0),
+            totalQuestions: Number(res.results.totalQuestions ?? activeSess?.questions?.length ?? 0),
           });
-
-          // Sync local storage immediately for this exact (certificationId, levelKey)
-          try {
-            const certId = sessionData?.certificationId || sessionData?.schedule?.certificationId || certificationId;
-            const certCodeVal = certCode;
-            const lvlName = canonicalLevelName(
-              res.results?.certificationLevel ||
-                sessionData?.level ||
-                sessionData?.examLevel ||
-                sessionData?.certificationLevel ||
-                sessionData?.schedule?.level ||
-                'Professional Level'
-            );
-            const lvlKey = normalizeLevelKey(lvlName);
-            const scopedExamId = getScopedExamId(certId, lvlName);
-            const scopedExamCode = getLevelExamCode(certCodeVal, lvlName);
-            const normCodeVal = (certCodeVal || '').replace(/®/g, '').trim().toLowerCase();
-
-            const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
-            const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
-            localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
-
-            const completedItem = {
-              id: `comp_${attemptId}`,
-              examId: scopedExamId,
-              examCode: scopedExamCode,
-              examName: certName || sessionData?.certificationName || 'Certification Exam',
-              certificationName: certName || sessionData?.certificationName || 'Certification Exam',
-              certificationCode: certCodeVal,
-              certificationId: certId,
-              level: lvlName,
-              examLevel: lvlName,
-              certificationLevel: lvlName,
-              score: res.results.score,
-              maxScore: res.results.maxScore,
-              percentage: res.results.percentage,
-              passed: true,
-              completed: true,
-              examStatus: 'COMPLETED',
-              certificateNo: res.results.certificate?.certificateNo || null,
-              scheduledDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-            };
-            try {
-              const prevComp = JSON.parse(localStorage.getItem('aicqb_my_completed') || '[]');
-              const filteredComp = Array.isArray(prevComp)
-                ? prevComp.filter((c: any) => !(c && (c.examId === scopedExamId || (c.certificationId === certId && normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === lvlKey))))
-                : [];
-              localStorage.setItem('aicqb_my_completed', JSON.stringify([completedItem, ...filteredComp]));
-            } catch (_) {}
-
-            // Remove ONLY this completed level exam from local upcoming/enrolled caches
-            const filterNotThisLevelExam = (item: any) => {
-              if (!item) return false;
-              if (typeof item === 'string') {
-                return item !== scopedExamId && item !== scopedExamCode;
-              }
-              if (item.id && scheduleId && (item.id === scheduleId || item.scheduleId === scheduleId)) return false;
-              if (item.examId && item.examId === scopedExamId) return false;
-              const iCode = (item.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
-              const sameCert = (certId && item.certificationId === certId) || (normCodeVal && iCode === normCodeVal);
-              if (!sameCert) return true;
-              return normalizeLevelKey(item.level || item.examLevel || item.certificationLevel) !== lvlKey;
-            };
-            ['aicqb_my_upcoming', 'aicqb_my_schedules', 'aicqb_enrolled_cert_ids'].forEach((key) => {
-              try {
-                const existing = JSON.parse(localStorage.getItem(key) || '[]');
-                if (Array.isArray(existing)) {
-                  localStorage.setItem(key, JSON.stringify(existing.filter(filterNotThisLevelExam)));
-                }
-              } catch (_) { }
-            });
-
-            try {
-              const rawEe = JSON.parse(localStorage.getItem('aicqb_exam_enrollments') || '[]');
-              if (Array.isArray(rawEe)) {
-                const updatedEe = rawEe.map((ee: any) => {
-                  if (!ee) return ee;
-                  const sameLevel =
-                    ee.examId === scopedExamId ||
-                    (ee.certificationId === certId && normalizeLevelKey(ee.examLevel || ee.certificationLevel) === lvlKey);
-                  if (!sameLevel) return ee;
-                  return {
-                    ...ee,
-                    examStatus: 'COMPLETED',
-                    completedAt: new Date().toISOString(),
-                    result: res.results,
-                  };
-                });
-                localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(updatedEe));
-              }
-            } catch (_) { }
-
-            if (res.results.certificate) {
-              const currentCerts = JSON.parse(localStorage.getItem('aicqb_my_certs') || '[]');
-              const exists = Array.isArray(currentCerts) && currentCerts.some((c: any) => c.certificateNo === res.results.certificate.certificateNo);
-              if (!exists) {
-                localStorage.setItem('aicqb_my_certs', JSON.stringify([res.results.certificate, ...(Array.isArray(currentCerts) ? currentCerts : [])]));
-              }
-              syncCertificateToClientFirestore(res.results.certificate).catch(() => {});
-              window.dispatchEvent(new CustomEvent('aicqb:certificate-earned', { detail: res.results.certificate }));
-            }
-
-            window.dispatchEvent(
-              new CustomEvent('aicqb:exam-completed', {
-                detail: {
-                  certificationId: certId,
-                  examId: scopedExamId,
-                  examLevel: lvlName,
-                  certificationCode: certCodeVal,
-                  certificationName: certName || sessionData?.certificationName,
-                  certificate: res.results.certificate,
-                  results: res.results,
-                },
-              })
-            );
-          } catch (_) { }
+          setAutoSubmittedNotice(true);
         }
+
+        setResult(res.results);
+        applyPostSubmissionSideEffects(res, res.results, scheduleId);
+        onExamCompleted();
       } else {
         throw new Error(res?.message || 'Submission failed');
       }
     } catch (err: any) {
       console.error('Exam submission failed:', err);
-      setSubmitError(err?.message || 'Unable to reach submission server right now. Your saved answers are preserved — please click Retry Submission.');
+      setSubmitError(
+        err?.message ||
+          'Unable to reach submission server right now. Your locked answers are safely preserved offline and will automatically retry.'
+      );
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -854,8 +1203,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               {/* Top Submit Final Action */}
               <button
                 onClick={() => setShowSubmitConfirm(true)}
-                disabled={submitting}
-                className="px-3 sm:px-5 py-2 bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] text-white font-extrabold text-xs sm:text-sm rounded-xl shadow-lg hover:shadow-orange-500/30 transition-all flex items-center space-x-1.5 sm:space-x-2 cursor-pointer border border-orange-400"
+                disabled={submitting || isTimeExpiredLocked}
+                className="px-3 sm:px-5 py-2 bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] disabled:opacity-50 disabled:cursor-not-allowed text-white font-extrabold text-xs sm:text-sm rounded-xl shadow-lg hover:shadow-orange-500/30 transition-all flex items-center space-x-1.5 sm:space-x-2 cursor-pointer border border-orange-400"
                 title="Submit Final Exam"
               >
                 {submitting ? (
@@ -871,10 +1220,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                 )}
               </button>
 
-              {/* Exit Exam Button (Immediate Navigation to Dashboard, No Popup) */}
+              {/* Exit Exam Button (Disabled once time expires / submitting) */}
               <button
                 onClick={handleExitExamDirect}
-                className="text-xs font-bold bg-red-950/60 hover:bg-red-900 text-red-200 border border-red-800/80 px-3 sm:px-4 py-2 rounded-xl transition-colors cursor-pointer"
+                disabled={submitting || isTimeExpiredLocked}
+                className="text-xs font-bold bg-red-950/60 hover:bg-red-900 disabled:opacity-50 disabled:cursor-not-allowed text-red-200 border border-red-800/80 px-3 sm:px-4 py-2 rounded-xl transition-colors cursor-pointer"
                 title="Exit Examination (Return to Home Screen)"
               >
                 Exit Exam
@@ -1175,15 +1525,28 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               </label>
             </div>
 
+            {/* Active Server Timer Banner if candidate refreshed/reopened mid-exam */}
+            {sessionData?.alreadyStarted && !isTimeExpiredLocked && (
+              <div className="p-2.5 sm:p-3 bg-orange-50 border border-orange-300 rounded-xl flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center space-x-2 text-orange-950 font-bold">
+                  <Clock className="w-4 h-4 text-[#F47716] flex-shrink-0" />
+                  <span>Active Attempt In Progress — Timer cannot be reset on refresh or reopen.</span>
+                </div>
+                <span className="font-mono font-black text-sm text-[#10264B] bg-white px-3 py-1 rounded-lg border border-orange-200">
+                  {formatTime(timeLeft)}
+                </span>
+              </div>
+            )}
+
             {/* Action CTA: Big Start Exam Button (Always Prominent & Visible Without Scrolling) */}
             <div className="flex justify-center pt-0.5">
               <button
-                disabled={!isAgreed}
+                disabled={!isAgreed || isTimeExpiredLocked}
                 onClick={() => handleStartExam()}
                 className="w-full sm:w-auto px-8 sm:px-12 py-2.5 sm:py-3 bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] disabled:bg-gray-300 disabled:from-gray-300 disabled:to-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed text-white font-black text-xs sm:text-sm rounded-xl shadow-xl hover:shadow-orange-500/30 transition-all flex items-center justify-center space-x-2 cursor-pointer border border-orange-400"
               >
                 <Play className="w-3.5 h-3.5 fill-white" />
-                <span>Start Examination Now</span>
+                <span>{sessionData?.alreadyStarted ? 'Resume Active Examination' : 'Start Examination Now'}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -1191,8 +1554,74 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         </div>
       )}
 
+      {/* Professional "Time Expired – Exam Automatically Submitted" Confirmation Screen */}
+      {autoSubmittedNotice && result && (
+        <div className="flex-1 overflow-y-auto w-full p-4 sm:p-6 bg-gradient-to-br from-[#071326] via-[#0D1E3A] to-[#122A54] flex items-center justify-center relative">
+          <div className="relative z-10 bg-white rounded-3xl shadow-2xl max-w-xl w-full overflow-hidden border border-slate-200 animate-fadeIn">
+            <div className="bg-gradient-to-r from-[#10264B] via-[#173564] to-[#0D1E3A] px-6 py-6 text-white text-center space-y-3 border-b-4 border-[#F47716]">
+              <div className="w-16 h-16 rounded-2xl bg-orange-500/20 border border-orange-400/40 text-[#F47716] flex items-center justify-center mx-auto">
+                <Clock className="w-8 h-8" />
+              </div>
+              <div className="space-y-1">
+                <span className="inline-block px-3 py-0.5 rounded-full bg-orange-500/20 border border-orange-400/40 text-orange-200 text-[10px] font-black uppercase tracking-widest">
+                  Timer Reached 00:00
+                </span>
+                <h3 className="text-xl sm:text-2xl font-black text-white leading-tight">
+                  Time Expired – Exam Automatically Submitted
+                </h3>
+              </div>
+            </div>
+
+            <div className="p-6 sm:p-7 space-y-5 text-xs sm:text-sm">
+              <p className="text-slate-600 text-center leading-relaxed">
+                Your official examination time has ended. All attempted responses were locked at{' '}
+                <strong className="text-[#10264B]">00:00</strong> and securely submitted and graded on AIICQB servers.
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5 text-xs">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Candidate</span>
+                  <span className="font-bold text-[#10264B]">{candidateName} ({candidateId})</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Examination</span>
+                  <span className="font-bold text-[#10264B] text-right">{certName}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Attempted / Unanswered</span>
+                  <span className="font-mono font-bold text-slate-800">
+                    {autoSubmittedSummary?.answeredCount ?? result.answeredCount ?? 0} Attempted •{' '}
+                    {autoSubmittedSummary?.unansweredCount ?? result.unansweredCount ?? 0} Unanswered
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 pt-2 border-t border-slate-200">
+                  <span className="text-slate-500 font-medium">Submission Timestamp</span>
+                  <span className="font-mono font-semibold text-emerald-700">
+                    {new Date(autoSubmittedSummary?.submitTime || result.submitTime || Date.now()).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-center space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setAutoSubmittedNotice(false)}
+                  className="w-full py-3.5 px-6 bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:brightness-105 text-white font-extrabold text-sm rounded-xl shadow-lg transition-all cursor-pointer flex items-center justify-center space-x-2"
+                >
+                  <span>Proceed to Official Exam Result</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <p className="text-[11px] text-slate-400 font-medium">
+                  Redirecting to your scorecard automatically...
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Body: Single-Page Compact Dynamic Exam Result Dashboard (Fits 100% on One Screen) */}
-      {result && (() => {
+      {result && !autoSubmittedNotice && (() => {
         const passingThreshold = Number(result.passingThreshold ?? sessionData?.passingPercentage ?? 70);
         const totalQs = Number(result.totalQuestions ?? questions.length);
         const correctCnt = Number(result.correctCount ?? 0);
@@ -1246,17 +1675,25 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                     )}
                   </div>
                   <div className="min-w-0">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
-                        result.passed
-                          ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35'
-                          : 'bg-rose-500/20 text-rose-200 border-rose-400/35'
-                      }`}
-                    >
-                      {result.passed
-                        ? `RESULT: PASSED (≥ ${passingThreshold}% REQUIRED)`
-                        : `RESULT: FAILED (< ${passingThreshold}% REQUIRED)`}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                          result.passed
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35'
+                            : 'bg-rose-500/20 text-rose-200 border-rose-400/35'
+                        }`}
+                      >
+                        {result.passed
+                          ? `RESULT: PASSED (≥ ${passingThreshold}% REQUIRED)`
+                          : `RESULT: FAILED (< ${passingThreshold}% REQUIRED)`}
+                      </span>
+                      {result.autoSubmitted && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-500/25 text-orange-200 border border-orange-400/40">
+                          <Clock className="w-3 h-3" />
+                          <span>Auto-Submitted on Time Expiry</span>
+                        </span>
+                      )}
+                    </div>
                     <h3 className="text-base sm:text-xl font-black tracking-tight text-white mt-1 leading-snug">
                       {result.passed
                         ? 'Congratulations! You Passed Your AIICQB Examination!'
@@ -1600,7 +2037,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
                 <button
                   onClick={() => toggleFlag(currentQuestion.id)}
-                  className={`inline-flex items-center space-x-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg border transition-all cursor-pointer ${flagged[currentQuestion.id]
+                  disabled={isTimeExpiredLocked || submitting}
+                  className={`inline-flex items-center space-x-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg border transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${flagged[currentQuestion.id]
                     ? 'bg-orange-50 border-[#F47716] text-[#F47716] shadow-sm'
                     : 'bg-white border-slate-300 text-slate-600 hover:border-[#10264B] hover:text-[#10264B]'
                     }`}
@@ -1639,10 +2077,12 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                       const selected = answers[currentQuestion.id] === optIdx;
                       const optionLetter = String.fromCharCode(65 + optIdx); // A, B, C, D
                       return (
-                        <div
+                        <button
                           key={optIdx}
+                          type="button"
+                          disabled={isTimeExpiredLocked || submitting}
                           onClick={() => handleSelectAnswer(currentQuestion.id, optIdx)}
-                          className={`flex items-start space-x-4 p-4 rounded-xl border-2 cursor-pointer transition-all ${
+                          className={`w-full text-left flex items-start space-x-4 p-4 rounded-xl border-2 transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${
                             selected
                               ? 'border-[#10264B] bg-[#10264B] text-white shadow-md transform scale-[1.008]'
                               : 'border-slate-200 bg-white hover:border-[#10264B] hover:bg-slate-50/80 text-slate-800'
@@ -1668,7 +2108,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                               {option}
                             </span>
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -1688,10 +2128,12 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                     </div>
                     <textarea
                       rows={12}
+                      disabled={isTimeExpiredLocked || submitting}
+                      readOnly={isTimeExpiredLocked || submitting}
                       value={answers[currentQuestion.id] !== undefined ? answers[currentQuestion.id] : currentQuestion.sampleCode || ''}
                       onChange={(e) => handleSelectAnswer(currentQuestion.id, e.target.value)}
                       placeholder="// Enter your JavaScript solution here..."
-                      className="w-full p-4 font-mono text-sm bg-slate-950 text-emerald-400 rounded-b-xl border-2 border-slate-800 focus:border-[#F47716] focus:outline-none focus:ring-2 focus:ring-orange-200"
+                      className="w-full p-4 font-mono text-sm bg-slate-950 text-emerald-400 rounded-b-xl border-2 border-slate-800 focus:border-[#F47716] focus:outline-none focus:ring-2 focus:ring-orange-200 disabled:opacity-60"
                     />
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 flex items-center justify-between">
                       <span>Automated evaluation rubric will execute boundary test assertions upon submission.</span>
@@ -1704,7 +2146,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               {/* Prev / Next Bottom Controls */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-6 border-t border-slate-100">
                 <button
-                  disabled={currentIndex === 0}
+                  disabled={currentIndex === 0 || isTimeExpiredLocked || submitting}
                   onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
                   className="inline-flex items-center space-x-2 px-5 py-2.5 border-2 border-[#10264B] rounded-xl text-xs font-bold text-[#10264B] hover:bg-[#10264B] hover:text-white transition-all disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-[#10264B] cursor-pointer"
                 >
@@ -1715,15 +2157,16 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                 <div className="flex items-center space-x-3">
                   {currentIndex < questions.length - 1 ? (
                     <button
+                      disabled={isTimeExpiredLocked || submitting}
                       onClick={() => setCurrentIndex((prev) => Math.min(questions.length - 1, prev + 1))}
-                      className="inline-flex items-center space-x-2 px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer"
+                      className="inline-flex items-center space-x-2 px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer"
                     >
                       <span>Next Question</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   ) : (
                     <button
-                      disabled={submitting}
+                      disabled={submitting || isTimeExpiredLocked}
                       onClick={() => setShowSubmitConfirm(true)}
                       className="inline-flex items-center space-x-2 px-6 py-2.5 rounded-xl text-xs font-extrabold transition-all border bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] text-white shadow-lg hover:shadow-orange-500/25 cursor-pointer border-orange-400"
                       title="Submit Final Exam"
@@ -1804,8 +2247,9 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   return (
                     <button
                       key={q.id}
+                      disabled={isTimeExpiredLocked || submitting}
                       onClick={() => setCurrentIndex(idx)}
-                      className={`h-10 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center ${buttonStyle}`}
+                      className={`h-10 rounded-xl text-xs font-bold transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center ${buttonStyle}`}
                     >
                       {idx + 1}
                     </button>
@@ -2094,9 +2538,9 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                 type="button"
                 onClick={async () => {
                   setShowSubmitConfirm(false);
-                  await handleSubmitExam(true);
+                  await handleSubmitExam(true, 'manual');
                 }}
-                disabled={submitting}
+                disabled={submitting || isTimeExpiredLocked}
                 className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 px-7 py-3 rounded-xl font-extrabold text-xs sm:text-sm transition-all border bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] text-white shadow-xl hover:shadow-orange-500/30 cursor-pointer border-orange-400"
                 title="Confirm & Submit Final Exam"
               >
@@ -2155,7 +2599,27 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         />
       )}
 
-      {/* Submission Retry Overlay (never falsely labeled Examination Access Restricted) */}
+      {/* Locked Auto-Submitting Overlay when Timer Hits 00:00 */}
+      {isTimeExpiredLocked && !result && !submitError && (
+        <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/90 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
+          <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-slate-200 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center mx-auto border border-orange-200">
+              <Loader2 className="w-7 h-7 animate-spin" />
+            </div>
+            <div className="space-y-1.5">
+              <span className="inline-block px-3 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-black uppercase tracking-wider">
+                Countdown Reached 00:00
+              </span>
+              <h3 className="text-lg font-black text-[#10264B]">Time Expired – Submitting Exam Automatically</h3>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                All exam interactions are now locked. Your attempted responses are being securely graded and saved to AIICQB servers...
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Submission Retry Overlay (locked answers preserved locally; no Back to Exam allowed after expiry) */}
       {submitError && !result && (
         <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/85 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
           <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-slate-200 text-center space-y-4">
@@ -2163,25 +2627,36 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               <AlertTriangle className="w-7 h-7" />
             </div>
             <div className="space-y-1.5">
-              <h3 className="text-lg font-black text-[#10264B]">Submission Needs Retry</h3>
+              <h3 className="text-lg font-black text-[#10264B]">
+                {isTimeExpiredLocked ? 'Time Expired – Retrying Submission' : 'Submission Needs Retry'}
+              </h3>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{submitError}</p>
+              {isTimeExpiredLocked && (
+                <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                  Answers locked at 00:00 and preserved locally. Auto-retry is active.
+                </p>
+              )}
             </div>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <button
                 type="button"
-                onClick={() => handleSubmitExam(true)}
+                onClick={() =>
+                  handleSubmitExam(true, isTimeExpiredLocked ? 'auto_timer_expired' : 'manual', answersRef.current)
+                }
                 disabled={submitting}
                 className="flex-1 py-3 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all cursor-pointer"
               >
-                {submitting ? 'Retrying...' : 'Retry Submission'}
+                {submitting ? 'Retrying...' : 'Retry Submission Now'}
               </button>
-              <button
-                type="button"
-                onClick={() => setSubmitError(null)}
-                className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
-              >
-                Back to Exam
-              </button>
+              {!isTimeExpiredLocked && (
+                <button
+                  type="button"
+                  onClick={() => setSubmitError(null)}
+                  className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
+                >
+                  Back to Exam
+                </button>
+              )}
             </div>
           </div>
         </div>
