@@ -37,10 +37,10 @@ export function isValidCanonicalCandidateId(id) {
 
 function collectUsedCandidateNumbers() {
   const usedIds = new Set();
-  const cols = ['users', 'candidates', 'results', 'certificates', 'examRegistrations', 'examEnrollments'];
+  const cols = ['users', 'candidates', 'payments', 'enrollments', 'results', 'certificates', 'examRegistrations', 'examEnrollments'];
   for (const col of cols) {
     for (const item of db.getCollection(col) || []) {
-      const cid = String(item?.candidateId || '').trim();
+      const cid = String(item?.candidateId || item?.candidate_id || '').trim();
       if (cid) usedIds.add(cid);
     }
   }
@@ -84,7 +84,7 @@ async function allocateCounterNextValue(counterName, minFloor) {
         );
         return nextVal;
       });
-      db.setSequence(counterName, val);
+      db.setSequence(counterName, val, { syncToRemote: false });
       return val;
     } catch (err) {
       console.warn(`[Counter] Firestore transaction fallback (${counterName}):`, err.message);
@@ -105,7 +105,7 @@ async function allocateCounterNextValue(counterName, minFloor) {
  */
 export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferredCandidateId = '' } = {}) {
   return withSerializedQueue(async () => {
-    await db.hydrateCollections(['users', 'candidates']);
+    await db.hydrateCollections(['users', 'candidates', 'payments', 'enrollments', 'examEnrollments'], { force: true });
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanUid = uid ? String(uid).trim() : '';
 

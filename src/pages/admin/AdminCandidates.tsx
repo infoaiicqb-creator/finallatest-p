@@ -251,6 +251,32 @@ export const AdminCandidates: React.FC = () => {
   };
 
   const displayCandidates = candidates;
+  const totalPages = Math.max(1, Math.ceil(displayCandidates.length / pageSize));
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const isCandidatePaid = (c: any) =>
+    Number(c?.paidPaymentsCount || 0) > 0 ||
+    Number(c?.activeEnrollmentsCount || 0) > 0 ||
+    /^paid\b/i.test(String(c?.paymentStatusSummary || '').trim());
+
+  const paidEnrollmentsCount = candidates.filter(isCandidatePaid).length;
+  const unpaidEnrollmentsCount = candidates.filter((c: any) => !isCandidatePaid(c)).length;
+  const inProgressExamsCount = candidates.filter(
+    (c: any) =>
+      Number(c.activeEnrollmentsCount || 0) > 0 &&
+      !String(c.certificateEligibility || '').startsWith('Issued') &&
+      String(c.certificateEligibility || '') !== 'Eligible'
+  ).length;
+  const certificateEligibleCount = candidates.filter(
+    (c: any) =>
+      String(c.certificateEligibility || '').startsWith('Issued') ||
+      c.certificateEligibility === 'Eligible'
+  ).length;
+
   const formatDateTime = (iso?: string | null) => {
     if (!iso) return 'Never';
     const d = new Date(iso);
@@ -314,7 +340,9 @@ export const AdminCandidates: React.FC = () => {
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xl font-black text-[#0A1F3D] leading-tight">{candidates.length}</div>
+            <div className="text-xl font-black text-[#0A1F3D] leading-tight">
+              {loading && candidates.length === 0 ? '…' : candidates.length}
+            </div>
             <div className="text-[11px] font-bold text-slate-700">Total Candidates</div>
           </div>
         </div>
@@ -325,13 +353,7 @@ export const AdminCandidates: React.FC = () => {
           </div>
           <div>
             <div className="text-xl font-black text-[#0A1F3D] leading-tight">
-              {
-                candidates.filter(
-                  (c: any) =>
-                    Number(c.activeEnrollmentsCount || 0) > 0 ||
-                    String(c.paymentStatusSummary || '').toLowerCase().includes('paid')
-                ).length
-              }
+              {loading && candidates.length === 0 ? '…' : paidEnrollmentsCount}
             </div>
             <div className="text-[11px] font-bold text-slate-700">Paid Enrollments</div>
           </div>
@@ -343,13 +365,7 @@ export const AdminCandidates: React.FC = () => {
           </div>
           <div>
             <div className="text-xl font-black text-[#0A1F3D] leading-tight">
-              {
-                candidates.filter(
-                  (c: any) =>
-                    Number(c.activeEnrollmentsCount || 0) === 0 &&
-                    !String(c.paymentStatusSummary || '').toLowerCase().includes('paid')
-                ).length
-              }
+              {loading && candidates.length === 0 ? '…' : unpaidEnrollmentsCount}
             </div>
             <div className="text-[11px] font-bold text-slate-700">Unpaid Enrollments</div>
           </div>
@@ -361,14 +377,7 @@ export const AdminCandidates: React.FC = () => {
           </div>
           <div>
             <div className="text-xl font-black text-[#0A1F3D] leading-tight">
-              {
-                candidates.filter(
-                  (c: any) =>
-                    Number(c.activeEnrollmentsCount || 0) > 0 &&
-                    !String(c.certificateEligibility || '').startsWith('Issued') &&
-                    String(c.certificateEligibility || '') !== 'Eligible'
-                ).length
-              }
+              {loading && candidates.length === 0 ? '…' : inProgressExamsCount}
             </div>
             <div className="text-[11px] font-bold text-slate-700">In Progress (Exams)</div>
           </div>
@@ -380,13 +389,7 @@ export const AdminCandidates: React.FC = () => {
           </div>
           <div>
             <div className="text-xl font-black text-[#0A1F3D] leading-tight">
-              {
-                candidates.filter(
-                  (c: any) =>
-                    String(c.certificateEligibility || '').startsWith('Issued') ||
-                    c.certificateEligibility === 'Eligible'
-                ).length
-              }
+              {loading && candidates.length === 0 ? '…' : certificateEligibleCount}
             </div>
             <div className="text-[11px] font-bold text-slate-700">Certificate Eligible</div>
           </div>
@@ -475,9 +478,7 @@ export const AdminCandidates: React.FC = () => {
               .map((c: any, idx: number) => {
                 const acctSt = String(c.accountStatus || c.status || 'Active');
                 const isActiveAcct = acctSt.toLowerCase() === 'active';
-                const isPaidCand =
-                  Number(c.activeEnrollmentsCount || 0) > 0 ||
-                  String(c.paymentStatusSummary || '').toLowerCase().includes('paid');
+                const isPaidCand = isCandidatePaid(c);
                 const isEligibleCand =
                   String(c.certificateEligibility || '').startsWith('Issued') ||
                   c.certificateEligibility === 'Eligible';
@@ -644,9 +645,7 @@ export const AdminCandidates: React.FC = () => {
                   .map((c: any, idx: number) => {
                     const acctSt = String(c.accountStatus || c.status || 'Active');
                     const isActiveAcct = acctSt.toLowerCase() === 'active';
-                    const isPaidCand =
-                      Number(c.activeEnrollmentsCount || 0) > 0 ||
-                      String(c.paymentStatusSummary || '').toLowerCase().includes('paid');
+                    const isPaidCand = isCandidatePaid(c);
                     const isEligibleCand =
                       String(c.certificateEligibility || '').startsWith('Issued') ||
                       c.certificateEligibility === 'Eligible';

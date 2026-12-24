@@ -799,9 +799,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const token = await firebaseUser.getIdToken();
     const formattedPhone = formData.phoneNumber ? `${formData.countryCode || '+91'} ${formData.phoneNumber.trim()}` : '';
 
-    // Register with backend first so Firestore atomic counter guarantees zero collisions across users
-    const regRes = await api
-      .register({
+    // Register with backend first so Firestore atomic counter and Firestore document writes succeed cleanly
+    let regRes: any = null;
+    try {
+      regRes = await api.register({
         ...formData,
         uid: firebaseUid,
         id: firebaseUid,
@@ -809,11 +810,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firebaseUid,
         deviceId,
         deviceInfo,
-      })
-      .catch((apiErr: any) => {
-        console.warn('[API Sync] Backend registration sync warning:', apiErr?.message);
-        return null;
       });
+    } catch (apiErr: any) {
+      // Prevent orphaned Firebase Auth user if Firestore persistence failed cleanly
+      await firebaseUser.delete().catch(() => { });
+      throw new Error(apiErr?.message || 'Unable to complete registration in database. Please try again.');
+    }
+
+    if (!regRes || !regRes.success) {
+      await firebaseUser.delete().catch(() => { });
+      throw new Error(regRes?.message || 'Unable to save registration in Firestore. Please try again.');
+    }
 
     const candidateId =
       regRes?.user?.candidateId ||

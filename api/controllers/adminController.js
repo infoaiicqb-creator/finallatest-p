@@ -45,6 +45,63 @@ function isRecordTombstoned(rec, deletedAccounts = []) {
   });
 }
 
+function buildActiveCandidatesRoster(rawCandidates = [], rawUsers = [], deletedAccounts = []) {
+  const activeUsers = (rawUsers || []).filter(u => u && !isRecordTombstoned(u, deletedAccounts));
+  const byKey = new Map();
+
+  for (const c of rawCandidates || []) {
+    if (!c) continue;
+    if (isRecordTombstoned(c, deletedAccounts)) continue;
+    const emailL = String(c.email || '').trim().toLowerCase();
+    const uidS = String(c.uid || c.id || '');
+    const matchingUser = activeUsers.find(
+      usr => (uidS && (usr.uid === uidS || usr.id === uidS)) || (emailL && usr.email && usr.email.toLowerCase().trim() === emailL)
+    );
+    const rawUserMatch = (rawUsers || []).find(
+      usr => usr && ((uidS && (usr.uid === uidS || usr.id === uidS)) || (emailL && usr.email && usr.email.toLowerCase().trim() === emailL))
+    );
+    if (rawUserMatch && isRecordTombstoned(rawUserMatch, deletedAccounts)) continue;
+
+    const dedupKey = emailL || uidS || String(c._firestoreDocId || c.candidateId || Math.random());
+    if (!byKey.has(dedupKey)) {
+      byKey.set(dedupKey, matchingUser ? { ...c, candidateId: c.candidateId || matchingUser.candidateId } : c);
+    }
+  }
+
+  for (const u of activeUsers) {
+    if (String(u.role || '').trim().toLowerCase() !== 'candidate') continue;
+    const emailL = String(u.email || '').trim().toLowerCase();
+    const uidS = String(u.uid || u.id || '');
+    const dedupKey = emailL || uidS;
+    if (!dedupKey || byKey.has(dedupKey)) continue;
+    const alreadyPresent = Array.from(byKey.values()).some(
+      existing =>
+        (uidS && (existing.uid === uidS || existing.id === uidS)) ||
+        (emailL && existing.email && String(existing.email).trim().toLowerCase() === emailL)
+    );
+    if (!alreadyPresent) {
+      byKey.set(dedupKey, {
+        id: uidS || dedupKey,
+        uid: uidS || dedupKey,
+        candidateId: u.candidateId || '',
+        fullName: u.fullName || (emailL ? emailL.split('@')[0] : 'Candidate'),
+        email: u.email || '',
+        phoneNumber: u.phoneNumber || '',
+        country: u.country || '',
+        domain: u.domain || 'Technology & IT',
+        status: u.status || 'Active',
+        accountStatus: u.accountStatus || 'active',
+        rewardPoints: 0,
+        lastLoginAt: u.lastLoginAt || u.activeSessionAt || null,
+        createdAt: u.createdAt || null,
+        updatedAt: u.updatedAt || u.createdAt || null,
+      });
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
 export async function getDashboardStats(req, res) {
   try {
     await db.hydrateCollections([
@@ -65,12 +122,14 @@ export async function getDashboardStats(req, res) {
       'examEnrollments',
       'examRegistrations',
       'certificateVerification',
-    ], { force: true });
+    ], { force: true, strict: true });
     const { dateFilter = 'all', startDate, endDate } = req.query;
 
     const deletedAccounts = db.getCollection('deletedAccounts') || [];
-    const candidates = (db.getCollection('candidates') || []).filter(c => !isRecordTombstoned(c, deletedAccounts));
-    const users = (db.getCollection('users') || []).filter(u => !isRecordTombstoned(u, deletedAccounts));
+    const rawCandidates = db.getCollection('candidates') || [];
+    const rawUsers = db.getCollection('users') || [];
+    const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers, deletedAccounts);
+    const users = rawUsers.filter(u => !isRecordTombstoned(u, deletedAccounts));
     const certifications = db.getCollection('certifications') || [];
     const exams = db.getCollection('exams') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
@@ -408,7 +467,11 @@ export async function getDashboardStats(req, res) {
     });
   } catch (err) {
     console.error('Admin dashboard stats error:', err);
-    return res.status(500).json({ success: false, message: 'Failed to compute dashboard metrics' });
+    return res.status(err?.status || 500).json({
+      success: false,
+      code: err?.code || undefined,
+      message: err?.code === 'FIREBASE_NOT_CONFIGURED' ? err.message : 'Failed to compute dashboard metrics',
+    });
   }
 }
 
@@ -427,10 +490,11 @@ export async function getCandidates(req, res) {
       'results',
       'payments',
       'certificates',
-    ], { force: true });
+    ], { force: true, strict: true });
     const { search, status, domain, reEnrollFilter } = req.query;
     const deletedAccounts = db.getCollection('deletedAccounts') || [];
-    const users = db.getCollection('users') || [];
+    const rawUsers = db.getCollection('users') || [];
+    const users = rawUsers.filter(u => !isRecordTombstoned(u, deletedAccounts));
     const enrollments = db.getCollection('enrollments') || [];
     const examEnrollments = db.getCollection('examEnrollments') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
@@ -447,14 +511,8 @@ export async function getCandidates(req, res) {
             (c.email && usr.email && usr.email.toLowerCase() === c.email.toLowerCase()))
       );
 
-    // Exclude deleted accounts from active roster
-    let list = (db.getCollection('candidates') || []).filter(c => {
-      if (!c) return false;
-      if (isRecordTombstoned(c, deletedAccounts)) return false;
-      const u = findMatchingUser(c);
-      if (u && isRecordTombstoned(u, deletedAccounts)) return false;
-      return true;
-    });
+    // Build complete active candidate roster from Firestore candidates + reconciled Candidate users
+    const list = buildActiveCandidatesRoster(db.getCollection('candidates') || [], rawUsers, deletedAccounts);
 
     const enrichedList = list.map(c => {
       const u = findMatchingUser(c);
@@ -602,28 +660,35 @@ export async function getCandidates(req, res) {
     return res.json({ success: true, count: filtered.length, candidates: filtered });
   } catch (err) {
     console.error('[Admin] getCandidates error:', err);
-    return res.status(500).json({ success: false, message: 'Failed to fetch candidates' });
+    return res.status(err?.status || 500).json({
+      success: false,
+      code: err?.code || undefined,
+      message: err?.code === 'FIREBASE_NOT_CONFIGURED' ? err.message : 'Failed to fetch candidates from Firestore',
+    });
   }
 }
 
 export async function createCandidate(req, res) {
+  let uid = null;
   try {
-    await db.hydrateCollections(['users', 'candidates'], { force: true });
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true, strict: true });
     const { fullName, email, phoneNumber, country, domain = 'Technology & IT', status = 'Active' } = req.body;
     if (!fullName || !email) {
       return res.status(400).json({ success: false, message: 'Full name and email are required.' });
     }
 
     const cleanEmail = email.toLowerCase().trim();
+    const deletedAccounts = db.getCollection('deletedAccounts') || [];
     const existing =
-      db.findOne('users', u => u.email && u.email.toLowerCase() === cleanEmail) ||
-      db.findOne('candidates', c => c.email && c.email.toLowerCase() === cleanEmail);
+      db.findOne('users', u => u.email && u.email.toLowerCase() === cleanEmail && !isRecordTombstoned(u, deletedAccounts)) ||
+      db.findOne('candidates', c => c.email && c.email.toLowerCase() === cleanEmail && !isRecordTombstoned(c, deletedAccounts));
     if (existing) {
       return res.status(400).json({ success: false, message: 'An account with this email already exists.' });
     }
 
-    const uid = `usr_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+    uid = `usr_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
     const candidateId = await resolveOrCreateCanonicalCandidateId({ uid, email: cleanEmail });
+    const acctStatusLower = String(status || 'Active').toLowerCase() === 'active' ? 'active' : 'suspended';
 
     const newCandidate = {
       id: uid,
@@ -635,6 +700,7 @@ export async function createCandidate(req, res) {
       country: country || '',
       domain,
       status,
+      accountStatus: acctStatusLower,
       rewardPoints: 0,
       activeCertificationsCount: 0,
       coursesInProgressCount: 0,
@@ -650,25 +716,39 @@ export async function createCandidate(req, res) {
       role: 'Candidate',
       emailVerified: true,
       status,
+      accountStatus: acctStatusLower,
       createdAt: new Date().toISOString(),
     };
 
     db.addDoc('candidates', newCandidate);
     db.addDoc('users', newUser);
-    await db.assertFirestoreSynced();
+    await db.assertFirestoreSynced({ timeoutMs: 8000 });
+    db.invalidateCache('candidates');
+    db.invalidateCache('users');
     logAudit(req, 'CREATE_CANDIDATE', 'Candidate Management', `Created candidate ${candidateId} (${newCandidate.fullName})`);
 
     return res.status(201).json({ success: true, message: 'Candidate created successfully', candidate: newCandidate });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to create candidate' });
+    if (uid) {
+      db.rollbackDoc('candidates', uid);
+      db.rollbackDoc('users', uid);
+    }
+    return res.status(err?.status || 500).json({
+      success: false,
+      code: err?.code || undefined,
+      message: err?.message || 'Failed to create candidate',
+    });
   }
 }
 
 export async function updateCandidate(req, res) {
   try {
-    await db.hydrateCollections(['candidates', 'users'], { force: true });
-    const { candidateId } = req.params;
-    const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.id === candidateId || c.uid === candidateId);
+    await db.hydrateCollections(['candidates', 'users'], { force: true, strict: true });
+    const rawParam = decodeURIComponent(String(req.params.candidateId || '')).trim();
+    const candidate = db.findOne(
+      'candidates',
+      c => c._firestoreDocId === rawParam || c.candidateId === rawParam || c.id === rawParam || c.uid === rawParam
+    );
     if (!candidate) {
       return res.status(404).json({ success: false, message: 'Candidate not found' });
     }
@@ -676,11 +756,15 @@ export async function updateCandidate(req, res) {
     const safeUpdates = { ...req.body };
     delete safeUpdates.id;
     delete safeUpdates._id;
+    delete safeUpdates._firestoreDocId;
     delete safeUpdates.uid;
     delete safeUpdates.candidateId;
     delete safeUpdates.createdAt;
+    if (safeUpdates.status) {
+      safeUpdates.accountStatus = String(safeUpdates.status).toLowerCase() === 'active' ? 'active' : 'suspended';
+    }
 
-    const updated = db.updateDoc('candidates', candidate.id || candidate.uid, {
+    const updated = db.updateDoc('candidates', candidate._firestoreDocId || candidate.id || candidate.uid, {
       ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
@@ -688,18 +772,24 @@ export async function updateCandidate(req, res) {
     // Also sync user profile if name or email or status changed
     const user = db.findOne('users', u => u.uid === candidate.uid || (candidate.email && u.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
     if (user) {
-      db.updateDoc('users', user.id || user.uid, {
+      db.updateDoc('users', user._firestoreDocId || user.id || user.uid, {
         ...(safeUpdates.fullName && { fullName: safeUpdates.fullName }),
         ...(safeUpdates.email && { email: String(safeUpdates.email).toLowerCase().trim() }),
-        ...(safeUpdates.status && { status: safeUpdates.status }),
+        ...(safeUpdates.status && { status: safeUpdates.status, accountStatus: safeUpdates.accountStatus }),
       });
     }
 
-    await db.assertFirestoreSynced();
+    await db.assertFirestoreSynced({ timeoutMs: 8000 });
+    db.invalidateCache('candidates');
+    db.invalidateCache('users');
     logAudit(req, 'UPDATE_CANDIDATE', 'Candidate Management', `Updated candidate ${candidate.candidateId}`);
     return res.json({ success: true, message: 'Candidate updated successfully', candidate: updated });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to update candidate' });
+    return res.status(err?.status || 500).json({
+      success: false,
+      code: err?.code || undefined,
+      message: err?.message || 'Failed to update candidate',
+    });
   }
 }
 
@@ -1721,10 +1811,12 @@ export async function getReportsAnalyticsEndpoint(req, res) {
       'trainingPartners',
       'enrollments',
       'payments',
-    ], { force: true });
+    ], { force: true, strict: true });
     const deletedAccounts = db.getCollection('deletedAccounts') || [];
-    const candidates = (db.getCollection('candidates') || []).filter(c => !isRecordTombstoned(c, deletedAccounts));
-    const users = (db.getCollection('users') || []).filter(u => !isRecordTombstoned(u, deletedAccounts));
+    const rawCandidates = db.getCollection('candidates') || [];
+    const rawUsers = db.getCollection('users') || [];
+    const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers, deletedAccounts);
+    const users = rawUsers.filter(u => !isRecordTombstoned(u, deletedAccounts));
     const exams = db.getCollection('exams') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
     const results = db.getCollection('results') || [];

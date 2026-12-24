@@ -462,11 +462,19 @@ export const api = {
 
   // Super Admin
   getAdminDashboard: (params?: Record<string, string>) => {
-    const q = params ? new URLSearchParams(params).toString() : '';
-    return request(`/admin/dashboard${q ? `?${q}` : ''}`);
+    const cleanParams: Record<string, string> = { _t: String(Date.now()) };
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '' && v !== 'undefined') {
+          cleanParams[k] = String(v);
+        }
+      });
+    }
+    const q = new URLSearchParams(cleanParams).toString();
+    return request(`/admin/dashboard?${q}`, { cache: 'no-store' });
   },
   getAdminCandidates: (params?: any) => {
-    const cleanParams: Record<string, string> = {};
+    const cleanParams: Record<string, string> = { _t: String(Date.now()) };
     if (params) {
       Object.entries(params).forEach(([k, v]) => {
         if (v !== undefined && v !== null && v !== '' && v !== 'undefined') {
@@ -475,9 +483,10 @@ export const api = {
       });
     }
     const query = new URLSearchParams(cleanParams).toString();
-    return request(`/admin/candidates${query ? `?${query}` : ''}`);
+    return request(`/admin/candidates?${query}`, { cache: 'no-store' });
   },
-  getAdminCandidateDetails: (id: string) => request(`/admin/candidates/${id}`),
+  getAdminCandidateDetails: (id: string) =>
+    request(`/admin/candidates/${encodeURIComponent(id)}?_t=${Date.now()}`, { cache: 'no-store' }),
   // Admin Certification CRUD
   createCertification: (body: any) => request('/certifications', { method: 'POST', body: JSON.stringify(body) }),
   updateCertification: (id: string, body: any) => request(`/certifications/${id}`, { method: 'PUT', body: JSON.stringify(body) }),

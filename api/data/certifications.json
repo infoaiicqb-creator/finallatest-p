@@ -1,6 +1,5 @@
 [
   {
-    "id": "cert_aiicqb_st_cp_001",
     "syllabus": [
       {
         "title": "Module 1: Principles & Fundamentals",
@@ -28,7 +27,7 @@
     "certificationName": "AIICQB-Playwright Automation Testing",
     "description": "Industry-focused certification in Playwright Automation Testing with AI-powered testing concepts.",
     "eligibility": "Basic knowledge of Testing, JavaScript/TypeScript and Web Applications.",
-    "passingThreshold": 50,
+    "passingThreshold": 70,
     "certificationStatus": "Active",
     "examDuration": 90,
     "validityYears": 3,
@@ -41,6 +40,7 @@
     "currency": "INR",
     "eligibilityCriteria": "Basic knowledge of Testing, JavaScript/TypeScript and Web Applications.",
     "durationUnit": "Minutes",
+    "id": "cert_aiicqb_st_cp_001",
     "level": "Professional Level",
     "certificationId": "cert_aiicqb_st_cp_001",
     "version": "2026.1",
@@ -56,7 +56,7 @@
     "examPattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
     "domain": "Software Testing & Quality Engineering",
     "name": "AIICQB-Playwright Automation Testing",
-    "passingCriteria": 50,
+    "passingCriteria": 70,
     "status": "Active",
     "enrolledCount": 79,
     "updatedBy": "admin@aiicqb.org",
@@ -78,7 +78,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 60,
-        "passingThreshold": 50,
+        "passingThreshold": 70,
         "examFee": 1,
         "levelId": "lvl_fnd"
       },
@@ -89,7 +89,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 90,
-        "passingThreshold": 50,
+        "passingThreshold": 70,
         "examFee": 1,
         "levelId": "lvl_prf"
       },
@@ -100,15 +100,15 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 120,
-        "passingThreshold": 50,
+        "passingThreshold": 75,
         "examFee": 1,
         "levelId": "lvl_exp"
       }
     ],
-    "updatedAt": "2026-12-23T13:57:53.124Z"
+    "updatedAt": "2026-12-23T13:57:53.124Z",
+    "_firestoreDocId": "cert_aiicqb_st_cp_001"
   },
   {
-    "id": "cert_aiicqb_wd_cp_001",
     "syllabus": [
       {
         "title": "Module 1: Principles & Fundamentals",
@@ -136,7 +136,7 @@
     "certificationName": "AIICQB Java Developer",
     "description": "Comprehensive enterprise Java engineering and microservices certification.",
     "eligibility": "Open to professionals, students, QA analysts, and software practitioners worldwide.",
-    "passingThreshold": 50,
+    "passingThreshold": 70,
     "certificationStatus": "Active",
     "examDuration": 90,
     "validityYears": 3,
@@ -149,6 +149,7 @@
     "currency": "INR",
     "eligibilityCriteria": "Open to professionals, students, QA analysts, and software practitioners worldwide.",
     "durationUnit": "Minutes",
+    "id": "cert_aiicqb_wd_cp_001",
     "updatedBy": "admin@aicqb.org",
     "level": "Foundation Level",
     "certificationId": "cert_aiicqb_wd_cp_001",
@@ -165,7 +166,7 @@
     "examPattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
     "domain": "Web Development",
     "name": "AIICQB Java Developer",
-    "passingCriteria": 50,
+    "passingCriteria": 70,
     "status": "Active",
     "examFee": 1,
     "examFeeUSD": 0.01,
@@ -185,7 +186,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 60,
-        "passingThreshold": 50
+        "passingThreshold": 70
       },
       {
         "id": "ex_lvl_prf_wd_001",
@@ -194,7 +195,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 90,
-        "passingThreshold": 50
+        "passingThreshold": 70
       },
       {
         "id": "ex_lvl_exp_wd_001",
@@ -203,10 +204,11 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 120,
-        "passingThreshold": 50
+        "passingThreshold": 75
       }
     ],
     "enrolledCount": 15,
-    "updatedAt": "2026-12-08T13:21:29.268Z"
+    "updatedAt": "2026-12-08T13:21:29.268Z",
+    "_firestoreDocId": "cert_aiicqb_wd_cp_001"
   }
 ]

@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
 import { logAudit, verifyFirebaseTokenWithPublicKeys, invalidateAuthUserCache } from '../middleware/auth.js';
-import { getAuth, getFirestore, syncDocToFirestore } from '../config/firebase.js';
+import { getAuth, getFirestore, getFirebaseStatus, syncDocToFirestore } from '../config/firebase.js';
 import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
 
@@ -134,7 +134,16 @@ export async function register(req, res) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
+    const fbStatus = getFirebaseStatus();
+    if (process.env.VERCEL && process.env.NODE_ENV !== 'test' && !fbStatus.isConnected) {
+      return res.status(503).json({
+        success: false,
+        code: 'FIREBASE_NOT_CONFIGURED',
+        message: 'Database persistence is temporarily unavailable: Firebase Admin SDK is not configured on this server deployment.',
+      });
+    }
+
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true });
     const existingUser = db.findOne('users', u => u.email?.toLowerCase() === cleanEmail);
 
     if (existingUser && !isAccountDisabledOrDeleted(existingUser)) {
@@ -228,6 +237,8 @@ export async function register(req, res) {
       country: assignedCountry,
       organization: assignedOrg,
       employeeId: assignedEmpId,
+      status: 'Active',
+      accountStatus: 'active',
       address: '',
       gender: 'Not specified',
       dateOfBirth: '',
@@ -246,11 +257,31 @@ export async function register(req, res) {
 
     db.addDoc('candidates', candidateProfile);
 
-    // Non-blocking on local server (db.addDoc already syncs async); bounded wait on Vercel serverless
-    await syncIfServerless([
-      syncDocToFirestore('users', uid, newUser),
-      syncDocToFirestore('candidates', uid, candidateProfile),
-    ]);
+    // Guarantee full Firestore persistence before responding so serverless containers never drop writes
+    if (fbStatus.isConnected && process.env.NODE_ENV !== 'test') {
+      const [uOk, cOk] = await Promise.all([
+        syncDocToFirestore('users', uid, newUser),
+        syncDocToFirestore('candidates', uid, candidateProfile),
+      ]);
+      try {
+        await db.assertFirestoreSynced({ timeoutMs: 8000 });
+        if (!uOk || !cOk) {
+          throw new Error('Failed to persist candidate registration in Firestore.');
+        }
+      } catch (fsWriteErr) {
+        db.rollbackDoc('users', uid);
+        db.rollbackDoc('candidates', uid);
+        return res.status(503).json({
+          success: false,
+          message: fsWriteErr.message || 'Unable to save registration in Firebase Firestore. Please try again.',
+        });
+      }
+    } else {
+      await syncIfServerless([
+        syncDocToFirestore('users', uid, newUser),
+        syncDocToFirestore('candidates', uid, candidateProfile),
+      ], 4000);
+    }
 
     logAudit(req, 'REGISTRATION', 'Candidate Management', `New candidate registered: ${fullName.trim()} (${candidateId})`);
 
@@ -549,6 +580,8 @@ export async function syncFirebaseSession(req, res) {
         email: user.email,
         phoneNumber: user.phoneNumber || '',
         country: user.country || '',
+        status: 'Active',
+        accountStatus: 'active',
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
@@ -571,6 +604,8 @@ export async function syncFirebaseSession(req, res) {
     } else if (candidate) {
       candidate = db.updateDoc('candidates', candidate.id || candidate.uid, {
         ...(candidate.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
+        status: candidate.status || 'Active',
+        accountStatus: candidate.accountStatus || 'active',
         lastLoginAt: nowIso,
         activeDeviceInfo: incomingDeviceInfo,
         activeSessionAt: nowIso,
@@ -581,10 +616,11 @@ export async function syncFirebaseSession(req, res) {
       };
     }
 
-    await syncIfServerless([
+    await Promise.allSettled([
       syncDocToFirestore('users', user.uid || user.id, user),
       ...(candidate ? [syncDocToFirestore('candidates', candidate.uid || candidate.id, candidate)] : []),
-    ], 2500);
+      db.flushFirestoreWrites({ timeoutMs: 8000 }),
+    ]);
     invalidateAuthUserCache(user.uid || user.id);
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
@@ -1117,6 +1153,8 @@ export async function googleLogin(req, res) {
         email: cleanEmail,
         phoneNumber: '',
         country: '',
+        status: 'Active',
+        accountStatus: 'active',
         address: '',
         gender: 'Not specified',
         dateOfBirth: '',
@@ -1135,9 +1173,10 @@ export async function googleLogin(req, res) {
         lastLoginAt: nowIso,
       };
       db.addDoc('candidates', candidate);
-      await syncIfServerless([
+      await Promise.allSettled([
         syncDocToFirestore('users', uid, user),
         syncDocToFirestore('candidates', uid, candidate),
+        db.flushFirestoreWrites({ timeoutMs: 8000 }),
       ]);
       logAudit(req, 'REGISTER_GOOGLE', 'Authentication', `New candidate registered via Google: ${cleanEmail} (${candidateId})`);
     } else {
@@ -1169,13 +1208,45 @@ export async function googleLogin(req, res) {
       if (candidate) {
         candidate = db.updateDoc('candidates', candidate.id || candidate.uid, {
           ...(candidate.candidateId !== canonicalCandId ? { candidateId: canonicalCandId } : {}),
+          status: candidate.status || 'Active',
+          accountStatus: candidate.accountStatus || 'active',
           lastLoginAt: nowIso,
           photoUrl: photoUrl || candidate.photoUrl || '',
         }) || { ...candidate, candidateId: canonicalCandId, lastLoginAt: nowIso };
+      } else if (user.role === 'Candidate') {
+        candidate = {
+          id: user.uid || firebaseUid,
+          uid: user.uid || firebaseUid,
+          candidateId: canonicalCandId,
+          fullName: user.fullName || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          phoneNumber: user.phoneNumber || '',
+          country: user.country || '',
+          status: 'Active',
+          accountStatus: 'active',
+          address: '',
+          gender: 'Not specified',
+          dateOfBirth: '',
+          panNumber: '',
+          aboutMe: '',
+          photoUrl: photoUrl || user.photoUrl || '',
+          profileCompletion: 0,
+          emailVerified: emailVerified ?? true,
+          rewardPoints: 0,
+          activeCertificationsCount: 0,
+          upcomingExamsCount: 0,
+          certificatesEarnedCount: 0,
+          coursesInProgressCount: 0,
+          createdAt: user.createdAt || nowIso,
+          updatedAt: nowIso,
+          lastLoginAt: nowIso,
+        };
+        db.setDoc('candidates', candidate.uid, candidate);
       }
-      await syncIfServerless([
+      await Promise.allSettled([
         syncDocToFirestore('users', user.uid || user.id, user),
         ...(candidate ? [syncDocToFirestore('candidates', candidate.uid || candidate.id, candidate)] : []),
+        db.flushFirestoreWrites({ timeoutMs: 8000 }),
       ]);
       logAudit(req, 'LOGIN_GOOGLE', 'Authentication', `User logged in via Google: ${cleanEmail} on ${incomingDeviceInfo}`);
     }

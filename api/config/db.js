@@ -68,6 +68,23 @@ const CATALOG_COLLECTIONS = new Set([
   'syllabi',
 ]);
 
+function rollbackLocalDoc(name, id) {
+  if (!name || !id) return;
+  const idStr = String(id);
+  const mutMap = pendingLocalMutations[name];
+  if (mutMap) {
+    mutMap.delete(idStr);
+  }
+  const list = loadCollection(name);
+  const filtered = list.filter(
+    item => item && String(item.id || '') !== idStr && String(item._id || '') !== idStr && String(item._firestoreDocId || '') !== idStr
+  );
+  if (filtered.length !== list.length) {
+    saveCollection(name, filtered);
+  }
+  delete firestoreHydratedAt[name];
+}
+
 function trackLocalMutation(name, id, op, doc = null) {
   if (!name || !id) return;
   if (!pendingLocalMutations[name]) pendingLocalMutations[name] = new Map();
@@ -110,8 +127,10 @@ function isTombstonedAccount(doc, deletedList) {
 }
 
 function mergeHydratedWithLocalMutations(name, remoteDocs) {
-  const localList = loadCollection(name);
-  const deletedList = name === 'users' || name === 'candidates' ? loadCollection('deletedAccounts') : [];
+  const deletedList =
+    name === 'users' || name === 'candidates'
+      ? (firestoreHydratedAt.deletedAccounts ? loadCollection('deletedAccounts') : [])
+      : [];
 
   const byId = new Map();
   for (const r of remoteDocs) {
@@ -125,26 +144,8 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
     byId.set(String(r._firestoreDocId || r.id), r);
   }
 
-  // Only merge local docs that also exist in remoteDocs when local copy is newer;
-  // do NOT resurrect old local docs missing from Firestore once Firestore fetch succeeded.
-  // Any brand-new local write still in flight is restored via pendingLocalMutations below.
-  for (const localDoc of localList) {
-    if (!localDoc || !localDoc.id) continue;
-    const key = String(localDoc._firestoreDocId || localDoc.id);
-    if ((name === 'users' || name === 'candidates') && isTombstonedAccount(localDoc, deletedList)) {
-      continue;
-    }
-    const remoteDoc = byId.get(key);
-    if (remoteDoc) {
-      const lTime = localDoc.updatedAt ? new Date(localDoc.updatedAt).getTime() : 0;
-      const rTime = remoteDoc.updatedAt ? new Date(remoteDoc.updatedAt).getTime() : 0;
-      if (lTime > rTime + 500) {
-        byId.set(key, localDoc);
-      }
-    }
-  }
-
-  // Explicitly re-apply any recent pending/in-flight local mutations (including deletes)
+  // Firestore remoteDocs is the single source of truth; never let stale local JSON files override Firestore.
+  // Only re-apply verified in-flight local mutations for read-your-own-writes continuity within their short TTL.
   const mutMap = pendingLocalMutations[name];
   if (mutMap && mutMap.size > 0) {
     const now = Date.now();
@@ -386,7 +387,7 @@ export const db = {
     return counter ? Number(counter.currentVal || 0) : 0;
   },
 
-  setSequence(sequenceName, val) {
+  setSequence(sequenceName, val, { syncToRemote = true } = {}) {
     const counters = loadCollection('counters');
     let counter = counters.find(c => c && (c.id === sequenceName || c.name === sequenceName));
     if (!counter) {
@@ -397,20 +398,13 @@ export const db = {
       counter.updatedAt = new Date().toISOString();
     }
     saveCollection('counters', counters);
-    try {
-      const counter = loadCollection('counters').find(c => c && (c.id === sequenceName || c.name === sequenceName));
-      if (counter) syncDocToFirestore('counters', counter.id, counter).catch(() => {});
-    } catch (_) {}
-    return counter.currentVal;
-  },
-
-  async getNextSequenceAsync(sequenceName, initialVal = 1) {
-    const fsVal = await incrementCounterInFirestore(sequenceName, initialVal);
-    if (fsVal !== null && fsVal !== undefined) {
-      this.setSequence(sequenceName, fsVal);
-      return fsVal;
+    if (syncToRemote) {
+      try {
+        const target = loadCollection('counters').find(c => c && (c.id === sequenceName || c.name === sequenceName));
+        if (target) syncDocToFirestore('counters', target.id, target).catch(() => {});
+      } catch (_) {}
     }
-    return this.getNextSequence(sequenceName, initialVal);
+    return counter.currentVal;
   },
 
   updateDoc(name, id, updates) {
@@ -515,7 +509,15 @@ export const db = {
    */
   async hydrateCollection(name, { force = false, maxAgeMs, strict = false } = {}) {
     const fbStatus = getFirebaseStatus();
-    if (!fbStatus.isConnected) return loadCollection(name);
+    if (!fbStatus.isConnected) {
+      if (strict && process.env.VERCEL && process.env.NODE_ENV !== 'test') {
+        const err = new Error('Firebase Firestore is not connected on this server deployment. Configure FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT) environment variables.');
+        err.code = 'FIREBASE_NOT_CONFIGURED';
+        err.status = 503;
+        throw err;
+      }
+      return loadCollection(name);
+    }
 
     const resolvedMaxAge =
       maxAgeMs !== undefined
@@ -525,6 +527,15 @@ export const db = {
           : CATALOG_COLLECTIONS.has(name)
             ? 5000
             : 8000;
+
+    // When hydrating candidates or users, always ensure deletedAccounts is fresh first
+    // so stale local deletedAccounts.json can never mask real remote Firestore records.
+    if (name === 'candidates' || name === 'users') {
+      const delLastSync = firestoreHydratedAt.deletedAccounts || 0;
+      if (force || !delLastSync || Date.now() - delLastSync >= resolvedMaxAge) {
+        await this.hydrateCollection('deletedAccounts', { force, maxAgeMs, strict });
+      }
+    }
 
     const now = Date.now();
     const lastSync = firestoreHydratedAt[name] || 0;
@@ -557,6 +568,10 @@ export const db = {
 
     inFlightHydrations.set(name, promise);
     return promise;
+  },
+
+  rollbackDoc(name, id) {
+    rollbackLocalDoc(name, id);
   },
 
   async hydrateCollections(names = [], opts = {}) {
