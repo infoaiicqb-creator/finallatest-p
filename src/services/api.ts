@@ -113,31 +113,14 @@ export function getDeviceInfo(): string {
   }
 }
 
-// In-flight GET request deduplication + short-lived cache for static catalog endpoints
+// In-flight GET request deduplication (prevents duplicate concurrent GETs while guaranteeing fresh reads)
 const inFlightGets = new Map<string, Promise<any>>();
 const getResponseCache = new Map<string, { data: any; expiresAt: number }>();
-const CACHEABLE_GET_PATHS = [
-  '/certifications',
-  '/certifications/domains',
-  '/certifications/levels',
-  '/exams/levels',
-  '/certificates/public-registry',
-];
-const GET_CACHE_TTL_MS = 60 * 1000;
+const CACHEABLE_GET_PATHS: string[] = [];
+const GET_CACHE_TTL_MS = 0;
 
-function isCacheableGet(endpoint: string): boolean {
-  if (endpoint.includes('adminView=true') || endpoint.includes('/admin/')) return false;
-  try {
-    const rawUser = localStorage.getItem('aicqb_user');
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed?.role && String(parsed.role).toLowerCase() !== 'candidate') {
-        return false;
-      }
-    }
-  } catch (_) {}
-  const pathOnly = endpoint.split('?')[0];
-  return CACHEABLE_GET_PATHS.includes(pathOnly);
+function isCacheableGet(_endpoint: string): boolean {
+  return false;
 }
 
 export function clearApiCache() {
@@ -412,6 +395,7 @@ export const api = {
   submitExam: async (body: {
     attemptId: string;
     answers: Record<string, any>;
+    answerValues?: Record<string, string>;
     scheduleId?: string;
     certificationId?: string;
     examLevel?: string;
@@ -428,7 +412,7 @@ export const api = {
     } catch (_) {}
     return request('/exams/submit', { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
   },
-  saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any>; remainingSeconds?: number }) =>
+  saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any>; answerValues?: Record<string, string>; remainingSeconds?: number }) =>
     request('/exams/save-answers', { method: 'POST', body: JSON.stringify(body) }),
   logProctoringEvent: (body: {
     attemptId?: string;
@@ -447,7 +431,7 @@ export const api = {
     matchScore?: number;
     verificationStatus?: string;
   }) => request('/exams/proctoring/identity-verification', { method: 'POST', body: JSON.stringify(body) }),
-  exitExamSession: (body: { attemptId?: string; scheduleId?: string; answers?: Record<string, any> }) =>
+  exitExamSession: (body: { attemptId?: string; scheduleId?: string; answers?: Record<string, any>; answerValues?: Record<string, string> }) =>
     request('/exams/exit', { method: 'POST', body: JSON.stringify(body) }),
   reviewSessionAdmin: (body: { scheduleId?: string; attemptId?: string; status: string; notes?: string }) =>
     request('/exams/admin/review-session', { method: 'POST', body: JSON.stringify(body) }),

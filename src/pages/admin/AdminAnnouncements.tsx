@@ -86,6 +86,7 @@ export const AdminAnnouncements: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!form.title.trim()) {
       showToast('Announcement title is required.', 'error');
       return;

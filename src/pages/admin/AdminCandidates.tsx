@@ -124,13 +124,16 @@ export const AdminCandidates: React.FC = () => {
 
   const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionLoading) return;
     try {
       setActionLoading(true);
       const res = await api.createAdminCandidate(formData);
       if (res.success) {
         setShowAddModal(false);
-        loadCandidates();
+        await loadCandidates();
         showToast('Candidate added successfully!');
+      } else {
+        showToast(res.message || 'Failed to create candidate', 'error');
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to create candidate', 'error');
@@ -141,14 +144,16 @@ export const AdminCandidates: React.FC = () => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCandidate) return;
+    if (!editingCandidate || actionLoading) return;
     try {
       setActionLoading(true);
       const res = await api.updateAdminCandidate(editingCandidate.candidateId || editingCandidate.id, formData);
       if (res.success) {
         setEditingCandidate(null);
-        loadCandidates();
+        await loadCandidates();
         showToast('Candidate updated successfully!');
+      } else {
+        showToast(res.message || 'Failed to update candidate', 'error');
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to update candidate', 'error');
@@ -158,18 +163,29 @@ export const AdminCandidates: React.FC = () => {
   };
 
   const handleConfirmDeleteCandidate = async () => {
-    if (!confirmDeleteTarget) return;
+    if (!confirmDeleteTarget || actionLoading) return;
     const target = confirmDeleteTarget;
     try {
       setActionLoading(true);
-      await api.deleteAdminCandidate(target.candidateId);
+      const res = await api.deleteAdminCandidate(target.candidateId);
+      if (res && res.success === false) {
+        showToast(res.message || 'Failed to delete candidate', 'error');
+        return;
+      }
       setConfirmDeleteTarget(null);
       setActiveCandidateDetail(null);
-      setCandidates((prev) => prev.filter((c) => c.candidateId !== target.candidateId && c.id !== target.candidateId));
+      setCandidates((prev) => {
+        const next = prev.filter((c) => c.candidateId !== target.candidateId && c.id !== target.candidateId);
+        try {
+          localStorage.setItem('aicqb_admin_candidates', JSON.stringify(next));
+        } catch (_) {}
+        return next;
+      });
       showToast(`Candidate ${target.fullName || target.candidateId} deleted and sessions revoked.`);
-      loadCandidates();
+      await loadCandidates();
     } catch (err: any) {
       showToast(err.message || 'Failed to delete candidate', 'error');
+      await loadCandidates();
     } finally {
       setActionLoading(false);
     }

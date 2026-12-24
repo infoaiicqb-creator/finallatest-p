@@ -3,7 +3,7 @@ import { logAudit } from '../middleware/auth.js';
 
 export async function createTicket(req, res) {
   try {
-    await db.hydrateCollection('supportTickets');
+    await db.hydrateCollection('supportTickets', { force: true });
     const { subject, category = 'General', message, priority = 'Medium' } = req.body;
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
@@ -13,7 +13,12 @@ export async function createTicket(req, res) {
     }
 
     const tickets = db.getCollection('supportTickets');
-    const ticketId = `#AICQB-${1001 + tickets.length}`;
+    const maxTicketNum = tickets.reduce((max, t) => {
+      const m = String(t.ticketId || '').match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 0;
+      return num > max ? num : max;
+    }, 1000);
+    const ticketId = `#AICQB-${maxTicketNum + 1}`;
 
     const newTicket = {
       id: `tick_${Date.now()}`,

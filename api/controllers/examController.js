@@ -22,6 +22,64 @@ import {
 import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 
 const inFlightSubmitLocks = new Map();
+const DEFAULT_PASSING_PERCENTAGE = 50;
+
+function normalizeAnswerText(val) {
+  if (val === undefined || val === null) return '';
+  return String(val).trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function calculateExamPercentage(obtainedMarks, totalMarks) {
+  if (!totalMarks || totalMarks <= 0) return 0;
+  return Math.round(((obtainedMarks / totalMarks) * 100) * 100) / 100;
+}
+
+function resolveQuestionCorrectMeta(q) {
+  const rawOptions = Array.isArray(q?.options) && q.options.length > 0 ? q.options : ['True', 'False'];
+  let rawCorrectIndex = -1;
+
+  // 1. Check explicit numeric index first when valid
+  if (typeof q?.correctOptionIndex === 'number' && q.correctOptionIndex >= 0 && q.correctOptionIndex < rawOptions.length) {
+    rawCorrectIndex = q.correctOptionIndex;
+  } else if (typeof q?.correctAnswer === 'number' && q.correctAnswer >= 0 && q.correctAnswer < rawOptions.length) {
+    rawCorrectIndex = q.correctAnswer;
+  }
+
+  // 2. Check numeric string or option letter or exact option value text
+  const rawCand = q?.correctOptionValue ?? q?.correctAnswerText ?? q?.correctAnswer ?? q?.correctOptionIndex;
+  if (rawCorrectIndex < 0 && typeof rawCand === 'string') {
+    const trimmed = rawCand.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const idx = parseInt(trimmed, 10);
+      if (idx >= 0 && idx < rawOptions.length) rawCorrectIndex = idx;
+    } else {
+      const letterMatch = trimmed.match(/^(?:option\s*)?([A-D])$/i);
+      if (letterMatch) {
+        const idx = letterMatch[1].toUpperCase().charCodeAt(0) - 65;
+        if (idx >= 0 && idx < rawOptions.length) rawCorrectIndex = idx;
+      } else {
+        const normTarget = normalizeAnswerText(trimmed);
+        const textIdx = rawOptions.findIndex(opt => normalizeAnswerText(opt) === normTarget);
+        if (textIdx >= 0) rawCorrectIndex = textIdx;
+      }
+    }
+  }
+
+  if (rawCorrectIndex < 0 || rawCorrectIndex >= rawOptions.length) {
+    rawCorrectIndex = 0;
+  }
+
+  const explicitValue = q?.correctOptionValue || q?.correctAnswerText;
+  const resolvedValue = explicitValue && rawOptions.some(o => normalizeAnswerText(o) === normalizeAnswerText(explicitValue))
+    ? explicitValue
+    : rawOptions[rawCorrectIndex] ?? '';
+
+  return {
+    rawOptions,
+    correctIndex: rawCorrectIndex,
+    correctValue: String(resolvedValue),
+  };
+}
 
 function buildExistingSubmissionPayload(attempt, reqUser = null) {
   const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attempt.attemptId);
@@ -95,7 +153,7 @@ function buildExistingSubmissionPayload(attempt, reqUser = null) {
       statusMessage: attempt.passed
         ? 'Congratulations! Your certificate is available.'
         : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-      passingThreshold: Number(attempt.passingPercentage ?? existingResult?.passingThreshold ?? 70),
+      passingThreshold: Number(attempt.passingPercentage ?? existingResult?.passingThreshold ?? DEFAULT_PASSING_PERCENTAGE),
       certificationLevel: resolvedLevel,
       candidateName: reqUser?.fullName || attempt.candidateName || 'Candidate',
       candidateId: reqUser?.candidateId || attempt.candidateId || '',
@@ -367,7 +425,7 @@ export async function getCandidateSchedules(req, res) {
         (r.certificationCode && completedAttemptCertCodes.has(normCode(r.certificationCode)));
 
       if (!hasTakenExam) return false;
-      const threshold = Number(r.passingThreshold || 70);
+      const threshold = Number(r.passingThreshold || DEFAULT_PASSING_PERCENTAGE);
       return (
         r.passed === true ||
         (r.percentage !== undefined && Number(r.percentage) >= threshold)
@@ -406,7 +464,7 @@ export async function getCandidateSchedules(req, res) {
           getItemLevelKey(s) === rLvl
       );
       const lvl = canonicalLevelName(r.certificationLevel || r.examLevel || matchedCert?.credentialLevel || matchedSchedule?.certificationLevel || matchedSchedule?.level || 'Professional Level');
-      const threshold = Number(r.passingThreshold || 70);
+      const threshold = Number(r.passingThreshold || DEFAULT_PASSING_PERCENTAGE);
       pushCompletedUnique({
         id: `comp_${r.id}`,
         examId: getScopedExamId(r.certificationId, lvl),
@@ -436,7 +494,7 @@ export async function getCandidateSchedules(req, res) {
 
     // Also include any schedules that are completed and passed into completedList
     schedules.forEach(s => {
-      const threshold = Number(s.passingThreshold || 70);
+      const threshold = Number(s.passingThreshold || DEFAULT_PASSING_PERCENTAGE);
       const isPassedSchedule = s.passed === true || (s.status === 'completed' && ((s.percentage !== undefined && Number(s.percentage) >= threshold) || (s.score !== undefined && Number(s.score) >= threshold)));
       if (isPassedSchedule) {
         const normSCode = normCode(s.certificationCode);
@@ -507,7 +565,7 @@ export async function getCandidateSchedules(req, res) {
         score: ee.result?.score ?? pct,
         maxScore: ee.result?.maxScore,
         percentage: pct,
-        passingCriteria: ee.passingPercentage || 70,
+        passingCriteria: ee.passingPercentage || DEFAULT_PASSING_PERCENTAGE,
         status: `Done • Completed (${pct}%)`,
         examStatus: 'COMPLETED',
         completed: true,
@@ -533,7 +591,7 @@ export async function getCandidateSchedules(req, res) {
         duration: '90 Mins',
         score: cert.score ?? 100,
         percentage: cert.score ?? 100,
-        passingCriteria: 70,
+        passingCriteria: DEFAULT_PASSING_PERCENTAGE,
         status: `Done • Completed (${cert.score ?? 100}%)`,
         examStatus: 'COMPLETED',
         completed: true,
@@ -609,7 +667,7 @@ export async function getCandidateSchedules(req, res) {
         : Math.max(0, totalAttemptsAllowed - attemptsCompleted);
       const lastAttempt = completedCertAttempts[completedCertAttempts.length - 1];
       const previousAttemptScore = lastAttempt?.score ?? lastAttempt?.percentage ?? s.lastAttemptScore ?? s.percentage ?? null;
-      const previousAttemptResult = lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || 70)) ? 'Passed' : 'Exam Failed') : (s.percentage !== undefined ? (s.percentage >= 70 ? 'Passed' : 'Exam Failed') : null);
+      const previousAttemptResult = lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE)) ? 'Passed' : 'Exam Failed') : (s.percentage !== undefined ? (s.percentage >= Number(s.passingThreshold || DEFAULT_PASSING_PERCENTAGE) ? 'Passed' : 'Exam Failed') : null);
       const isFailedCycle = isExamFailedStatus(s) || (matchedEeCycle && isExamFailedStatus(matchedEeCycle)) || attemptsRemaining === 0;
       const nextAttemptEligibility = !isFailedCycle && attemptsRemaining > 0;
       const isRetake = false;
@@ -746,7 +804,7 @@ export async function getCandidateSchedules(req, res) {
         scheduledTime: 'Available Now • Online Proctored',
         mode: 'Online Proctored',
         durationMinutes: Number(ee.examDuration || 90),
-        passingPercentage: Number(ee.passingPercentage || 70),
+        passingPercentage: Number(ee.passingPercentage || DEFAULT_PASSING_PERCENTAGE),
         status: isFailedEe ? 'failed' : 'scheduled',
         paymentStatus: 'Paid',
         enrollmentStatus: isFailedEe ? 'Exam Failed' : (isReEnrEe ? 'Re-Enrolled' : 'Paid'),
@@ -831,7 +889,7 @@ export async function scheduleExam(req, res) {
       name: `${cert.name} Examination`,
       durationMinutes: 90,
       totalQuestions: 25,
-      passingPercentage: cert.passingCriteria || 70,
+      passingPercentage: cert.passingCriteria || DEFAULT_PASSING_PERCENTAGE,
     };
 
     const scheduleId = `sch_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
@@ -1203,7 +1261,7 @@ export async function startExam(req, res) {
     ) || allExamLevels.find(l => l.levelName?.toLowerCase() === targetLevel.toLowerCase());
 
     const durationMinutes = Number(levelConfig?.examDuration || enrollment?.examDuration || schedule.durationMinutes || (cert?.duration ? parseInt(cert.duration) : 90));
-    const passingPercentage = Number(levelConfig?.passingPercentage || enrollment?.passingPercentage || cert?.passingCriteria || 70);
+    const passingPercentage = Number(levelConfig?.passingPercentage || enrollment?.passingPercentage || cert?.passingCriteria || DEFAULT_PASSING_PERCENTAGE);
     // Strict re-enrollment policy: 1 exam attempt per verified payment/re-enrollment cycle
     const allowedAttempts = 1;
     const configuredQuestionCount = Number(levelConfig?.totalQuestions || 0);
@@ -1409,9 +1467,17 @@ export async function startExam(req, res) {
     if (canReuseAttempt) {
       attemptId = attempt.id || attempt.attemptId;
       // If candidate previously exited mid-exam, restore active status without resetting startedAt/expiresAt
+      const updates = {};
       if (attempt.status === 'exited') {
         attempt.status = 'in-progress';
-        db.updateDoc('examAttempts', attempt.id, { status: 'in-progress' });
+        updates.status = 'in-progress';
+      }
+      if (Number(attempt.passingPercentage) !== Number(passingPercentage)) {
+        attempt.passingPercentage = passingPercentage;
+        updates.passingPercentage = passingPercentage;
+      }
+      if (Object.keys(updates).length > 0) {
+        db.updateDoc('examAttempts', attempt.id, updates);
       }
       // Always strip any legacy answer keys before returning questions to the client
       sanitizedQuestions = attempt.sanitizedQuestions.map(({ correctOptionIndex, explanation, ...safeQ }) => safeQ);
@@ -1423,15 +1489,9 @@ export async function startExam(req, res) {
       // 2. RANDOMIZE ANSWER OPTIONS (A, B, C, D) FOR EACH QUESTION
       questionMap = {};
       sanitizedQuestions = randomizedQuestions.map((q, idx) => {
-        const rawOptions = Array.isArray(q.options) && q.options.length > 0 ? q.options : ['True', 'False'];
-        const rawCorrectIndex =
-          typeof q.correctAnswer === 'number'
-            ? q.correctAnswer
-            : typeof q.correctOptionIndex === 'number'
-              ? q.correctOptionIndex
-              : 0;
+        const { rawOptions, correctIndex: rawCorrectIndex, correctValue } = resolveQuestionCorrectMeta(q);
 
-        // Pair each option with whether it's the correct answer
+        // Pair each option with whether it matches the authoritative correct answer
         const indexedOptions = rawOptions.map((opt, i) => ({
           text: opt,
           isCorrect: i === rawCorrectIndex,
@@ -1439,6 +1499,7 @@ export async function startExam(req, res) {
 
         // Shuffle options randomly so option positions vary per exam
         const shuffledOptions = shuffleArray(indexedOptions);
+        const shuffledTexts = shuffledOptions.map(o => o.text);
         const newCorrectIndex = shuffledOptions.findIndex(o => o.isCorrect);
 
         const resolvedPoints =
@@ -1448,7 +1509,10 @@ export async function startExam(req, res) {
 
         questionMap[q.id] = {
           correctOptionIndex: newCorrectIndex >= 0 ? newCorrectIndex : 0,
+          correctOptionValue: correctValue,
           originalCorrectAnswer: rawCorrectIndex,
+          options: shuffledTexts,
+          originalOptions: rawOptions,
           points: resolvedPoints,
           questionType: q.questionType || (q.sampleCode ? 'coding' : 'mcq'),
         };
@@ -1458,7 +1522,7 @@ export async function startExam(req, res) {
           number: idx + 1,
           type: q.questionType || (q.sampleCode ? 'coding' : 'mcq'),
           question: q.question,
-          options: shuffledOptions.map(o => o.text),
+          options: shuffledTexts,
           sampleCode: q.sampleCode || '',
           language: q.language || 'javascript',
           points: resolvedPoints,
@@ -1761,6 +1825,7 @@ async function executeFinalizeAttemptSubmission({
   req,
   attempt,
   answers = {},
+  answerValues = {},
   scheduleId,
   submissionType = 'manual',
   lockedAt = null,
@@ -1813,8 +1878,37 @@ async function executeFinalizeAttemptSubmission({
   }
 
   const safeAnswers = effectiveAnswers && typeof effectiveAnswers === 'object' ? effectiveAnswers : {};
+  const incomingValues = answerValues && typeof answerValues === 'object' ? answerValues : {};
+  const savedValues = (attempt.answerValues && typeof attempt.answerValues === 'object') ? attempt.answerValues : {};
+  const safeAnswerValues = { ...savedValues, ...incomingValues };
+  const sanitizedList = Array.isArray(attempt.sanitizedQuestions) ? attempt.sanitizedQuestions : [];
+  const allDbQuestions = db.getCollection('questions') || [];
 
-  // Evaluate against randomized question and answer mapping with optional negative marking
+  // Resolve selected option value for MCQ answers regardless of randomized option position
+  const resolveCandidateSelectedValue = (qId, candidateAns, fallbackOptions) => {
+    if (candidateAns === undefined || candidateAns === null) return '';
+    if (typeof candidateAns === 'object') {
+      return String(candidateAns.value ?? candidateAns.text ?? candidateAns.label ?? '');
+    }
+    if (safeAnswerValues[qId] !== undefined && safeAnswerValues[qId] !== null && String(safeAnswerValues[qId]).trim() !== '') {
+      return String(safeAnswerValues[qId]);
+    }
+    const rawStr = String(candidateAns).trim();
+    if (!/^\d+$/.test(rawStr)) {
+      return rawStr;
+    }
+    const idx = Number(rawStr);
+    const sanitizedQ = sanitizedList.find(sq => sq.id === qId);
+    if (sanitizedQ && Array.isArray(sanitizedQ.options) && sanitizedQ.options[idx] !== undefined) {
+      return String(sanitizedQ.options[idx]);
+    }
+    if (Array.isArray(fallbackOptions) && fallbackOptions[idx] !== undefined) {
+      return String(fallbackOptions[idx]);
+    }
+    return '';
+  };
+
+  // Evaluate against authoritative DB answer values AND randomized option mapping with optional negative marking
   let totalScore = 0;
   let maxScore = 0;
   let totalQuestionsCount = 0;
@@ -1832,7 +1926,8 @@ async function executeFinalizeAttemptSubmission({
     const entries = Object.entries(attempt.questionMap);
     totalQuestionsCount = entries.length;
     entries.forEach(([qId, meta]) => {
-      const qPoints = Number(meta.points) || 2;
+      const dbQ = allDbQuestions.find(item => item.id === qId);
+      const qPoints = Number(meta.points ?? dbQ?.points) || 2;
       maxScore += qPoints;
       const candidateAns = safeAnswers[qId];
       const hasAnswer = candidateAns !== undefined && candidateAns !== null && String(candidateAns).trim() !== '';
@@ -1845,8 +1940,21 @@ async function executeFinalizeAttemptSubmission({
       answeredCount += 1;
       answeredQuestionIds.push(qId);
 
-      if ((meta.questionType || 'mcq').toLowerCase() === 'mcq') {
-        if (Number(candidateAns) === Number(meta.correctOptionIndex)) {
+      const qType = (meta.questionType || dbQ?.questionType || 'mcq').toLowerCase();
+      if (qType === 'mcq') {
+        const dbMeta = dbQ ? resolveQuestionCorrectMeta(dbQ) : null;
+        const correctValue = meta.correctOptionValue || dbMeta?.correctValue || '';
+        const selectedValue = resolveCandidateSelectedValue(qId, candidateAns, meta.options || dbMeta?.rawOptions);
+
+        let isCorrect = false;
+        if (selectedValue && correctValue) {
+          // Validate using actual option value regardless of randomized option position
+          isCorrect = normalizeAnswerText(selectedValue) === normalizeAnswerText(correctValue);
+        } else if (typeof candidateAns === 'number' || /^\d+$/.test(String(candidateAns).trim())) {
+          isCorrect = Number(candidateAns) === Number(meta.correctOptionIndex);
+        }
+
+        if (isCorrect) {
           totalScore += qPoints;
           correctCount += 1;
         } else {
@@ -1856,19 +1964,23 @@ async function executeFinalizeAttemptSubmission({
             negativePenaltyDeducted += negPenalty;
           }
         }
-      } else if ((meta.questionType || '').toLowerCase() === 'coding') {
+      } else if (qType === 'coding') {
         if (String(candidateAns).trim().length > 30) {
           totalScore += qPoints;
           correctCount += 1;
         } else {
           wrongCount += 1;
+          if (negEnabled && negPenalty > 0) {
+            totalScore -= negPenalty;
+            negativePenaltyDeducted += negPenalty;
+          }
         }
       }
     });
   } else {
     // Fallback: evaluate against level-scoped DB questions when randomized map wasn't cached in container
     const targetFallbackLvl = canonicalLevelName(attempt.levelName || bodyExamLevel || 'Professional Level').toLowerCase();
-    const certQuestions = db.find('questions', q => q.certificationId === attempt.certificationId || q.certificationCode === attempt.certificationCode);
+    const certQuestions = allDbQuestions.filter(q => q.certificationId === attempt.certificationId || q.certificationCode === attempt.certificationCode);
     const levelScopedQs = certQuestions.filter(q => {
       const ql = (q.level || q.examLevel || '').toLowerCase();
       if (targetFallbackLvl.includes('foundation')) return ql.includes('foundation') || ql.includes('beginner');
@@ -1891,7 +2003,15 @@ async function executeFinalizeAttemptSubmission({
         answeredCount += 1;
         answeredQuestionIds.push(q.id);
         if ((q.questionType || 'mcq').toLowerCase() === 'mcq') {
-          if (Number(candidateAns) === Number(q.correctAnswer ?? q.correctOptionIndex)) {
+          const dbMeta = resolveQuestionCorrectMeta(q);
+          const selectedValue = resolveCandidateSelectedValue(q.id, candidateAns, dbMeta.rawOptions);
+          let isCorrect = false;
+          if (selectedValue && dbMeta.correctValue) {
+            isCorrect = normalizeAnswerText(selectedValue) === normalizeAnswerText(dbMeta.correctValue);
+          } else if (typeof candidateAns === 'number' || /^\d+$/.test(String(candidateAns).trim())) {
+            isCorrect = Number(candidateAns) === Number(dbMeta.correctIndex);
+          }
+          if (isCorrect) {
             totalScore += qPoints;
             correctCount += 1;
           } else {
@@ -1922,10 +2042,10 @@ async function executeFinalizeAttemptSubmission({
       attempt.levelName &&
       l.levelName?.toLowerCase() === attempt.levelName.toLowerCase()
   );
-  const effectivePassingPct = Number(attempt.passingPercentage || submitLevelCfg?.passingPercentage || 70);
+  const effectivePassingPct = Number(submitLevelCfg?.passingPercentage ?? attempt.passingPercentage ?? DEFAULT_PASSING_PERCENTAGE);
   const maxAttemptsAllowed = 1;
-  const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-  const passed = percentage >= effectivePassingPct;
+  const percentage = calculateExamPercentage(totalScore, maxScore);
+  const passed = maxScore > 0 && percentage >= effectivePassingPct;
   const submitTime = new Date(nowMs).toISOString();
 
   // Update attempt with full answer & unanswered tracking, score breakdown, and submission metadata
@@ -2340,6 +2460,7 @@ export async function submitExam(req, res) {
   const {
     attemptId,
     answers = {},
+    answerValues = {},
     scheduleId,
     certificationId: bodyCertId,
     examLevel: bodyExamLevel,
@@ -2469,11 +2590,12 @@ export async function submitExam(req, res) {
         certificationName: cert?.name || schedule?.certificationName || 'Certification Examination',
         certificationCode: cert?.code || schedule?.certificationCode || 'AIICQB',
         levelName: fallbackLevel,
-        passingPercentage: Number(bodyPassingPct || cert?.passingCriteria || 70),
+        passingPercentage: Number(bodyPassingPct || cert?.passingCriteria || DEFAULT_PASSING_PERCENTAGE),
         startTime: new Date().toISOString(),
         durationMinutes: Number(bodyDurationMins || schedule?.durationMinutes || cert?.duration || 90),
         status: 'in-progress',
         answers: answers || {},
+        answerValues: answerValues || {},
       };
       db.addDoc('examAttempts', attempt);
     }
@@ -2482,6 +2604,7 @@ export async function submitExam(req, res) {
       req,
       attempt,
       answers,
+      answerValues,
       scheduleId,
       submissionType,
       lockedAt,
@@ -2520,7 +2643,7 @@ export async function createExamAdmin(req, res) {
       scheduledTime,
       timeFormatted,
       durationMinutes = 90,
-      passingCriteria = 70,
+      passingCriteria = DEFAULT_PASSING_PERCENTAGE,
       mode = 'Online (AI Proctored)',
       status = 'Scheduled',
       candidatesCount = 0,
@@ -2531,6 +2654,10 @@ export async function createExamAdmin(req, res) {
     }
 
     const cleanCode = examCode.trim().toUpperCase();
+    const existingExam = db.findOne('exams', e => e.examCode && e.examCode.toUpperCase() === cleanCode);
+    if (existingExam) {
+      return res.status(409).json({ success: false, message: `Exam with code '${cleanCode}' already exists.` });
+    }
     const resolvedDate = (scheduledDate || dateFormatted || '').trim() || 'Nov 16, 2026';
     const resolvedTime = (scheduledTime || timeFormatted || '').trim() || '10:00 AM - 11:30 AM';
 
@@ -2544,7 +2671,7 @@ export async function createExamAdmin(req, res) {
       scheduledTime: resolvedTime,
       timeFormatted: resolvedTime,
       durationMinutes: Number(durationMinutes) || 90,
-      passingCriteria: Number(passingCriteria) || 70,
+      passingCriteria: Number(passingCriteria) || DEFAULT_PASSING_PERCENTAGE,
       mode: mode || 'Online (AI Proctored)',
       status: status || 'Scheduled',
       candidatesCount: candidatesCount !== undefined && candidatesCount !== '' ? Number(candidatesCount) : 0,
@@ -2587,7 +2714,7 @@ export async function updateExamAdmin(req, res) {
       updates.timeFormatted = tVal;
     }
     if (updates.durationMinutes !== undefined) updates.durationMinutes = Number(updates.durationMinutes) || 90;
-    if (updates.passingCriteria !== undefined) updates.passingCriteria = Number(updates.passingCriteria) || 70;
+    if (updates.passingCriteria !== undefined) updates.passingCriteria = Number(updates.passingCriteria) || DEFAULT_PASSING_PERCENTAGE;
     if (updates.candidatesCount !== undefined && updates.candidatesCount !== '') updates.candidatesCount = Number(updates.candidatesCount) || 0;
 
     const updated = db.updateDoc('exams', exam.id || exam._id || exam.examCode, updates);
@@ -2602,7 +2729,7 @@ export async function updateExamAdmin(req, res) {
 
 export async function deleteExamAdmin(req, res) {
   try {
-    await db.hydrateCollection('exams');
+    await db.hydrateCollection('exams', { force: true });
     const { id } = req.params;
     const exam = db.findOne('exams', e => e.id === id || e._id === id || e.examCode === id);
     if (!exam) {
@@ -2610,6 +2737,7 @@ export async function deleteExamAdmin(req, res) {
     }
 
     db.deleteDoc('exams', exam.id || exam._id || exam.examCode);
+    db.invalidateCache('exams');
     await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_EXAM', 'Examination Management', `Deleted exam: ${exam.examCode}`);
 
@@ -2916,7 +3044,7 @@ export async function updateQuestionAdmin(req, res) {
 
 export async function deleteQuestionAdmin(req, res) {
   try {
-    await db.hydrateCollection('questions');
+    await db.hydrateCollection('questions', { force: true });
     const { id } = req.params;
     const q = db.findOne('questions', item => item.id === id);
     if (!q) {
@@ -2924,6 +3052,7 @@ export async function deleteQuestionAdmin(req, res) {
     }
 
     db.deleteDoc('questions', q.id);
+    db.invalidateCache('questions');
     await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_QUESTION', 'Examination Management', `Deleted question ${q.id}`);
 
@@ -2939,7 +3068,7 @@ export async function deleteQuestionAdmin(req, res) {
 
 export async function saveAnswers(req, res) {
   try {
-    const { attemptId, scheduleId, answers } = req.body || {};
+    const { attemptId, scheduleId, answers, answerValues } = req.body || {};
     const fsDb = getFirestore();
     if (fsDb && attemptId && !db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId)) {
       const attSnap = await fsDb.collection('examAttempts').doc(String(attemptId)).get().catch(() => null);
@@ -2980,6 +3109,7 @@ export async function saveAnswers(req, res) {
 
     db.updateDoc('examAttempts', attempt.id, {
       answers: (answers && typeof answers === 'object') ? answers : (attempt.answers || {}),
+      answerValues: (answerValues && typeof answerValues === 'object') ? answerValues : (attempt.answerValues || {}),
       remainingSeconds: serverRemaining,
       status: 'in-progress',
       lastSavedAt: new Date(nowMs).toISOString(),
@@ -3109,7 +3239,7 @@ export async function saveIdentityVerification(req, res) {
 export async function exitExamSession(req, res) {
   try {
     await db.hydrateCollections(['examAttempts', 'examSchedules']);
-    const { attemptId, scheduleId, answers = {} } = req.body || {};
+    const { attemptId, scheduleId, answers = {}, answerValues = {} } = req.body || {};
     const exitTime = new Date().toISOString();
     const nowMs = Date.now();
 
@@ -3121,6 +3251,7 @@ export async function exitExamSession(req, res) {
       db.updateDoc('examAttempts', attempt.id, {
         status: 'exited',
         answers: canAcceptAnswers ? (answers || attempt.answers || {}) : (attempt.answers || {}),
+        answerValues: canAcceptAnswers ? (answerValues || attempt.answerValues || {}) : (attempt.answerValues || {}),
         exitTime,
         lastSavedAt: exitTime,
       });
@@ -3276,15 +3407,17 @@ export async function getResultsAdmin(req, res) {
           (a.certificationId === r.certificationId || a.certificationCode === r.certificationCode)
       );
 
+      const resThreshold = Number(r.passingThreshold || DEFAULT_PASSING_PERCENTAGE);
+      const isPassedResult = typeof r.passed === 'boolean' ? r.passed : Number(r.percentage ?? 0) >= resThreshold;
       return {
         ...r,
-        passingThreshold: r.passingThreshold || 70,
-        passed: r.percentage >= 70,
+        passingThreshold: resThreshold,
+        passed: isPassedResult,
         certificateNo: candidateCert ? candidateCert.certificateNo : null,
         certificateId: candidateCert ? candidateCert.id : null,
         certificateStatus: candidateCert ? 'Generated & Active' : 'No Certificate (Failed / Ineligible)',
         attemptsCount: candidateAttempts.length || 1,
-        retakeGranted: !r.passed,
+        retakeGranted: !isPassedResult,
       };
     });
 
@@ -3405,7 +3538,7 @@ export async function createExamLevel(req, res) {
       examDuration: Number(examDuration) || 90,
       totalQuestions: Number(totalQuestions) || 60,
       totalMarks: Number(totalMarks) || 120,
-      passingPercentage: Number(passingPercentage) || 70,
+      passingPercentage: Number(passingPercentage) || DEFAULT_PASSING_PERCENTAGE,
       allowedAttempts: Number(allowedAttempts) || 1,
       easyPercentage: easyPct,
       intermediatePercentage: interPct,
@@ -3521,7 +3654,7 @@ export async function updateExamLevel(req, res) {
               examFeeINR: Number(updated.examFeeINR ?? updated.examFee ?? l.examFeeINR ?? 0),
               examFeeUSD: Number(updated.examFeeUSD ?? l.examFeeUSD ?? 0),
               examDuration: Number(updated.examDuration ?? l.examDuration ?? 90),
-              passingThreshold: Number(updated.passingPercentage ?? l.passingThreshold ?? 70),
+              passingThreshold: Number(updated.passingPercentage ?? l.passingThreshold ?? DEFAULT_PASSING_PERCENTAGE),
             }
           : l
       );

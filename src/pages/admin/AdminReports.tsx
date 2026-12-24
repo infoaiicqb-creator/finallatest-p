@@ -326,7 +326,7 @@ export const AdminReports: React.FC = () => {
             </span>
           </div>
           <p className="text-[11px] text-slate-500 leading-snug">
-            Achieving ≥ 70% threshold in proctored examinations qualifying for official AIICQB credentials.
+            Achieving ≥ 50% threshold in proctored examinations qualifying for official AIICQB credentials.
           </p>
         </div>
 

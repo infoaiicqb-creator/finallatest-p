@@ -102,6 +102,7 @@ export const AdminLMS: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!formData.title.trim()) {
       showToast('Course title is required', 'error');
       return;

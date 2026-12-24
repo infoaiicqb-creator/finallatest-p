@@ -395,7 +395,7 @@ export const CandidateCertificates: React.FC = () => {
                       <p className="text-[8px] text-[#F47716] font-mono">{exam.certificationCode}</p>
                     </div>
                     <div className="text-center text-[7px] text-gray-400 border-t border-gray-200 pt-0.5 font-semibold">
-                      Exam Pending (70% Pass)
+                      Exam Pending (50% Pass)
                     </div>
                   </div>
 
@@ -413,7 +413,7 @@ export const CandidateCertificates: React.FC = () => {
                       Scheduled Date: <span className="font-semibold text-gray-800">{exam.scheduledDateDay} {exam.scheduledDateMonth || exam.scheduledDate}</span> • Mode: <span className="font-semibold text-gray-800">{exam.mode || 'Online Proctored'}</span>
                     </p>
                     <p className="text-[11px] text-gray-500">
-                      Complete and pass this proctored examination (minimum 70%) to automatically generate your official international QR-verifiable certificate.
+                      Complete and pass this proctored examination (minimum 50%) to automatically generate your official international QR-verifiable certificate.
                     </p>
                   </div>
                 </div>

@@ -160,6 +160,7 @@ export const AdminMemberships: React.FC = () => {
 
   const handleSaveMembership = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!formData.name.trim()) {
       showToast('Please enter member or organization name', 'error');
       return;
@@ -195,12 +196,17 @@ export const AdminMemberships: React.FC = () => {
   };
 
   const handleDeleteMembership = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     try {
       setDeleting(true);
       const res = await api.deleteAdminMembership(deleteTarget.id);
       if (res && res.success) {
         showToast(`Membership ${deleteTarget.memberId} (${deleteTarget.name}) deleted.`);
+        setMemberships((prev) => {
+          const next = prev.filter((m) => m.id !== deleteTarget.id);
+          try { localStorage.setItem('aicqb_admin_memberships', JSON.stringify(next)); } catch (_) { }
+          return next;
+        });
         setDeleteTarget(null);
         await fetchMemberships();
       } else {

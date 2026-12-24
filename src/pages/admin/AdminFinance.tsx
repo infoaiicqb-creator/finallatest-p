@@ -61,6 +61,8 @@ export const AdminFinance: React.FC = () => {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState<any | null>(null);
   const [viewingPayment, setViewingPayment] = useState<any | null>(null);
+  const [confirmDeletePayment, setConfirmDeletePayment] = useState<any | null>(null);
+  const [deletingPayment, setDeletingPayment] = useState(false);
 
   // Toast notification
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -351,35 +353,43 @@ export const AdminFinance: React.FC = () => {
     return true; // 'all'
   });
 
-  // DELETE Payment (Instant deletion without popup, optimistic UI + toast)
-  const handleDeletePayment = async (payment: any) => {
+  // Confirmed Permanent Delete Payment
+  const handleConfirmDeletePayment = async () => {
+    if (!confirmDeletePayment || deletingPayment) return;
+    const payment = confirmDeletePayment;
     const targetId = payment.id || payment.paymentId || payment.razorpayOrderId || payment.razorpayPaymentId;
     if (!targetId) return;
 
-    // Optimistic UI update
-    setFinanceData((prev: any) => ({
-      ...prev,
-      payments: (prev?.payments || []).filter(
-        (p: any) =>
-          p.id !== targetId &&
-          p.paymentId !== targetId &&
-          p.razorpayOrderId !== targetId &&
-          p.razorpayPaymentId !== targetId
-      ),
-    }));
-
-    showToast(`Payment record ${payment.razorpayPaymentId || targetId} deleted successfully.`);
-
     try {
+      setDeletingPayment(true);
       const res = await api.deleteAdminPayment(targetId);
       if (!res.success) {
         showToast(res.message || 'Failed to delete payment from server', 'error');
-        await loadFinance();
+        await loadFinance(false);
+        return;
       }
+
+      setConfirmDeletePayment(null);
+      setFinanceData((prev: any) => {
+        const nextPayments = (prev?.payments || []).filter(
+          (p: any) =>
+            p.id !== targetId &&
+            p.paymentId !== targetId &&
+            p.razorpayOrderId !== targetId &&
+            p.razorpayPaymentId !== targetId
+        );
+        const nextData = { ...(prev || {}), payments: nextPayments };
+        try { localStorage.setItem('aicqb_admin_finance', JSON.stringify(nextData)); } catch (_) { }
+        return nextData;
+      });
+      showToast(`Payment record ${payment.razorpayPaymentId || targetId} permanently deleted.`);
+      await loadFinance(true);
     } catch (err: any) {
       console.error('Delete error:', err);
       showToast(err.message || 'Error deleting payment record', 'error');
-      await loadFinance();
+      await loadFinance(false);
+    } finally {
+      setDeletingPayment(false);
     }
   };
 
@@ -404,7 +414,7 @@ export const AdminFinance: React.FC = () => {
   // Save Edited Payment
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPayment) return;
+    if (!editingPayment || saving) return;
 
     const targetId = editingPayment.id || editingPayment.paymentId;
     try {
@@ -449,6 +459,7 @@ export const AdminFinance: React.FC = () => {
   // Save New Manual Payment
   const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!formData.candidateName.trim() || !formData.candidateEmail.trim()) {
       showToast('Candidate name and email are required', 'error');
       return;
@@ -1037,7 +1048,7 @@ export const AdminFinance: React.FC = () => {
                         <span>Edit</span>
                       </button>
                       <button
-                        onClick={() => handleDeletePayment(p)}
+                        onClick={() => setConfirmDeletePayment(p)}
                         className="px-2.5 py-1 rounded-lg text-red-500 bg-red-50 hover:bg-red-100 text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-colors"
                         title="Delete Record"
                       >
@@ -1204,7 +1215,7 @@ export const AdminFinance: React.FC = () => {
                               <Edit2 className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
                             </button>
                             <button
-                              onClick={() => handleDeletePayment(p)}
+                              onClick={() => setConfirmDeletePayment(p)}
                               className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
                               title="Delete Payment Record"
                             >
@@ -1623,6 +1634,48 @@ export const AdminFinance: React.FC = () => {
                   Close
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Confirmation Modal */}
+      {confirmDeletePayment && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start space-x-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-[#0A1D37]">Delete Payment Record</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Permanently delete payment record{' '}
+                  <strong>
+                    {confirmDeletePayment.razorpayPaymentId || confirmDeletePayment.paymentId || confirmDeletePayment.id}
+                  </strong>{' '}
+                  for <strong>{confirmDeletePayment.candidateName || 'Candidate'}</strong>? This cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={deletingPayment}
+                onClick={() => setConfirmDeletePayment(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingPayment}
+                onClick={handleConfirmDeletePayment}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deletingPayment && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{deletingPayment ? 'Deleting...' : 'Delete Permanently'}</span>
+              </button>
             </div>
           </div>
         </div>

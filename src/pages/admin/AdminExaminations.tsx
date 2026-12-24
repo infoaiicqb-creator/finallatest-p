@@ -203,7 +203,7 @@ export const AdminExaminations: React.FC = () => {
     examDuration: 60,
     totalQuestions: 50,
     totalMarks: 100,
-    passingPercentage: 70,
+    passingPercentage: 50,
     allowedAttempts: 3,
     easyPercentage: 60,
     intermediatePercentage: 30,
@@ -224,9 +224,10 @@ export const AdminExaminations: React.FC = () => {
   const [auditNotes, setAuditNotes] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  // Action status
+  // Action status & confirmation dialog
   const [actionLoading, setActionLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<{ type: 'exam' | 'question'; id: string; label: string } | null>(null);
 
   // Toast Notification
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -239,7 +240,7 @@ export const AdminExaminations: React.FC = () => {
     scheduledDate: '',
     scheduledTime: '',
     durationMinutes: 90,
-    passingCriteria: 70,
+    passingCriteria: 50,
     mode: 'Online (AI Proctored)',
     status: 'Scheduled',
     candidatesCount: 0,
@@ -462,7 +463,7 @@ export const AdminExaminations: React.FC = () => {
       scheduledDate: '',
       scheduledTime: '',
       durationMinutes: 90,
-      passingCriteria: 70,
+      passingCriteria: 50,
       mode: 'Online (AI Proctored)',
       status: 'Scheduled',
       candidatesCount: 0,
@@ -479,7 +480,7 @@ export const AdminExaminations: React.FC = () => {
       scheduledDate: exam.dateFormatted || exam.scheduledDate || '',
       scheduledTime: exam.timeFormatted || exam.scheduledTime || '',
       durationMinutes: exam.durationMinutes || 90,
-      passingCriteria: exam.passingCriteria || 70,
+      passingCriteria: exam.passingCriteria ?? 50,
       mode: exam.mode || 'Online (AI Proctored)',
       status: exam.status || 'Scheduled',
       candidatesCount: exam.candidatesCount ?? 0,
@@ -489,6 +490,7 @@ export const AdminExaminations: React.FC = () => {
 
   const handleSaveExam = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionLoading) return;
     if (!examForm.examCode.trim() || !examForm.examName.trim()) {
       showToast('Exam code and name are required', 'error');
       return;
@@ -523,39 +525,43 @@ export const AdminExaminations: React.FC = () => {
     }
   };
 
-  // Direct Delete for Exams (Instant 1-Click, NO POPUP)
-  const handleDeleteExamDirect = async (id: string, name: string) => {
+  // Confirmed Permanent Delete for Exams & Questions
+  const handleConfirmDeleteItem = async () => {
+    if (!confirmDeleteItem || deletingId) return;
+    const { type, id, label } = confirmDeleteItem;
     try {
       setDeletingId(id);
-      setExams((prev) => prev.filter((e) => e.id !== id && e.examCode !== id));
-      showToast(`Deleted exam ${name}`);
-      const res = await api.deleteAdminExam(id);
-      if (!res.success) {
-        await loadAllData();
-        showToast(res.message || 'Failed to delete exam', 'error');
+      if (type === 'exam') {
+        const res = await api.deleteAdminExam(id);
+        if (!res.success) {
+          showToast(res.message || 'Failed to delete exam', 'error');
+          return;
+        }
+        setConfirmDeleteItem(null);
+        setExams((prev) => {
+          const next = prev.filter((e) => e.id !== id && e.examCode !== id);
+          try { localStorage.setItem('aicqb_admin_exams', JSON.stringify(next)); } catch (_) { }
+          return next;
+        });
+        showToast(`Permanently deleted exam ${label}`);
+      } else {
+        const res = await api.deleteAdminQuestion(id);
+        if (!res.success) {
+          showToast(res.message || 'Failed to delete question', 'error');
+          return;
+        }
+        setConfirmDeleteItem(null);
+        setQuestions((prev) => {
+          const next = prev.filter((q) => q.id !== id);
+          try { localStorage.setItem('aicqb_admin_questions', JSON.stringify(next)); } catch (_) { }
+          return next;
+        });
+        showToast(`Permanently deleted question ${label}`);
       }
+      await loadAllData();
     } catch (err: any) {
       await loadAllData();
-      showToast(err.message || 'Failed to delete exam', 'error');
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  // Direct Delete for Questions (Instant 1-Click, NO POPUP)
-  const handleDeleteQuestionDirect = async (id: string) => {
-    try {
-      setDeletingId(id);
-      setQuestions((prev) => prev.filter((q) => q.id !== id));
-      showToast(`Deleted question item`);
-      const res = await api.deleteAdminQuestion(id);
-      if (!res.success) {
-        await loadAllData();
-        showToast(res.message || 'Failed to delete question', 'error');
-      }
-    } catch (err: any) {
-      await loadAllData();
-      showToast(err.message || 'Failed to delete question', 'error');
+      showToast(err.message || `Failed to delete ${type}`, 'error');
     } finally {
       setDeletingId(null);
     }
@@ -630,6 +636,7 @@ export const AdminExaminations: React.FC = () => {
 
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionLoading) return;
     if (!questionForm.question.trim()) {
       showToast('Please enter question prompt', 'error');
       return;
@@ -776,9 +783,14 @@ export const AdminExaminations: React.FC = () => {
     });
   }, [monitoringSessions, monitoringSearch]);
 
+  const isResultPassed = (r: any) => {
+    const threshold = Number(r?.passingThreshold ?? r?.passingPercentage ?? 50);
+    return typeof r?.passed === 'boolean' ? r.passed : Number(r?.percentage ?? 0) >= threshold;
+  };
+
   const filteredResults = useMemo(() => {
     return resultsList.filter((r) => {
-      const isPass = r.passed || r.percentage >= 70;
+      const isPass = isResultPassed(r);
       if (resultFilter === 'PASSED' && !isPass) return false;
       if (resultFilter === 'FAILED' && isPass) return false;
 
@@ -1137,7 +1149,7 @@ export const AdminExaminations: React.FC = () => {
                       <span>Edit</span>
                     </button>
                     <button
-                      onClick={() => handleDeleteExamDirect(exam.id || exam._id || exam.examCode, exam.examCode)}
+                      onClick={() => setConfirmDeleteItem({ type: 'exam', id: exam.id || exam._id || exam.examCode, label: exam.examCode })}
                       disabled={deletingId === (exam.id || exam._id || exam.examCode)}
                       className="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 text-xs font-semibold flex items-center space-x-1 cursor-pointer"
                     >
@@ -1267,7 +1279,7 @@ export const AdminExaminations: React.FC = () => {
                                   <Edit2 className="w-3.5 h-3.5" />
                                 </button>
                                 <button
-                                  onClick={() => handleDeleteExamDirect(exam.id || exam._id || exam.examCode, exam.examCode)}
+                                  onClick={() => setConfirmDeleteItem({ type: 'exam', id: exam.id || exam._id || exam.examCode, label: exam.examCode })}
                                   disabled={deletingId === (exam.id || exam._id || exam.examCode)}
                                   className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer"
                                   title="Delete Exam"
@@ -1484,10 +1496,10 @@ export const AdminExaminations: React.FC = () => {
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => handleDeleteQuestionDirect(q.id)}
+                      onClick={() => setConfirmDeleteItem({ type: 'question', id: q.id, label: q.id })}
                       disabled={deletingId === q.id}
                       className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
-                      title="Direct Delete"
+                      title="Delete Question"
                     >
                       {deletingId === q.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                     </button>
@@ -1583,10 +1595,10 @@ export const AdminExaminations: React.FC = () => {
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                             <button
-                              onClick={() => handleDeleteQuestionDirect(q.id)}
+                              onClick={() => setConfirmDeleteItem({ type: 'question', id: q.id, label: q.id })}
                               disabled={deletingId === q.id}
                               className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                              title="Delete Question (Direct, no popup)"
+                              title="Delete Question"
                             >
                               {deletingId === q.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                             </button>
@@ -1798,9 +1810,9 @@ export const AdminExaminations: React.FC = () => {
             </div>
             <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Passed (Score ≥ 70%)</p>
+                <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Passed (Score ≥ 50%)</p>
                 <h3 className="text-2xl font-black text-emerald-600 mt-1">
-                  {resultsList.filter((r) => r.passed || r.percentage >= 70).length}
+                  {resultsList.filter(isResultPassed).length}
                 </h3>
               </div>
               <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
@@ -1809,9 +1821,9 @@ export const AdminExaminations: React.FC = () => {
             </div>
             <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-semibold text-red-600 uppercase tracking-wider">Failed (Score &lt; 70%)</p>
+                <p className="text-[11px] font-semibold text-red-600 uppercase tracking-wider">Failed (Score &lt; 50%)</p>
                 <h3 className="text-2xl font-black text-red-600 mt-1">
-                  {resultsList.filter((r) => !r.passed && r.percentage < 70).length}
+                  {resultsList.filter((r) => !isResultPassed(r)).length}
                 </h3>
               </div>
               <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center font-bold">
@@ -1835,14 +1847,14 @@ export const AdminExaminations: React.FC = () => {
                 className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${resultFilter === 'PASSED' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   }`}
               >
-                Passed ({resultsList.filter((r) => r.passed || r.percentage >= 70).length})
+                Passed ({resultsList.filter(isResultPassed).length})
               </button>
               <button
                 onClick={() => setResultFilter('FAILED')}
                 className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${resultFilter === 'FAILED' ? 'bg-red-600 text-white' : 'bg-red-50 text-red-800 hover:bg-red-100'
                   }`}
               >
-                Failed ({resultsList.filter((r) => !r.passed && r.percentage < 70).length})
+                Failed ({resultsList.filter((r) => !isResultPassed(r)).length})
               </button>
             </div>
 
@@ -1875,7 +1887,8 @@ export const AdminExaminations: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {filteredResults.slice(0, 50).map((r, idx) => {
-                    const isPass = r.passed || r.percentage >= 70;
+                    const threshold = Number(r.passingThreshold ?? r.passingPercentage ?? 50);
+                    const isPass = isResultPassed(r);
                     return (
                       <tr key={r.id || idx} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-4 px-6">
@@ -1893,14 +1906,14 @@ export const AdminExaminations: React.FC = () => {
                             {r.score !== undefined ? `${r.score} pts (${r.percentage}%)` : `${r.percentage}%`}
                           </span>
                           <span className="text-gray-400 font-semibold block text-[11px]">
-                            {r.grade || (r.percentage >= 90 ? 'Grade A+' : r.percentage >= 80 ? 'Grade A' : r.percentage >= 70 ? 'Grade B' : 'Fail')}
+                            {r.grade || (!isPass ? 'Fail' : r.percentage >= 90 ? 'Grade A+' : r.percentage >= 80 ? 'Grade A' : 'Grade B')}
                           </span>
                         </td>
 
                         <td className="py-4 px-6">
-                          <span className="font-bold text-gray-700">70% Required</span>
+                          <span className="font-bold text-gray-700">{threshold}% Required</span>
                           <span className={`block text-[11px] font-semibold ${isPass ? 'text-emerald-600' : 'text-red-500'}`}>
-                            {isPass ? `Met (+${r.percentage - 70}%)` : `Short (${r.percentage - 70}%)`}
+                            {isPass ? `Met (+${Math.round((r.percentage - threshold) * 100) / 100}%)` : `Short (${Math.round((r.percentage - threshold) * 100) / 100}%)`}
                           </span>
                         </td>
 
@@ -1908,12 +1921,12 @@ export const AdminExaminations: React.FC = () => {
                           {isPass ? (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                              <span>PASSED (≥ 70%)</span>
+                              <span>PASSED (≥ {threshold}%)</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
                               <AlertCircle className="w-3 h-3 text-red-500" />
-                              <span>FAILED (&lt; 70%)</span>
+                              <span>FAILED (&lt; {threshold}%)</span>
                             </span>
                           )}
                         </td>
@@ -1944,7 +1957,7 @@ export const AdminExaminations: React.FC = () => {
 
             <div className="p-3 bg-slate-50 border-t border-gray-200 text-[11px] text-gray-500 flex items-center justify-between">
               <span>Showing {filteredResults.length} of {resultsList.length} Evaluated Examination Records</span>
-              <span className="text-gray-400">Strict Minimum 70% Assessment Verification</span>
+              <span className="text-gray-400">Minimum 50% Assessment Verification</span>
             </div>
           </div>
         </div>
@@ -2060,7 +2073,7 @@ export const AdminExaminations: React.FC = () => {
                     examDuration: 60,
                     totalQuestions: 50,
                     totalMarks: 100,
-                    passingPercentage: 70,
+                    passingPercentage: 50,
                     allowedAttempts: 3,
                     easyPercentage: 60,
                     intermediatePercentage: 30,
@@ -2156,7 +2169,7 @@ export const AdminExaminations: React.FC = () => {
                             <span className="text-gray-400 text-[10px] block">{lvl.totalMarks || (Number(lvl.totalQuestions) * 2)} Marks</span>
                           </td>
                           <td className="py-3 px-4">
-                            <span className="text-emerald-700 font-bold">{lvl.passingPercentage || 70}% Pass</span>
+                            <span className="text-emerald-700 font-bold">{lvl.passingPercentage ?? 50}% Pass</span>
                             <span className="text-gray-500 text-[10px] block font-medium">{lvl.allowedAttempts || 3} Attempts</span>
                           </td>
                           <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
@@ -2200,7 +2213,7 @@ export const AdminExaminations: React.FC = () => {
                                     examDuration: lvl.examDuration || 60,
                                     totalQuestions: lvl.totalQuestions || 50,
                                     totalMarks: lvl.totalMarks || 100,
-                                    passingPercentage: lvl.passingPercentage || 70,
+                                    passingPercentage: lvl.passingPercentage ?? 50,
                                     allowedAttempts: lvl.allowedAttempts || 3,
                                     easyPercentage: lvl.easyPercentage ?? 30,
                                     intermediatePercentage: lvl.intermediatePercentage ?? 50,
@@ -2764,12 +2777,12 @@ export const AdminExaminations: React.FC = () => {
                   <p className="text-[10px] text-gray-500 font-semibold">{selectedResult.score || 0} pts earned</p>
                 </div>
 
-                <div className={`p-3 rounded-xl border ${selectedResult.percentage >= 70 ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                <div className={`p-3 rounded-xl border ${isResultPassed(selectedResult) ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
                   <p className="text-gray-500 text-[10px] font-bold uppercase">Passing Status</p>
-                  <p className={`text-xl font-black mt-1 ${selectedResult.percentage >= 70 ? 'text-emerald-700' : 'text-red-700'}`}>
-                    {selectedResult.percentage >= 70 ? 'PASSED' : 'FAILED'}
+                  <p className={`text-xl font-black mt-1 ${isResultPassed(selectedResult) ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {isResultPassed(selectedResult) ? 'PASSED' : 'FAILED'}
                   </p>
-                  <p className="text-[10px] text-gray-500 font-semibold">Min 70% Standard</p>
+                  <p className="text-[10px] text-gray-500 font-semibold">Min {Number(selectedResult.passingThreshold ?? 50)}% Standard</p>
                 </div>
               </div>
 
@@ -3453,6 +3466,46 @@ export const AdminExaminations: React.FC = () => {
                 className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Confirmation Modal */}
+      {confirmDeleteItem && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start space-x-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-[#0A1D37]">
+                  Delete {confirmDeleteItem.type === 'exam' ? 'Scheduled Exam' : 'Question Bank Item'}
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Are you sure you want to permanently delete <strong>{confirmDeleteItem.label}</strong>? This cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={() => setConfirmDeleteItem(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={handleConfirmDeleteItem}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deletingId && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{deletingId ? 'Deleting...' : 'Delete Permanently'}</span>
               </button>
             </div>
           </div>

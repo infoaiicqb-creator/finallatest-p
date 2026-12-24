@@ -539,7 +539,7 @@ export const CandidateSupport: React.FC = () => {
                 </div>
                 <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100">
                   <p className="font-bold text-[#10264B]">How do I get my official certificate?</p>
-                  <p className="mt-0.5">Pass with 70% or higher; your verifiable certificate unlocks instantly under Certificates.</p>
+                  <p className="mt-0.5">Pass with 50% or higher; your verifiable certificate unlocks instantly under Certificates.</p>
                 </div>
                 <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100">
                   <p className="font-bold text-[#10264B]">Are different exam levels separate?</p>

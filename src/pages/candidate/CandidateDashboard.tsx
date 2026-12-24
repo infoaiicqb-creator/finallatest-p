@@ -377,7 +377,7 @@ export const CandidateDashboard: React.FC = () => {
               examLevel: ee.examLevel,
               certificationLevel: ee.examLevel,
               durationMinutes: ee.examDuration || 90,
-              passingPercentage: ee.passingPercentage || 70,
+              passingPercentage: ee.passingPercentage ?? 50,
               paymentStatus: 'PAID',
               enrollmentStatus: ee.enrollmentStatus || 'ACTIVE',
               examStatus: ee.examStatus || 'ENROLLED',

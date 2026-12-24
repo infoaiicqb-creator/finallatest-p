@@ -401,6 +401,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         attemptId,
         scheduleId,
         answers: answersRef.current,
+        answerValues: buildAnswerValues(answersRef.current, sessionData?.questions || []),
         remainingSeconds: timeLeft,
       }).then((saveRes: any) => {
         if (saveRes?.timeExpired) {
@@ -428,6 +429,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
           attemptId,
           scheduleId,
           answers: answersRef.current,
+          answerValues: buildAnswerValues(answersRef.current, sessionData?.questions || []),
         }).catch(() => {});
       }
       e.preventDefault();
@@ -795,6 +797,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
           attemptId,
           scheduleId,
           answers: answersRef.current,
+          answerValues: buildAnswerValues(answersRef.current, sessionData?.questions || []),
         }).catch(() => { });
       }
     } finally {
@@ -907,6 +910,22 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     };
   }, [submitError, retryCount, result]);
 
+  const buildAnswerValues = (ansMap: Record<string, any>, qList: any[]): Record<string, string> => {
+    const values: Record<string, string> = {};
+    if (!ansMap || typeof ansMap !== 'object') return values;
+    const list = Array.isArray(qList) ? qList : [];
+    for (const [qId, val] of Object.entries(ansMap)) {
+      if (val === undefined || val === null || String(val).trim() === '') continue;
+      const matchedQ = list.find((q: any) => q.id === qId);
+      if (matchedQ && Array.isArray(matchedQ.options) && typeof val === 'number' && matchedQ.options[val] !== undefined) {
+        values[qId] = String(matchedQ.options[val]);
+      } else if (typeof val === 'string') {
+        values[qId] = val;
+      }
+    }
+    return values;
+  };
+
   const formatTime = (secs: number) => {
     const mins = Math.floor(secs / 60);
     const s = secs % 60;
@@ -1005,6 +1024,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       const res: any = await api.submitExam({
         attemptId,
         answers: finalAnswers,
+        answerValues: buildAnswerValues(finalAnswers, activeSess?.questions || questions || []),
         scheduleId,
         certificationId: targetCertId,
         examLevel: targetLvl,
@@ -1382,7 +1402,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                     </div>
                     <div>
                       <span className="text-slate-400 block text-[10px]">Passing Criteria:</span>
-                      <strong className="text-emerald-700 font-bold">{sessionData?.passingPercentage || 70}% Required</strong>
+                      <strong className="text-emerald-700 font-bold">{sessionData?.passingPercentage ?? 50}% Required</strong>
                     </div>
                     <div>
                       <span className="text-slate-400 block text-[10px]">Exam Attempt:</span>
@@ -1424,7 +1444,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                 </div>
                 <div>
                   <span className="text-[8px] sm:text-[9px] text-slate-500 font-extrabold uppercase tracking-wider block">Passing Threshold</span>
-                  <span className="text-xs sm:text-sm font-black text-[#F47716]">{sessionData?.passingPercentage || 70}% Score</span>
+                  <span className="text-xs sm:text-sm font-black text-[#F47716]">{sessionData?.passingPercentage ?? 50}% Score</span>
                 </div>
               </div>
 
@@ -1467,7 +1487,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   3
                 </div>
                 <p className="leading-tight">
-                  Minimum passing score threshold: <strong className="font-bold text-slate-900">70%</strong>. Achieving ≥ 70% immediately qualifies you for the official AIICQB International Certification with a unique cryptographic verification ID and QR code.
+                  Minimum passing score threshold: <strong className="font-bold text-slate-900">{sessionData?.passingPercentage ?? 50}%</strong>. Achieving ≥ {sessionData?.passingPercentage ?? 50}% immediately qualifies you for the official AIICQB International Certification with a unique cryptographic verification ID and QR code.
                 </p>
               </div>
 
@@ -1622,7 +1642,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
       {/* Body: Single-Page Compact Dynamic Exam Result Dashboard (Fits 100% on One Screen) */}
       {result && !autoSubmittedNotice && (() => {
-        const passingThreshold = Number(result.passingThreshold ?? sessionData?.passingPercentage ?? 70);
+        const passingThreshold = Number(result.passingThreshold ?? sessionData?.passingPercentage ?? 50);
         const totalQs = Number(result.totalQuestions ?? questions.length);
         const correctCnt = Number(result.correctCount ?? 0);
         const wrongCnt = Number(result.wrongCount ?? 0);

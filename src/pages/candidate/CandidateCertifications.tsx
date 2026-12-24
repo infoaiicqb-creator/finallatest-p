@@ -285,14 +285,14 @@ export const CandidateCertifications: React.FC = () => {
         examFee: Number(matched.examFee ?? matched.examFeeINR ?? cert.examFee ?? 0),
         examFeeUSD: Number(matched.examFeeUSD ?? getUsdPrice(matched, getUsdPrice(cert))),
         examDuration: Number(matched.examDuration || parseInt(cert.duration) || 90),
-        passingPercentage: Number(matched.passingPercentage ?? matched.passingThreshold ?? cert.passingCriteria ?? 70),
+        passingPercentage: Number(matched.passingPercentage ?? matched.passingThreshold ?? cert.passingCriteria ?? 50),
         totalQuestions: Number(matched.totalQuestions || (desiredKey === 'foundation' ? 50 : desiredKey === 'expert' ? 100 : 75)),
         taxPercentage: Number(matched.taxPercentage || 0),
       };
     }
     const defaultDur = desiredKey === 'foundation' ? 60 : desiredKey === 'expert' ? 120 : 90;
     const defaultQs = desiredKey === 'foundation' ? 50 : desiredKey === 'expert' ? 100 : 75;
-    const defaultPass = desiredKey === 'expert' ? 75 : 70;
+    const defaultPass = 50;
     return {
       levelId: desiredKey === 'foundation' ? 'lvl_fnd' : desiredKey === 'expert' ? 'lvl_exp' : 'lvl_prf',
       levelName: canonicalLevelName(desiredKey),
@@ -428,7 +428,7 @@ export const CandidateCertifications: React.FC = () => {
         feeINR,
         feeUSD,
         durationMinutes: Number(matchedEnrollment?.examDuration || matchedEe?.examDuration || levelCfg.examDuration || parseInt(cert.duration) || 90),
-        passingPercentage: Number(matchedEe?.passingPercentage || levelCfg.passingPercentage || cert.passingCriteria || 70),
+        passingPercentage: Number(matchedEe?.passingPercentage ?? levelCfg.passingPercentage ?? cert.passingCriteria ?? 50),
         totalQuestions: levelCfg.totalQuestions,
         completed,
         enrolled,

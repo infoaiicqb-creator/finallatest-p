@@ -851,10 +851,12 @@ export const CandidateExams: React.FC = () => {
 
             {displayCompleted.length > 0 ? (
               displayCompleted.map((comp) => {
+                const compThreshold = Number(comp.passingCriteria ?? comp.passingThreshold ?? 50);
                 const isCompPassed =
-                  comp.passed !== false &&
-                  ((comp.percentage !== undefined && comp.percentage >= 70) ||
-                    (comp.score !== undefined && comp.score >= 70));
+                  typeof comp.passed === 'boolean'
+                    ? comp.passed
+                    : ((comp.percentage !== undefined && Number(comp.percentage) >= compThreshold) ||
+                      (comp.score !== undefined && Number(comp.score) >= compThreshold));
 
                 return (
                   <div
@@ -1197,10 +1199,12 @@ export const CandidateExams: React.FC = () => {
           )}
           {displayCompleted.length > 0 ? (
             displayCompleted.map((comp) => {
+              const compThreshold = Number(comp.passingCriteria ?? comp.passingThreshold ?? 50);
               const isCompPassed =
-                comp.passed !== false &&
-                ((comp.percentage !== undefined && comp.percentage >= 70) ||
-                  (comp.score !== undefined && comp.score >= 70));
+                typeof comp.passed === 'boolean'
+                  ? comp.passed
+                  : ((comp.percentage !== undefined && Number(comp.percentage) >= compThreshold) ||
+                    (comp.score !== undefined && Number(comp.score) >= compThreshold));
 
               return (
                 <div
@@ -1246,7 +1250,7 @@ export const CandidateExams: React.FC = () => {
                         )}
                         {!isCompPassed && (
                           <span className="px-2 py-0.5 bg-amber-50 text-amber-800 text-[10px] font-bold rounded-full border border-amber-200">
-                            No Certificate Issued (&lt; 70%)
+                            No Certificate Issued (&lt; {compThreshold}%)
                           </span>
                         )}
                       </div>
@@ -1257,7 +1261,7 @@ export const CandidateExams: React.FC = () => {
                         Completed: {comp.scheduledDateFormatted || comp.scheduledDate || 'Recent'} •{' '}
                         {isCompPassed
                           ? 'Verified Status: Active Credential'
-                          : 'Passing Standard: 70% Required (Failed – No Certificate)'}
+                          : `Passing Standard: ${compThreshold}% Required (Failed – No Certificate)`}
                       </p>
                     </div>
                   </div>
@@ -1435,7 +1439,7 @@ export const CandidateExams: React.FC = () => {
                 <span>
                   <strong>Assessment Timing &amp; Threshold:</strong> Total duration is{' '}
                   {selectedExamForGuidelines?.durationMinutes || selectedExamForGuidelines?.duration || 90} minutes.{' '}
-                  {selectedExamForGuidelines?.passingPercentage || 70}% passing threshold.
+                  {selectedExamForGuidelines?.passingPercentage ?? 50}% passing threshold.
                 </span>
               </li>
               <li className="flex items-start space-x-2.5">
@@ -1540,16 +1544,18 @@ export const CandidateExams: React.FC = () => {
               </div>
               <div>
                 <span className="text-[10px] text-gray-400 uppercase font-bold block">Passing Criteria</span>
-                <span className="text-xl font-black text-[#10264B]">{showScoreModal.passingCriteria || 70}%</span>
+                <span className="text-xl font-black text-[#10264B]">{showScoreModal.passingCriteria ?? showScoreModal.passingThreshold ?? 50}%</span>
                 <span className="text-[10px] text-gray-500 font-semibold block mt-0.5">Minimum Required</span>
               </div>
               <div>
                 <span className="text-[10px] text-gray-400 uppercase font-bold block">Result Status</span>
                 {(() => {
+                  const modalThreshold = Number(showScoreModal.passingCriteria ?? showScoreModal.passingThreshold ?? 50);
                   const isModalPassed =
-                    showScoreModal.passed !== false &&
-                    ((showScoreModal.percentage !== undefined && showScoreModal.percentage >= 70) ||
-                      (showScoreModal.score !== undefined && showScoreModal.score >= 70));
+                    typeof showScoreModal.passed === 'boolean'
+                      ? showScoreModal.passed
+                      : ((showScoreModal.percentage !== undefined && Number(showScoreModal.percentage) >= modalThreshold) ||
+                        (showScoreModal.score !== undefined && Number(showScoreModal.score) >= modalThreshold));
                   return (
                     <span className={`text-xl font-black ${isModalPassed ? 'text-green-600' : 'text-red-600'}`}>
                       {isModalPassed ? 'PASSED' : 'FAILED'}
@@ -1558,14 +1564,16 @@ export const CandidateExams: React.FC = () => {
                 })()}
                 <span className="text-[10px] font-semibold block mt-0.5">
                   {(() => {
+                    const modalThreshold = Number(showScoreModal.passingCriteria ?? showScoreModal.passingThreshold ?? 50);
                     const isModalPassed =
-                      showScoreModal.passed !== false &&
-                      ((showScoreModal.percentage !== undefined && showScoreModal.percentage >= 70) ||
-                        (showScoreModal.score !== undefined && showScoreModal.score >= 70));
+                      typeof showScoreModal.passed === 'boolean'
+                        ? showScoreModal.passed
+                        : ((showScoreModal.percentage !== undefined && Number(showScoreModal.percentage) >= modalThreshold) ||
+                          (showScoreModal.score !== undefined && Number(showScoreModal.score) >= modalThreshold));
                     return isModalPassed ? (
-                      <span className="text-emerald-600">Passed (≥ 70%)</span>
+                      <span className="text-emerald-600">Passed (≥ {modalThreshold}%)</span>
                     ) : (
-                      <span className="text-red-500">Failed (&lt; 70%)</span>
+                      <span className="text-red-500">Failed (&lt; {modalThreshold}%)</span>
                     );
                   })()}
                 </span>
@@ -1574,19 +1582,21 @@ export const CandidateExams: React.FC = () => {
 
             {/* Failure Warning & Retake Notice if Failed */}
             {(() => {
+              const modalThreshold = Number(showScoreModal.passingCriteria ?? showScoreModal.passingThreshold ?? 50);
               const isModalPassed =
-                showScoreModal.passed !== false &&
-                ((showScoreModal.percentage !== undefined && showScoreModal.percentage >= 70) ||
-                  (showScoreModal.score !== undefined && showScoreModal.score >= 70));
+                typeof showScoreModal.passed === 'boolean'
+                  ? showScoreModal.passed
+                  : ((showScoreModal.percentage !== undefined && Number(showScoreModal.percentage) >= modalThreshold) ||
+                    (showScoreModal.score !== undefined && Number(showScoreModal.score) >= modalThreshold));
               if (!isModalPassed) {
                 return (
                   <div className="p-3.5 bg-red-50 rounded-xl border border-red-200 text-xs text-red-800 space-y-1">
                     <p className="font-bold flex items-center space-x-1.5 text-red-900">
                       <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0" />
-                      <span>Examination Result: Failed (Score Below 70%)</span>
+                      <span>Examination Result: Failed (Score Below {modalThreshold}%)</span>
                     </p>
                     <p className="text-[11px] text-red-700 leading-relaxed">
-                      Per official AICQB regulations, a minimum score of <strong>70%</strong> is required to pass.
+                      Per official AIICQB regulations, a minimum score of <strong>{modalThreshold}%</strong> is required to pass.
                       <strong> No certificate has been generated for this exam.</strong> Please complete the re-enrollment payment to unlock your next examination attempt.
                     </p>
                   </div>
@@ -1628,10 +1638,12 @@ export const CandidateExams: React.FC = () => {
 
             <div className="flex items-center space-x-3 pt-2">
               {(() => {
+                const modalThreshold = Number(showScoreModal.passingCriteria ?? showScoreModal.passingThreshold ?? 50);
                 const isModalPassed =
-                  showScoreModal.passed !== false &&
-                  ((showScoreModal.percentage !== undefined && showScoreModal.percentage >= 70) ||
-                    (showScoreModal.score !== undefined && showScoreModal.score >= 70));
+                  typeof showScoreModal.passed === 'boolean'
+                    ? showScoreModal.passed
+                    : ((showScoreModal.percentage !== undefined && Number(showScoreModal.percentage) >= modalThreshold) ||
+                      (showScoreModal.score !== undefined && Number(showScoreModal.score) >= modalThreshold));
 
                 if (isModalPassed && showScoreModal.certificateNo) {
                   return (

@@ -72,6 +72,8 @@ export const AdminCertifications: React.FC = () => {
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingCert, setEditingCert] = useState<Certification | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Form States (matching Image 1)
   const [name, setName] = useState('');
@@ -89,7 +91,7 @@ export const AdminCertifications: React.FC = () => {
       examFeeINR: 4999,
       examFeeUSD: 59.0,
       examDuration: 90,
-      passingThreshold: 70,
+      passingThreshold: 50,
     },
     {
       levelName: 'Professional Level',
@@ -97,7 +99,7 @@ export const AdminCertifications: React.FC = () => {
       examFeeINR: 9999,
       examFeeUSD: 117.64,
       examDuration: 120,
-      passingThreshold: 70,
+      passingThreshold: 50,
     },
     {
       levelName: 'Expert Level',
@@ -105,7 +107,7 @@ export const AdminCertifications: React.FC = () => {
       examFeeINR: 14999,
       examFeeUSD: 176.47,
       examDuration: 150,
-      passingThreshold: 75,
+      passingThreshold: 50,
     },
   ]);
 
@@ -309,7 +311,7 @@ export const AdminCertifications: React.FC = () => {
         examFeeINR: 16999,
         examFeeUSD: 200.0,
         examDuration: 150,
-        passingThreshold: 75,
+        passingThreshold: 50,
       },
     ]);
   };
@@ -371,30 +373,33 @@ export const AdminCertifications: React.FC = () => {
     }
   };
 
-  // Delete Certification
-  const handleDeleteCertification = async (id: string, certCode: string) => {
+  // Confirm & Execute Permanent Delete Certification
+  const handleConfirmDeleteCertification = async () => {
+    if (!deleteTarget || deleting) return;
+    const { id, code: certCode } = deleteTarget;
     try {
-      setCertifications((prev) => prev.filter((c) => c.id !== id && c.code !== certCode));
-      setStats((prev) => ({ ...prev, total: Math.max(0, prev.total - 1) }));
-
-      try {
-        const current = JSON.parse(localStorage.getItem('aicqb_admin_certifications') || '[]');
-        localStorage.setItem(
-          'aicqb_admin_certifications',
-          JSON.stringify(current.filter((c: any) => c.id !== id && c.code !== certCode))
-        );
-      } catch (_) { }
-
-      showFeedback(`Certification "${certCode}" deleted directly.`);
-
+      setDeleting(true);
       const res = await api.deleteCertification(id);
-      if (!res.success) {
-        showFeedback(res.message || 'Failed to delete certification', 'error');
+      if (!res || !res.success) {
+        showFeedback(res?.message || 'Failed to delete certification', 'error');
+        return;
       }
+
+      setDeleteTarget(null);
+      setCertifications((prev) => {
+        const next = prev.filter((c) => c.id !== id && c.code !== certCode);
+        try {
+          localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
+        } catch (_) { }
+        return next;
+      });
+      showFeedback(`Certification "${certCode}" permanently deleted.`);
       await loadCertifications();
     } catch (err: any) {
       showFeedback(err.message || 'Failed to delete certification', 'error');
-      loadCertifications();
+      await loadCertifications();
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -416,7 +421,7 @@ export const AdminCertifications: React.FC = () => {
         examFeeINR: 0,
         examFeeUSD: 0,
         examDuration: 90,
-        passingThreshold: 70,
+        passingThreshold: 50,
       },
       {
         levelName: 'Professional Level',
@@ -424,7 +429,7 @@ export const AdminCertifications: React.FC = () => {
         examFeeINR: 0,
         examFeeUSD: 0,
         examDuration: 120,
-        passingThreshold: 70,
+        passingThreshold: 50,
       },
       {
         levelName: 'Expert Level',
@@ -432,7 +437,7 @@ export const AdminCertifications: React.FC = () => {
         examFeeINR: 0,
         examFeeUSD: 0,
         examDuration: 150,
-        passingThreshold: 75,
+        passingThreshold: 50,
       },
     ]);
 
@@ -474,7 +479,7 @@ export const AdminCertifications: React.FC = () => {
             examFeeINR: inrFee,
             examFeeUSD: usdFee,
             examDuration: Number(lvl.examDuration ?? 90),
-            passingThreshold: Number(lvl.passingThreshold ?? (lvl as any).passingPercentage ?? 70),
+            passingThreshold: Number(lvl.passingThreshold ?? (lvl as any).passingPercentage ?? 50),
           };
         })
       );
@@ -486,7 +491,7 @@ export const AdminCertifications: React.FC = () => {
           examFeeINR: 4999,
           examFeeUSD: 59.0,
           examDuration: 90,
-          passingThreshold: 70,
+          passingThreshold: 50,
         },
         {
           levelName: 'Professional Level',
@@ -494,7 +499,7 @@ export const AdminCertifications: React.FC = () => {
           examFeeINR: 9999,
           examFeeUSD: 117.64,
           examDuration: 120,
-          passingThreshold: 70,
+          passingThreshold: 50,
         },
         {
           levelName: 'Expert Level',
@@ -502,7 +507,7 @@ export const AdminCertifications: React.FC = () => {
           examFeeINR: 14999,
           examFeeUSD: 176.47,
           examDuration: 150,
-          passingThreshold: 75,
+          passingThreshold: 50,
         },
       ]);
     }
@@ -533,6 +538,7 @@ export const AdminCertifications: React.FC = () => {
   // Create Certification
   const handleCreateCertification = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     try {
       setSubmitting(true);
 
@@ -548,7 +554,7 @@ export const AdminCertifications: React.FC = () => {
           examFeeINR: inr,
           examFeeUSD: usd,
           examDuration: Number(lvl.examDuration) || 90,
-          passingThreshold: Number(lvl.passingThreshold) || 70,
+          passingThreshold: Number(lvl.passingThreshold) || 50,
         };
       });
 
@@ -581,42 +587,17 @@ export const AdminCertifications: React.FC = () => {
         eligibility: eligibility.trim(),
       };
 
-      const tempId = `cert_${Date.now()}`;
-      const optimisticCert: any = {
-        id: tempId,
-        ...payload,
-        createdAt: new Date().toISOString(),
-      };
-
-      setCertifications((prev) => [optimisticCert, ...prev]);
-      setStats((prev) => ({
-        ...prev,
-        total: prev.total + 1,
-        active: status === 'Active' ? prev.active + 1 : prev.active,
-        inactive: status === 'Inactive' ? prev.inactive + 1 : prev.inactive,
-      }));
-      setShowAddModal(false);
-
-      showFeedback(`Certification "${payload.code}" published successfully!`);
-
       const res = await api.createCertification(payload);
       if (res.success && res.certification) {
-        setCertifications((prev) => {
-          const next = prev.map((c) => (c.id === tempId ? res.certification : c));
-          try {
-            localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
-          } catch (_) { }
-          return next;
-        });
+        setShowAddModal(false);
+        showFeedback(`Certification "${payload.code}" published successfully!`);
         window.dispatchEvent(new CustomEvent('aicqb_certifications_updated', { detail: res.certification }));
         await loadCertifications();
       } else {
         showFeedback(res.message || 'Failed to create certification', 'error');
-        await loadCertifications();
       }
     } catch (err: any) {
       showFeedback(err.message || 'Failed to create certification', 'error');
-      loadCertifications();
     } finally {
       setSubmitting(false);
     }
@@ -625,7 +606,7 @@ export const AdminCertifications: React.FC = () => {
   // Update Certification
   const handleUpdateCertification = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCert) return;
+    if (!editingCert || submitting) return;
 
     try {
       setSubmitting(true);
@@ -642,7 +623,7 @@ export const AdminCertifications: React.FC = () => {
           examFeeINR: inr,
           examFeeUSD: usd,
           examDuration: Number(lvl.examDuration) || 90,
-          passingThreshold: Number(lvl.passingThreshold) || 70,
+          passingThreshold: Number(lvl.passingThreshold) || 50,
         };
       });
 
@@ -676,47 +657,17 @@ export const AdminCertifications: React.FC = () => {
       };
 
       const targetId = editingCert.id;
-      const targetCode = editingCert.code;
-      const prevStatus = editingCert.status;
-      setEditingCert(null);
-
-      setCertifications((prev) =>
-        prev.map((c) => {
-          if (c.id === targetId || c.code === targetCode) {
-            return { ...c, ...payload } as Certification;
-          }
-          return c;
-        })
-      );
-
-      if (prevStatus !== status) {
-        setStats((prev) => ({
-          ...prev,
-          active: status === 'Active' ? prev.active + 1 : Math.max(0, prev.active - 1),
-          inactive: status === 'Inactive' ? prev.inactive + 1 : Math.max(0, prev.inactive - 1),
-        }));
-      }
-
-      showFeedback(`Certification "${payload.code}" updated successfully!`);
-
       const res = await api.updateCertification(targetId, payload);
       if (res.success && res.certification) {
-        setCertifications((prev) => {
-          const next = prev.map((c) => (c.id === targetId || c.code === targetCode ? res.certification : c));
-          try {
-            localStorage.setItem('aicqb_admin_certifications', JSON.stringify(next));
-          } catch (_) { }
-          return next;
-        });
+        setEditingCert(null);
+        showFeedback(`Certification "${payload.code}" updated successfully!`);
         window.dispatchEvent(new CustomEvent('aicqb_certifications_updated', { detail: res.certification }));
         await loadCertifications();
       } else {
         showFeedback(res.message || 'Failed to update certification', 'error');
-        await loadCertifications();
       }
     } catch (err: any) {
       showFeedback(err.message || 'Failed to update certification', 'error');
-      loadCertifications();
     } finally {
       setSubmitting(false);
     }
@@ -1049,7 +1000,7 @@ export const AdminCertifications: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDeleteCertification(cert.id, cert.code)}
+                                onClick={() => setDeleteTarget({ id: cert.id, code: cert.code, name: cert.name })}
                                 className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
                                 title="Delete Certification"
                               >
@@ -1537,6 +1488,45 @@ export const AdminCertifications: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start space-x-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-[#0A1D37]">Delete Certification Program</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Are you sure you want to permanently delete <strong>{deleteTarget.name}</strong> ({deleteTarget.code})?
+                  This action cannot be undone and removes it from the database.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDeleteCertification}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{deleting ? 'Deleting...' : 'Delete Permanently'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

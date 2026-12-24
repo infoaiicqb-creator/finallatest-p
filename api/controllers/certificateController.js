@@ -579,6 +579,7 @@ export async function issueCertificateAdmin(req, res) {
 
 export async function revokeCertificate(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const { reason } = req.body;
 
@@ -594,6 +595,7 @@ export async function revokeCertificate(req, res) {
       revokedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'REVOKE_CERTIFICATE', 'Certificate Management', `Revoked ${cert.certificateNo} - Reason: ${reason}`);
 
@@ -605,6 +607,7 @@ export async function revokeCertificate(req, res) {
 
 export async function reinstateCertificate(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
 
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
@@ -621,6 +624,7 @@ export async function reinstateCertificate(req, res) {
       reinstatedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'REINSTATE_CERTIFICATE', 'Certificate Management', `Reinstated ${cert.certificateNo} to Issued`);
 
@@ -632,6 +636,7 @@ export async function reinstateCertificate(req, res) {
 
 export async function suspendCertificateAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const { reason = 'Administrative suspension pending review' } = req.body;
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
@@ -644,6 +649,7 @@ export async function suspendCertificateAdmin(req, res) {
       suspendedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'SUSPEND_CERTIFICATE', 'Certificate Management', `Suspended ${cert.certificateNo} - Reason: ${reason}`);
     return res.json({ success: true, message: `Certificate ${cert.certificateNo} has been suspended.`, certificate: updated });
@@ -654,6 +660,7 @@ export async function suspendCertificateAdmin(req, res) {
 
 export async function approveCertificateAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
     if (!cert) return res.status(404).json({ success: false, message: 'Certificate not found' });
@@ -665,6 +672,7 @@ export async function approveCertificateAdmin(req, res) {
       approvedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'APPROVE_CERTIFICATE', 'Certificate Management', `Approved and verified ${cert.certificateNo}`);
     return res.json({ success: true, message: `Certificate ${cert.certificateNo} approved and verified.`, certificate: updated });
@@ -675,6 +683,7 @@ export async function approveCertificateAdmin(req, res) {
 
 export async function rejectCertificateAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const { reason = 'Verification criteria not satisfied' } = req.body;
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
@@ -688,6 +697,7 @@ export async function rejectCertificateAdmin(req, res) {
       rejectedBy: req.user?.email || 'admin@aiicqb.org',
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'REJECT_CERTIFICATE', 'Certificate Management', `Rejected ${cert.certificateNo} - Reason: ${reason}`);
     return res.json({ success: true, message: `Certificate ${cert.certificateNo} marked as Rejected.`, certificate: updated });
@@ -789,6 +799,7 @@ export async function getVerificationStatsAdmin(req, res) {
 
 export async function updateCertificateAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
     if (!cert) {
@@ -796,6 +807,9 @@ export async function updateCertificateAdmin(req, res) {
     }
 
     const updates = { ...req.body };
+    delete updates.id;
+    delete updates._id;
+    delete updates.createdAt;
     const newCertNo = (updates.certificateNo || cert.certificateNo).trim();
 
     // Regenerate QR code if certificate number changed or QR missing
@@ -820,6 +834,7 @@ export async function updateCertificateAdmin(req, res) {
       qrCodeDataUrl,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'UPDATE_CERTIFICATE', 'Certificate Management', `Updated certificate: ${cert.certificateNo}`);
     return res.json({ success: true, message: 'Certificate updated successfully', certificate: updated });
@@ -830,6 +845,7 @@ export async function updateCertificateAdmin(req, res) {
 
 export async function deleteCertificateAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
     if (!cert) {
@@ -837,6 +853,8 @@ export async function deleteCertificateAdmin(req, res) {
     }
 
     db.deleteDoc('certificates', cert.id);
+    db.invalidateCache('certificates');
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_CERTIFICATE', 'Certificate Management', `Deleted certificate: ${cert.certificateNo}`);
     return res.json({ success: true, message: 'Certificate deleted successfully' });
   } catch (err) {
@@ -846,6 +864,7 @@ export async function deleteCertificateAdmin(req, res) {
 
 export async function reissueCertificateAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const { reason = 'Certificate reissuance by board decision' } = req.body;
 
@@ -904,6 +923,7 @@ export async function reissueCertificateAdmin(req, res) {
 
 export async function regenerateQrAdmin(req, res) {
   try {
+    await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
     const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
     if (!cert) {
@@ -925,6 +945,7 @@ export async function regenerateQrAdmin(req, res) {
       qrCodeDataUrl,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
     logAudit(req, 'REGENERATE_QR', 'Certificate Verification', `Regenerated QR code for ${certNo}`);
     return res.json({

@@ -137,7 +137,7 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
               badgeType: isFnd ? 'foundation' : isExp ? 'expert' : 'professional',
               mcqs: Number(item.totalQuestions || 0),
               durationMinutes: Number(item.examDuration || 0),
-              passingPercentage: Number(item.passingPercentage || 70),
+              passingPercentage: Number(item.passingPercentage ?? 50),
               allowedAttempts: Number(item.allowedAttempts || 1),
               difficulty: item.difficulty || (isFnd ? 'Easy' : isExp ? 'Expert' : 'Medium'),
               certificateSuffix: isFnd ? 'CF' : isExp ? 'CE' : 'CP',

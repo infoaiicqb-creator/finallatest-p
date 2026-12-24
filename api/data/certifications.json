@@ -28,7 +28,7 @@
     "certificationName": "AIICQB-Playwright Automation Testing",
     "description": "Industry-focused certification in Playwright Automation Testing with AI-powered testing concepts.",
     "eligibility": "Basic knowledge of Testing, JavaScript/TypeScript and Web Applications.",
-    "passingThreshold": 70,
+    "passingThreshold": 50,
     "certificationStatus": "Active",
     "examDuration": 90,
     "validityYears": 3,
@@ -56,7 +56,7 @@
     "examPattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
     "domain": "Software Testing & Quality Engineering",
     "name": "AIICQB-Playwright Automation Testing",
-    "passingCriteria": 70,
+    "passingCriteria": 50,
     "status": "Active",
     "enrolledCount": 79,
     "updatedBy": "admin@aiicqb.org",
@@ -78,7 +78,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 60,
-        "passingThreshold": 70,
+        "passingThreshold": 50,
         "examFee": 1,
         "levelId": "lvl_fnd"
       },
@@ -89,7 +89,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 90,
-        "passingThreshold": 70,
+        "passingThreshold": 50,
         "examFee": 1,
         "levelId": "lvl_prf"
       },
@@ -100,7 +100,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 120,
-        "passingThreshold": 75,
+        "passingThreshold": 50,
         "examFee": 1,
         "levelId": "lvl_exp"
       }
@@ -136,7 +136,7 @@
     "certificationName": "AIICQB Java Developer",
     "description": "Comprehensive enterprise Java engineering and microservices certification.",
     "eligibility": "Open to professionals, students, QA analysts, and software practitioners worldwide.",
-    "passingThreshold": 70,
+    "passingThreshold": 50,
     "certificationStatus": "Active",
     "examDuration": 90,
     "validityYears": 3,
@@ -165,7 +165,7 @@
     "examPattern": "Online proctored examination, 60 MCQ questions, 90 minutes duration.",
     "domain": "Web Development",
     "name": "AIICQB Java Developer",
-    "passingCriteria": 70,
+    "passingCriteria": 50,
     "status": "Active",
     "examFee": 1,
     "examFeeUSD": 0.01,
@@ -185,7 +185,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 60,
-        "passingThreshold": 70
+        "passingThreshold": 50
       },
       {
         "id": "ex_lvl_prf_wd_001",
@@ -194,7 +194,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 90,
-        "passingThreshold": 70
+        "passingThreshold": 50
       },
       {
         "id": "ex_lvl_exp_wd_001",
@@ -203,7 +203,7 @@
         "examFeeINR": 1,
         "examFeeUSD": 0.01,
         "examDuration": 120,
-        "passingThreshold": 75
+        "passingThreshold": 50
       }
     ],
     "enrolledCount": 15,

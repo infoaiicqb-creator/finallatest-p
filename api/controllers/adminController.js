@@ -588,20 +588,23 @@ export async function createCandidate(req, res) {
       return res.status(400).json({ success: false, message: 'Full name and email are required.' });
     }
 
-    const existing = db.findOne('users', u => u.email.toLowerCase() === email.toLowerCase().trim());
+    const cleanEmail = email.toLowerCase().trim();
+    const existing =
+      db.findOne('users', u => u.email && u.email.toLowerCase() === cleanEmail) ||
+      db.findOne('candidates', c => c.email && c.email.toLowerCase() === cleanEmail);
     if (existing) {
       return res.status(400).json({ success: false, message: 'An account with this email already exists.' });
     }
 
     const uid = `usr_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-    const candidateId = await resolveOrCreateCanonicalCandidateId({ uid, email: email.toLowerCase().trim() });
+    const candidateId = await resolveOrCreateCanonicalCandidateId({ uid, email: cleanEmail });
 
     const newCandidate = {
-      id: `cand_${Date.now()}`,
+      id: uid,
       uid,
       candidateId,
       fullName: fullName.trim(),
-      email: email.toLowerCase().trim(),
+      email: cleanEmail,
       phoneNumber: phoneNumber || '',
       country: country || '',
       domain,
@@ -613,9 +616,10 @@ export async function createCandidate(req, res) {
     };
 
     const newUser = {
+      id: uid,
       uid,
       candidateId,
-      email: email.toLowerCase().trim(),
+      email: cleanEmail,
       fullName: fullName.trim(),
       role: 'Candidate',
       emailVerified: true,
@@ -625,6 +629,7 @@ export async function createCandidate(req, res) {
 
     db.addDoc('candidates', newCandidate);
     db.addDoc('users', newUser);
+    await db.flushFirestoreWrites();
     logAudit(req, 'CREATE_CANDIDATE', 'Candidate Management', `Created candidate ${candidateId} (${newCandidate.fullName})`);
 
     return res.status(201).json({ success: true, message: 'Candidate created successfully', candidate: newCandidate });
@@ -642,20 +647,29 @@ export async function updateCandidate(req, res) {
       return res.status(404).json({ success: false, message: 'Candidate not found' });
     }
 
-    const updated = db.updateDoc('candidates', candidate.id, {
-      ...req.body,
+    const safeUpdates = { ...req.body };
+    delete safeUpdates.id;
+    delete safeUpdates._id;
+    delete safeUpdates.uid;
+    delete safeUpdates.candidateId;
+    delete safeUpdates.createdAt;
+
+    const updated = db.updateDoc('candidates', candidate.id || candidate.uid, {
+      ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
 
-    // Also sync user profile if name or email changed
-    const user = db.findOne('users', u => u.uid === candidate.uid);
+    // Also sync user profile if name or email or status changed
+    const user = db.findOne('users', u => u.uid === candidate.uid || (candidate.email && u.email && u.email.toLowerCase() === candidate.email.toLowerCase()));
     if (user) {
       db.updateDoc('users', user.id || user.uid, {
-        ...(req.body.fullName && { fullName: req.body.fullName }),
-        ...(req.body.status && { status: req.body.status }),
+        ...(safeUpdates.fullName && { fullName: safeUpdates.fullName }),
+        ...(safeUpdates.email && { email: String(safeUpdates.email).toLowerCase().trim() }),
+        ...(safeUpdates.status && { status: safeUpdates.status }),
       });
     }
 
+    await db.flushFirestoreWrites();
     logAudit(req, 'UPDATE_CANDIDATE', 'Candidate Management', `Updated candidate ${candidate.candidateId}`);
     return res.json({ success: true, message: 'Candidate updated successfully', candidate: updated });
   } catch (err) {
@@ -959,6 +973,7 @@ export async function getPartners(req, res) {
 
 export async function addPartner(req, res) {
   try {
+    await db.hydrateCollection('trainingPartners', { force: true });
     const {
       name,
       location,
@@ -975,13 +990,26 @@ export async function addPartner(req, res) {
       return res.status(400).json({ success: false, message: 'Partner name is required' });
     }
 
-    const count = db.getCollection('trainingPartners').length + 1001;
-    const partnerId = req.body.partnerId || `TP${count}`;
+    const existingList = db.getCollection('trainingPartners');
+    const cleanName = name.trim();
+    const dup = existingList.find(p => p.name && p.name.trim().toLowerCase() === cleanName.toLowerCase());
+    if (dup) {
+      return res.status(409).json({ success: false, message: `Training partner "${cleanName}" already exists.` });
+    }
+
+    const maxNum = existingList.reduce((max, p) => {
+      const m = String(p.partnerId || '').match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 0;
+      return num > max ? num : max;
+    }, 1000);
+    const partnerId = req.body.partnerId || `TP${maxNum + 1}`;
+    const ts = Date.now();
+    const rand = Math.random().toString(36).slice(2, 6);
 
     const newPartner = {
-      id: `part_${Date.now()}`,
+      id: `part_${ts}_${rand}`,
       partnerId,
-      name: name.trim(),
+      name: cleanName,
       location: location || '',
       country: country || '',
       programsCount: Number(programsCount) || 0,
@@ -995,6 +1023,7 @@ export async function addPartner(req, res) {
     };
 
     db.addDoc('trainingPartners', newPartner);
+    await db.flushFirestoreWrites();
     logAudit(req, 'ADD_PARTNER', 'Training Partner Management', `Added partner: ${newPartner.name} (${partnerId})`);
 
     return res.status(201).json({ success: true, message: 'Partner registered successfully', partner: newPartner });
@@ -1012,11 +1041,17 @@ export async function updatePartner(req, res) {
       return res.status(404).json({ success: false, message: 'Training partner not found' });
     }
 
+    const safeUpdates = { ...req.body };
+    delete safeUpdates.id;
+    delete safeUpdates._id;
+    delete safeUpdates.createdAt;
+
     const updated = db.updateDoc('trainingPartners', partner.id, {
-      ...req.body,
-      programsCount: req.body.programsCount !== undefined ? Number(req.body.programsCount) : partner.programsCount,
+      ...safeUpdates,
+      programsCount: safeUpdates.programsCount !== undefined ? Number(safeUpdates.programsCount) : partner.programsCount,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
     logAudit(req, 'UPDATE_PARTNER', 'Training Partner Management', `Updated partner: ${partner.partnerId}`);
     return res.json({ success: true, message: 'Partner updated successfully', partner: updated });
   } catch (err) {
@@ -1034,6 +1069,8 @@ export async function deletePartner(req, res) {
     }
 
     db.deleteDoc('trainingPartners', partner.id);
+    db.invalidateCache('trainingPartners');
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_PARTNER', 'Training Partner Management', `Deleted partner: ${partner.partnerId}`);
     return res.json({ success: true, message: 'Partner deleted successfully' });
   } catch (err) {
@@ -1053,6 +1090,7 @@ export async function getMemberships(req, res) {
 
 export async function addMembership(req, res) {
   try {
+    await db.hydrateCollection('memberships', { force: true });
     const {
       name,
       organization,
@@ -1069,13 +1107,26 @@ export async function addMembership(req, res) {
       return res.status(400).json({ success: false, message: 'Member name or organization is required' });
     }
 
-    const count = db.getCollection('memberships').length + 1001;
-    const memberId = req.body.memberId || `MEM${count}`;
+    const existingList = db.getCollection('memberships');
+    const cleanName = (name || organization).trim();
+    const dup = existingList.find(m => m.name && m.name.trim().toLowerCase() === cleanName.toLowerCase() && (!email || (m.email || '').toLowerCase() === email.toLowerCase().trim()));
+    if (dup) {
+      return res.status(409).json({ success: false, message: `Membership for "${cleanName}" already exists.` });
+    }
+
+    const maxNum = existingList.reduce((max, m) => {
+      const match = String(m.memberId || '').match(/(\d+)$/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return num > max ? num : max;
+    }, 1000);
+    const memberId = req.body.memberId || `MEM${maxNum + 1}`;
+    const ts = Date.now();
+    const rand = Math.random().toString(36).slice(2, 6);
 
     const newMember = {
-      id: `mem_${Date.now()}`,
+      id: `mem_${ts}_${rand}`,
       memberId,
-      name: (name || organization).trim(),
+      name: cleanName,
       organization: (organization || name).trim(),
       type,
       plan,
@@ -1089,6 +1140,7 @@ export async function addMembership(req, res) {
     };
 
     db.addDoc('memberships', newMember);
+    await db.flushFirestoreWrites();
     logAudit(req, 'ADD_MEMBERSHIP', 'Membership Management', `Created membership: ${memberId} - ${newMember.name}`);
 
     return res.status(201).json({ success: true, message: 'Membership registered successfully', member: newMember });
@@ -1106,10 +1158,16 @@ export async function updateMembership(req, res) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
     }
 
+    const safeUpdates = { ...req.body };
+    delete safeUpdates.id;
+    delete safeUpdates._id;
+    delete safeUpdates.createdAt;
+
     const updated = db.updateDoc('memberships', member.id, {
-      ...req.body,
+      ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
     logAudit(req, 'UPDATE_MEMBERSHIP', 'Membership Management', `Updated membership: ${member.memberId}`);
     return res.json({ success: true, message: 'Membership updated successfully', member: updated });
   } catch (err) {
@@ -1127,6 +1185,8 @@ export async function deleteMembership(req, res) {
     }
 
     db.deleteDoc('memberships', member.id);
+    db.invalidateCache('memberships');
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_MEMBERSHIP', 'Membership Management', `Deleted membership: ${member.memberId}`);
     return res.json({ success: true, message: 'Membership deleted successfully' });
   } catch (err) {
@@ -1146,20 +1206,34 @@ export async function getLMSCourses(req, res) {
 
 export async function addLMSCourse(req, res) {
   try {
+    await db.hydrateCollection('learningMaterials', { force: true });
     const { courseCode, title, domain, type = 'Course', status = 'Active', description, modulesCount = 6 } = req.body;
+    if (!title || !title.trim()) {
+      return res.status(400).json({ success: false, message: 'Course title is required' });
+    }
+    const cleanTitle = title.trim();
+    const existingList = db.getCollection('learningMaterials');
+    const dup = existingList.find(c => c.title && c.title.trim().toLowerCase() === cleanTitle.toLowerCase());
+    if (dup) {
+      return res.status(409).json({ success: false, message: `Course "${cleanTitle}" already exists.` });
+    }
+
+    const ts = Date.now();
+    const rand = Math.random().toString(36).slice(2, 6);
     const newCourse = {
-      id: `lms_${Date.now()}`,
-      courseCode: courseCode || `LMS-${Date.now().toString().slice(-4)}`,
-      title: title.trim(),
+      id: `lms_${ts}_${rand}`,
+      courseCode: (courseCode || `LMS-${ts.toString().slice(-4)}`).trim(),
+      title: cleanTitle,
       domain: domain || 'AI & Machine Learning',
       type,
       status,
       description: description || '',
-      modulesCount: Number(modulesCount),
+      modulesCount: Number(modulesCount) || 0,
       createdAt: new Date().toISOString(),
     };
 
     db.addDoc('learningMaterials', newCourse);
+    await db.flushFirestoreWrites();
     logAudit(req, 'ADD_COURSE', 'Content & Learning Management (LMS)', `Created content: ${newCourse.title}`);
 
     return res.status(201).json({ success: true, message: 'Learning content added', course: newCourse });
@@ -1177,10 +1251,16 @@ export async function updateLMSCourse(req, res) {
       return res.status(404).json({ success: false, message: 'Course content not found' });
     }
 
+    const safeUpdates = { ...req.body };
+    delete safeUpdates.id;
+    delete safeUpdates._id;
+    delete safeUpdates.createdAt;
+
     const updated = db.updateDoc('learningMaterials', course.id, {
-      ...req.body,
+      ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
     logAudit(req, 'UPDATE_COURSE', 'Content & Learning Management (LMS)', `Updated course: ${course.courseCode}`);
     return res.json({ success: true, message: 'Course updated successfully', course: updated });
   } catch (err) {
@@ -1198,6 +1278,8 @@ export async function deleteLMSCourse(req, res) {
     }
 
     db.deleteDoc('learningMaterials', course.id);
+    db.invalidateCache('learningMaterials');
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_COURSE', 'Content & Learning Management (LMS)', `Deleted course: ${course.courseCode}`);
     return res.json({ success: true, message: 'Course deleted successfully' });
   } catch (err) {
@@ -1217,9 +1299,16 @@ export async function getAnnouncements(req, res) {
 
 export async function createAnnouncement(req, res) {
   try {
+    await db.hydrateCollection('announcements', { force: true });
     const { title, audience = 'All', content, status = 'Published' } = req.body;
+    if (!title || !title.trim()) {
+      return res.status(400).json({ success: false, message: 'Announcement title is required' });
+    }
+
+    const ts = Date.now();
+    const rand = Math.random().toString(36).slice(2, 6);
     const newAnnouncement = {
-      id: `ann_${Date.now()}`,
+      id: `ann_${ts}_${rand}`,
       title: title.trim(),
       audience,
       content: content || '',
@@ -1229,6 +1318,7 @@ export async function createAnnouncement(req, res) {
     };
 
     db.addDoc('announcements', newAnnouncement);
+    await db.flushFirestoreWrites();
     logAudit(req, 'CREATE_ANNOUNCEMENT', 'Communication & Announcements', `Announcement created: ${newAnnouncement.title}`);
 
     return res.status(201).json({ success: true, message: 'Announcement created', announcement: newAnnouncement });
@@ -1246,10 +1336,16 @@ export async function updateAnnouncement(req, res) {
       return res.status(404).json({ success: false, message: 'Announcement not found' });
     }
 
+    const safeUpdates = { ...req.body };
+    delete safeUpdates.id;
+    delete safeUpdates._id;
+    delete safeUpdates.createdAt;
+
     const updated = db.updateDoc('announcements', ann.id, {
-      ...req.body,
+      ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
     logAudit(req, 'UPDATE_ANNOUNCEMENT', 'Communication & Announcements', `Updated announcement: ${ann.title}`);
     return res.json({ success: true, message: 'Announcement updated successfully', announcement: updated });
   } catch (err) {
@@ -1267,6 +1363,8 @@ export async function deleteAnnouncement(req, res) {
     }
 
     db.deleteDoc('announcements', ann.id);
+    db.invalidateCache('announcements');
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_ANNOUNCEMENT', 'Communication & Announcements', `Deleted announcement: ${ann.title}`);
     return res.json({ success: true, message: 'Announcement deleted successfully' });
   } catch (err) {

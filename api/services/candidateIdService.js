@@ -65,29 +65,37 @@ function maxNumericSuffix(usedIds, baseFloor) {
 async function allocateCounterNextValue(counterName, minFloor) {
   const fsDb = getFirestore();
   if (fsDb) {
-    const docRef = fsDb.collection('counters').doc(counterName);
-    const val = await fsDb.runTransaction(async (tx) => {
-      const snap = await tx.get(docRef);
-      const existing = snap.exists ? Number(snap.data()?.currentVal || 0) : 0;
-      const nextVal = Math.max(existing + 1, minFloor + 1);
-      tx.set(
-        docRef,
-        {
-          id: counterName,
-          name: counterName,
-          currentVal: nextVal,
-          updatedAt: new Date().toISOString(),
-          syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-      return nextVal;
-    });
-    db.setSequence(counterName, val);
-    return val;
+    try {
+      const docRef = fsDb.collection('counters').doc(counterName);
+      const val = await fsDb.runTransaction(async (tx) => {
+        const snap = await tx.get(docRef);
+        const existing = snap.exists ? Number(snap.data()?.currentVal || 0) : 0;
+        const nextVal = Math.max(existing + 1, minFloor + 1);
+        tx.set(
+          docRef,
+          {
+            id: counterName,
+            name: counterName,
+            currentVal: nextVal,
+            updatedAt: new Date().toISOString(),
+            syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return nextVal;
+      });
+      db.setSequence(counterName, val);
+      return val;
+    } catch (err) {
+      console.warn(`[Counter] Firestore transaction fallback (${counterName}):`, err.message);
+    }
   }
 
-  return await db.getNextSequenceAsync(counterName, minFloor + 1);
+  const localNext = db.getNextSequence(counterName, minFloor + 1);
+  if (localNext <= minFloor) {
+    return db.setSequence(counterName, minFloor + 1);
+  }
+  return localNext;
 }
 
 /**
@@ -188,16 +196,20 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
       const newId = `AIICQB-${seq}`;
       const legacyId = `AICQB-${seq}`;
       if (!usedIds.has(newId) && !usedIds.has(legacyId)) {
-        // Double-check live Firestore collision for extra safety
+        // Double-check live Firestore collision for extra safety (graceful fallback on offline/transient read errors)
         if (firestore) {
-          const [dupUser, dupCand] = await Promise.all([
-            firestore.collection('users').where('candidateId', 'in', [newId, legacyId]).limit(1).get(),
-            firestore.collection('candidates').where('candidateId', 'in', [newId, legacyId]).limit(1).get(),
-          ]);
-          if (!dupUser.empty || !dupCand.empty) {
-            usedIds.add(newId);
-            usedIds.add(legacyId);
-            continue;
+          try {
+            const [dupUser, dupCand] = await Promise.all([
+              firestore.collection('users').where('candidateId', 'in', [newId, legacyId]).limit(1).get(),
+              firestore.collection('candidates').where('candidateId', 'in', [newId, legacyId]).limit(1).get(),
+            ]);
+            if (!dupUser.empty || !dupCand.empty) {
+              usedIds.add(newId);
+              usedIds.add(legacyId);
+              continue;
+            }
+          } catch (fsErr) {
+            console.warn('[CandidateID] Firestore collision check notice:', fsErr.message);
           }
         }
         return newId;

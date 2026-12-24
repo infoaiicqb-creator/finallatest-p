@@ -938,7 +938,7 @@ export async function createCertification(req, res) {
       currency = 'INR',
       duration,
       durationUnit = 'Minutes',
-      passingCriteria = 70,
+      passingCriteria = 50,
       validityYears = 3,
       status = 'Active',
       tags = [],
@@ -994,8 +994,8 @@ export async function createCertification(req, res) {
           examDuration: Number(lvl.examDuration) || 90,
           totalQuestions: Number(examPatternConfig?.totalQuestions) || 50,
           totalMarks: (Number(examPatternConfig?.totalQuestions) || 50) * (Number(examPatternConfig?.questionMarks) || 2),
-          passingPercentage: Number(lvl.passingThreshold) || 70,
-          passingThreshold: Number(lvl.passingThreshold) || 70,
+          passingPercentage: Number(lvl.passingThreshold) || 50,
+          passingThreshold: Number(lvl.passingThreshold) || 50,
           allowedAttempts: 1,
           questionBankId: `qb_${lvlId.replace('lvl_', '')}_${certDocId}`,
           levelStatus: 'Active',
@@ -1049,8 +1049,8 @@ export async function createCertification(req, res) {
       duration: duration || '90 Minutes',
       examDuration: duration ? parseInt(duration, 10) || 90 : 90,
       durationUnit: durationUnit || 'Minutes',
-      passingCriteria: Number(passingCriteria) || 70,
-      passingThreshold: Number(passingCriteria) || 70,
+      passingCriteria: Number(passingCriteria) || 50,
+      passingThreshold: Number(passingCriteria) || 50,
       validityYears: Number(validityYears) || 3,
       version: '2026.1',
       status: status || 'Active',
@@ -1106,6 +1106,10 @@ export async function updateCertification(req, res) {
 
     const previousData = { ...cert };
     const updates = { ...req.body };
+    delete updates.id;
+    delete updates._id;
+    delete updates.certificationId;
+    delete updates.createdAt;
 
     const exchangeRate = Number(updates.exchangeRate) || cert.exchangeRate || getExchangeRate();
     updates.exchangeRate = exchangeRate;
@@ -1168,7 +1172,7 @@ export async function updateCertification(req, res) {
           ? Number(lvl.examFeeUSD)
           : Math.round((lvlFeeInr / exchangeRate) * 100) / 100;
         const lvlDuration = Number(lvl.examDuration || existingExamLevel?.examDuration || cert.examDuration || 90);
-        const lvlPassing = Number(lvl.passingThreshold || existingExamLevel?.passingPercentage || cert.passingThreshold || 70);
+        const lvlPassing = Number(lvl.passingThreshold || existingExamLevel?.passingPercentage || cert.passingThreshold || 50);
 
         const examLevelDoc = {
           ...(existingExamLevel || {}),
@@ -1522,6 +1526,7 @@ export async function toggleDomainStatus(req, res) {
 
 export async function deleteDomain(req, res) {
   try {
+    await db.hydrateCollections(['certification_domains', 'certifications'], { force: true });
     const { id } = req.params;
     const domain = db.findOne('certification_domains', d => d.id === id || d.domainId === id);
     if (!domain) {
@@ -1680,6 +1685,7 @@ export async function toggleLevelStatus(req, res) {
 
 export async function deleteLevel(req, res) {
   try {
+    await db.hydrateCollections(['certification_levels', 'certifications'], { force: true });
     const { id } = req.params;
     const level = db.findOne('certification_levels', l => l.id === id || l.levelId === id);
     if (!level) {

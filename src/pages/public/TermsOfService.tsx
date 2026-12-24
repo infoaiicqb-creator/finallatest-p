@@ -65,7 +65,7 @@ export const TermsOfService: React.FC = () => {
             </h2>
             <p>
               AIICQB awards certifications strictly upon candidate demonstration of competence meeting or exceeding established benchmark
-              criteria (mandatory 70% passing standard). Examinations are administered through our timed, proctored online testing
+              criteria (mandatory 50% passing standard). Examinations are administered through our timed, proctored online testing
               engine. Candidates agree to submit answers generated solely through their own knowledge and skills without automated,
               external, or unauthorized third-party intervention.
             </p>

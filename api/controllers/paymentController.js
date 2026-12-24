@@ -355,7 +355,7 @@ export async function createOrder(req, res) {
         ? 'EXPERT'
         : 'PROFESSIONAL';
     const examDuration = Number(levelConfig?.examDuration || parseInt(cert.duration) || 90);
-    const passingPercentage = Number(levelConfig?.passingPercentage || cert.passingCriteria || 70);
+    const passingPercentage = Number(levelConfig?.passingPercentage || cert.passingCriteria || 50);
     const totalQuestions = Number(levelConfig?.totalQuestions || 60);
 
     // Subunits for Razorpay: paise for INR, cents for USD
@@ -982,7 +982,7 @@ async function fulfillVerifiedPayment({
       levelCode: targetExamLevelCode,
       levelId: payment.levelId || matchedLevelForEnroll?.levelId || (targetExamLevelCode === 'FOUNDATION' ? 'lvl_fnd' : targetExamLevelCode === 'EXPERT' ? 'lvl_exp' : 'lvl_prf'),
       examDuration: Number(payment.examDuration || matchedLevelForEnroll?.examDuration || parseInt(cert.duration) || 90),
-      passingPercentage: Number(payment.passingPercentage || matchedLevelForEnroll?.passingPercentage || cert.passingCriteria || 70),
+      passingPercentage: Number(payment.passingPercentage || matchedLevelForEnroll?.passingPercentage || cert.passingCriteria || 50),
       totalQuestions: Number(payment.totalQuestions || matchedLevelForEnroll?.totalQuestions || 60),
       certificationCode: cert.code,
       domain: cert.domain || 'Technology',
@@ -1086,7 +1086,7 @@ async function fulfillVerifiedPayment({
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
   const levelDuration = Number(payment.examDuration || matchedLevelForEnroll?.examDuration || (cert.duration ? parseInt(cert.duration) : 90));
-  const passingPct = Number(payment.passingPercentage || matchedLevelForEnroll?.passingPercentage || cert.passingCriteria || 70);
+  const passingPct = Number(payment.passingPercentage || matchedLevelForEnroll?.passingPercentage || cert.passingCriteria || 50);
 
   let examRegistrationRecord = db.findOne(
     'examRegistrations',
@@ -2328,18 +2328,37 @@ export async function getAllPaymentsAdmin(req, res) {
 
 export async function updatePaymentAdmin(req, res) {
   try {
+    await db.hydrateCollection('payments', { force: true });
     const { id } = req.params;
-    const payment = db.findOne('payments', p => p.id === id || p.paymentId === id);
+    const payment = db.findOne('payments', p => p.id === id || p.paymentId === id || p.razorpayOrderId === id || p.razorpayPaymentId === id);
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment record not found' });
     }
 
+    const safeUpdates = { ...req.body };
+    delete safeUpdates.id;
+    delete safeUpdates._id;
+    delete safeUpdates.paymentId;
+    delete safeUpdates.createdAt;
+    if (safeUpdates.paymentStatus) {
+      safeUpdates.paymentStatus = String(safeUpdates.paymentStatus).toLowerCase();
+      safeUpdates.status =
+        safeUpdates.paymentStatus === 'success'
+          ? 'Successful'
+          : safeUpdates.paymentStatus === 'failed'
+            ? 'Failed'
+            : safeUpdates.paymentStatus === 'refunded'
+              ? 'Refunded'
+              : 'Pending';
+    }
+
     const updated = db.updateDoc('payments', payment.id, {
-      ...req.body,
+      ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
+    await db.flushFirestoreWrites();
 
-    logAudit(req, 'UPDATE_PAYMENT', 'Finance & Payments', `Updated payment record: ${payment.paymentId}`);
+    logAudit(req, 'UPDATE_PAYMENT', 'Finance & Payments', `Updated payment record: ${payment.paymentId || payment.id}`);
     return res.json({ success: true, message: 'Payment record updated successfully', payment: updated });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to update payment' });
@@ -2348,6 +2367,7 @@ export async function updatePaymentAdmin(req, res) {
 
 export async function createPaymentAdmin(req, res) {
   try {
+    await db.hydrateCollection('payments', { force: true });
     const {
       candidateName,
       candidateEmail,
@@ -2366,11 +2386,19 @@ export async function createPaymentAdmin(req, res) {
       return res.status(400).json({ success: false, message: 'Candidate name, email, and certification name are required' });
     }
 
+    if (razorpayPaymentId) {
+      const dupPay = db.findOne('payments', p => p.razorpayPaymentId === razorpayPaymentId);
+      if (dupPay) {
+        return res.status(409).json({ success: false, message: `Payment with ID '${razorpayPaymentId}' already exists.` });
+      }
+    }
+
     const now = new Date().toISOString();
     const ts = Date.now();
+    const rand = Math.random().toString(36).slice(2, 6);
     const newPayment = {
-      id: `pay_${ts}`,
-      paymentId: `pay_manual_${ts}`,
+      id: `pay_${ts}_${rand}`,
+      paymentId: `pay_manual_${ts}_${rand}`,
       candidateName: candidateName.trim(),
       candidateEmail: candidateEmail.toLowerCase().trim(),
       country,
@@ -2380,14 +2408,15 @@ export async function createPaymentAdmin(req, res) {
       currency: currency.toUpperCase(),
       paymentStatus: paymentStatus.toLowerCase(),
       status: paymentStatus === 'success' ? 'Successful' : paymentStatus === 'failed' ? 'Failed' : 'Pending',
-      razorpayOrderId: razorpayOrderId || `order_man_${ts}`,
-      razorpayPaymentId: razorpayPaymentId || `pay_man_${ts}`,
+      razorpayOrderId: razorpayOrderId || `order_man_${ts}_${rand}`,
+      razorpayPaymentId: razorpayPaymentId || `pay_man_${ts}_${rand}`,
       paidAt: paidAt || (paymentStatus === 'success' ? now : null),
       createdAt: now,
       updatedAt: now,
     };
 
     db.addDoc('payments', newPayment);
+    await db.flushFirestoreWrites();
     logAudit(req, 'RECORD_PAYMENT', 'Finance & Payments', `Manually recorded payment: ${newPayment.paymentId} (₹${newPayment.amount})`);
 
     return res.status(201).json({ success: true, message: 'Payment recorded successfully', payment: newPayment });
@@ -2398,6 +2427,7 @@ export async function createPaymentAdmin(req, res) {
 
 export async function deletePaymentAdmin(req, res) {
   try {
+    await db.hydrateCollection('payments', { force: true });
     const { id } = req.params;
     const payment = db.findOne('payments', p => p.id === id || p.paymentId === id || p.razorpayOrderId === id || p.razorpayPaymentId === id);
     if (!payment) {
@@ -2405,6 +2435,8 @@ export async function deletePaymentAdmin(req, res) {
     }
 
     db.deleteDoc('payments', payment.id);
+    db.invalidateCache('payments');
+    await db.flushFirestoreWrites();
     logAudit(req, 'DELETE_PAYMENT', 'Finance & Payments', `Deleted/Voided payment: ${payment.paymentId || payment.id}`);
     return res.json({ success: true, message: 'Payment record deleted/voided successfully' });
   } catch (err) {

@@ -29,21 +29,6 @@
     "activeSessionId": "sess_1797997167861_d0fpjxaz"
   },
   {
-    "id": "gR2uk2fQaTMqVmSoyOS22exJSPL2",
-    "createdAt": "2026-12-22T10:54:55.789Z",
-    "emailVerified": true,
-    "uid": "gR2uk2fQaTMqVmSoyOS22exJSPL2",
-    "role": "Candidate",
-    "fullName": "poonam",
-    "email": "poonam.pandate@gmail.com",
-    "activeDeviceInfo": "Chrome on Windows",
-    "lastLoginAt": "2026-12-23T03:42:07.330Z",
-    "activeDeviceId": "dev_1797937516558_w3fpjmx1",
-    "activeSessionAt": "2026-12-23T03:42:07.330Z",
-    "candidateId": "AIICQB-1012955",
-    "activeSessionId": "sess_1797997327330_yunizxwl"
-  },
-  {
     "id": "kI4BfFK762b9ZENuWF888ZrhVeu2",
     "emailVerified": false,
     "uid": "kI4BfFK762b9ZENuWF888ZrhVeu2",

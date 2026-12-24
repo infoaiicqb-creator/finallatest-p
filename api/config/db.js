@@ -74,7 +74,7 @@ function trackLocalMutation(name, id, op, doc = null) {
     op,
     doc,
     mutatedAt: Date.now(),
-    expiresAt: Date.now() + 60000,
+    expiresAt: Date.now() + (op === 'delete' ? 300000 : 90000),
   });
   // Refresh local hydration freshness when local mutations occur via this container
   firestoreHydratedAt[name] = Date.now();
@@ -91,10 +91,9 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
     byId.set(String(r.id), r);
   }
 
-  // For catalog/admin-managed collections already populated in Firestore, treat Firestore as
-  // single source of truth so deleted or modified items never resurrect from stale bundled JSON.
-  const isCatalogRemoteTruth = CATALOG_COLLECTIONS.has(name) && remoteDocs.length > 0;
-
+  // Only merge local docs that also exist in remoteDocs when local copy is newer;
+  // do NOT resurrect old local docs missing from Firestore once Firestore fetch succeeded.
+  // Any brand-new local write still in flight is restored via pendingLocalMutations below.
   for (const localDoc of localList) {
     if (!localDoc || !localDoc.id) continue;
     const key = String(localDoc.id);
@@ -102,11 +101,7 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
       continue;
     }
     const remoteDoc = byId.get(key);
-    if (!remoteDoc) {
-      if (!isCatalogRemoteTruth) {
-        byId.set(key, localDoc);
-      }
-    } else {
+    if (remoteDoc) {
       const lTime = localDoc.updatedAt ? new Date(localDoc.updatedAt).getTime() : 0;
       const rTime = remoteDoc.updatedAt ? new Date(remoteDoc.updatedAt).getTime() : 0;
       if (lTime > rTime + 500) {
@@ -288,7 +283,13 @@ export const db = {
 
   addDoc(name, data) {
     const list = loadCollection(name);
-    const id = data.id || `${name}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const id = data.id || `${name}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+    const existingById = list.find(item => item && item.id === id);
+    if (existingById && name !== 'certificates') {
+      // Prevent duplicate insertion if exact ID already exists
+      return this.updateDoc(name, id, data);
+    }
 
     // Unique constraint validation for critical collections
     if (name === 'certificates') {
@@ -382,14 +383,23 @@ export const db = {
     const list = loadCollection(name);
     const index = list.findIndex(item => item.id === id || item._id === id || item.uid === id || item.candidateId === id);
     if (index >= 0) {
+      const existing = list[index];
+      const safeUpdates = { ...(updates || {}) };
+      delete safeUpdates.id;
+      delete safeUpdates._id;
+      delete safeUpdates.createdAt;
+
       list[index] = {
-        ...list[index],
-        ...updates,
+        ...existing,
+        ...safeUpdates,
+        id: existing.id || existing._id || id,
+        createdAt: existing.createdAt || safeUpdates.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
       saveCollection(name, list);
-      trackLocalMutation(name, list[index].id || id, 'upsert', list[index]);
-      trackFirestoreWrite(syncDocToFirestore(name, list[index].id || id, list[index]));
+      const docKey = list[index].id || id;
+      trackLocalMutation(name, docKey, 'upsert', list[index]);
+      trackFirestoreWrite(syncDocToFirestore(name, docKey, list[index]));
       return list[index];
     }
     return null;
@@ -397,13 +407,30 @@ export const db = {
 
   deleteDoc(name, id) {
     const list = loadCollection(name);
-    const target = list.find(item => item.id === id || item._id === id || item.uid === id || item.candidateId === id);
-    const filtered = list.filter(item => item.id !== id && item._id !== id && item.uid !== id && item.candidateId !== id);
+    const matchesTarget = (item) =>
+      item &&
+      (item.id === id ||
+        item._id === id ||
+        item.uid === id ||
+        item.candidateId === id ||
+        item.paymentId === id ||
+        item.certificateNo === id);
+
+    const targets = list.filter(matchesTarget);
+    const filtered = list.filter(item => !matchesTarget(item));
     saveCollection(name, filtered);
-    const targetId = target?.id || id;
-    trackLocalMutation(name, targetId, 'delete');
-    trackFirestoreWrite(deleteDocFromFirestore(name, targetId));
-    return true;
+
+    const docIdsToDelete = new Set([String(id)]);
+    for (const t of targets) {
+      if (t.id) docIdsToDelete.add(String(t.id));
+      if (t._id) docIdsToDelete.add(String(t._id));
+    }
+
+    for (const docId of docIdsToDelete) {
+      trackLocalMutation(name, docId, 'delete');
+      trackFirestoreWrite(deleteDocFromFirestore(name, docId));
+    }
+    return targets.length > 0;
   },
 
   async flushFirestoreWrites({ timeoutMs = 4500 } = {}) {
@@ -443,7 +470,7 @@ export const db = {
 
     const promise = (async () => {
       try {
-        const docs = await fetchCollectionFromFirestore(name, null, { strict, timeoutMs: 7000 });
+        const docs = await fetchCollectionFromFirestore(name, null, { strict: true, timeoutMs: 7000 });
         if (Array.isArray(docs)) {
           const cleaned = docs.map(({ syncedToFirestoreAt, ...rest }) => rest);
           const merged = mergeHydratedWithLocalMutations(name, cleaned);
