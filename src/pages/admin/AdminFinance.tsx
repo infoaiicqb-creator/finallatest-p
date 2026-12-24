@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
+import { CountryFlag } from '../../components/CountryFlag';
 import {
   CreditCard,
   DollarSign,
@@ -41,12 +42,15 @@ export const AdminFinance: React.FC = () => {
     }
   });
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filterTab, setFilterTab] = useState<'all' | 'success' | 'failed' | 'pending' | 'inr' | 'usd'>('all');
   const [certFilter, setCertFilter] = useState('All');
   const [countryFilter, setCountryFilter] = useState('All');
   const [gatewayFilter, setGatewayFilter] = useState('All');
-  const [periodFilter, setPeriodFilter] = useState<'6m' | '12m' | 'all'>('6m');
+  const [periodFilter, setPeriodFilter] = useState<'30d' | '6m' | '12m' | 'all' | 'custom'>('6m');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
 
   // Pagination State
@@ -84,17 +88,22 @@ export const AdminFinance: React.FC = () => {
   };
 
   useEffect(() => {
-    loadFinance();
+    loadFinance(false);
+    const interval = setInterval(() => {
+      loadFinance(true);
+    }, 15000);
     api.getCertifications().then((res) => {
       if (res && res.success && Array.isArray(res.certifications)) {
         setCertOptions(res.certifications);
       }
     }).catch(() => {});
+    return () => clearInterval(interval);
   }, []);
 
-  const loadFinance = async () => {
+  const loadFinance = async (silent = false) => {
     try {
-      if (!financeData) setLoading(true);
+      if (!silent && !financeData) setLoading(true);
+      else if (!silent) setRefreshing(true);
       const res = await api.getAdminPayments();
       if (res.success) {
         setFinanceData(res);
@@ -102,21 +111,111 @@ export const AdminFinance: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to load finance data:', err);
-      showToast('Failed to load real finance records', 'error');
+      if (!silent) showToast('Failed to load real finance records', 'error');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   const rawPayments = financeData?.payments || [];
 
-  // Dynamic real-time revenue computation from real database payments
-  const successfulPayments = rawPayments.filter((p: any) => {
-    const s = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
-    return s === 'success' || s === 'successful';
-  });
+  const getGatewayLabel = (p: any): string => {
+    const explicit = String(p.paymentGateway || p.gateway || '').trim();
+    if (explicit) return explicit;
+    const raw = String(p.paymentMethod || p.method || '').trim();
+    const low = raw.toLowerCase();
+    if (low.includes('stripe')) return 'Stripe';
+    if (low.includes('paypal')) return 'PayPal';
+    if (low.includes('international card')) return 'International Card';
+    if (low === 'upi') return 'UPI';
+    if (low.includes('razorpay') || low.includes('upi / cards') || p.razorpayPaymentId || p.razorpay_payment_id || p.razorpayOrderId || p.razorpay_order_id) {
+      return 'Razorpay';
+    }
+    return raw || 'Direct';
+  };
 
-  const totalRevenue = successfulPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+  const toInrAmount = (p: any): number => {
+    const amt = Number(p.amount) || 0;
+    const cur = String(p.currency || 'INR').toUpperCase();
+    return cur === 'USD' ? Math.round(amt * 85) : cur === 'GBP' ? Math.round(amt * 108) : cur === 'AED' ? Math.round(amt * 23) : amt;
+  };
+
+  const getPaymentDate = (p: any): Date | null => {
+    const rawDt = p.paidAt || p.createdAt || p.created_at;
+    if (!rawDt) return null;
+    const dt = new Date(rawDt);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  };
+
+  // Scope payments dynamically by timeframe, certification, country, and gateway
+  const baseScopedPayments = React.useMemo(() => {
+    const nowRef = new Date();
+    let rangeStart: Date | null = null;
+    let rangeEnd: Date | null = null;
+
+    if (periodFilter === '30d') {
+      rangeStart = new Date(nowRef.getTime() - 30 * 24 * 60 * 60 * 1000);
+    } else if (periodFilter === '6m') {
+      rangeStart = new Date(nowRef.getFullYear(), nowRef.getMonth() - 5, 1);
+    } else if (periodFilter === '12m') {
+      rangeStart = new Date(nowRef.getFullYear(), nowRef.getMonth() - 11, 1);
+    } else if (periodFilter === 'custom') {
+      if (customStartDate) rangeStart = new Date(`${customStartDate}T00:00:00`);
+      if (customEndDate) rangeEnd = new Date(`${customEndDate}T23:59:59.999`);
+    }
+
+    const q = searchTerm.trim().toLowerCase();
+
+    return rawPayments.filter((p: any) => {
+      const dt = getPaymentDate(p);
+      if (rangeStart && (!dt || dt < rangeStart)) return false;
+      if (rangeEnd && (!dt || dt > rangeEnd)) return false;
+      if (certFilter !== 'All' && (p.certificationName || p.certification_name || '') !== certFilter) return false;
+      if (countryFilter !== 'All' && (p.country || 'India').toLowerCase() !== countryFilter.toLowerCase()) return false;
+      if (gatewayFilter !== 'All' && getGatewayLabel(p).toLowerCase() !== gatewayFilter.toLowerCase()) return false;
+      if (filterTab === 'inr') {
+        const isINR = (p.currency || 'INR').toUpperCase() === 'INR' || (p.country || '').toLowerCase() === 'india';
+        if (!isINR) return false;
+      }
+      if (filterTab === 'usd') {
+        const isUSD = (p.currency || '').toUpperCase() === 'USD' || (p.country && p.country.toLowerCase() !== 'india');
+        if (!isUSD) return false;
+      }
+      if (q) {
+        const matches =
+          (p.candidateName || p.candidate_name || '').toLowerCase().includes(q) ||
+          (p.candidateId || p.candidate_id || '').toLowerCase().includes(q) ||
+          (p.candidateEmail || p.candidate_email || '').toLowerCase().includes(q) ||
+          (p.paymentId || p.payment_id || '').toLowerCase().includes(q) ||
+          (p.certificationName || p.certification_name || '').toLowerCase().includes(q) ||
+          (p.razorpayOrderId || p.razorpay_order_id || '').toLowerCase().includes(q) ||
+          (p.razorpayPaymentId || p.razorpay_payment_id || '').toLowerCase().includes(q);
+        if (!matches) return false;
+      }
+      return true;
+    });
+  }, [rawPayments, periodFilter, customStartDate, customEndDate, certFilter, countryFilter, gatewayFilter, filterTab, searchTerm]);
+
+  // Dynamic real-time revenue & KPI computations scoped to current filters
+  const isPaymentSuccessful = (p: any) => {
+    const s = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
+    return s === 'success' || s === 'successful' || s === 'paid';
+  };
+  const isPaymentFailed = (p: any) => {
+    const s = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
+    return s === 'failed' || s === 'unpaid';
+  };
+  const isPaymentPending = (p: any) => {
+    const s = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
+    return s === 'pending';
+  };
+
+  const successfulPayments = baseScopedPayments.filter(isPaymentSuccessful);
+  const pendingPaymentsList = baseScopedPayments.filter(isPaymentPending);
+  const failedPaymentsList = baseScopedPayments.filter(isPaymentFailed);
+
+  const totalRevenue = successfulPayments.reduce((sum: number, p: any) => sum + toInrAmount(p), 0);
 
   const now = new Date();
   const currentMonth = now.getMonth();
@@ -124,83 +223,88 @@ export const AdminFinance: React.FC = () => {
 
   const thisMonthRevenue = successfulPayments
     .filter((p: any) => {
-      const d = p.paidAt || p.createdAt || p.created_at;
-      if (!d) return false;
-      const dt = new Date(d);
-      return dt.getMonth() === currentMonth && dt.getFullYear() === currentYear;
+      const dt = getPaymentDate(p);
+      return dt ? dt.getMonth() === currentMonth && dt.getFullYear() === currentYear : false;
     })
-    .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+    .reduce((sum: number, p: any) => sum + toInrAmount(p), 0);
 
-  const totalTransactions = rawPayments.length;
-  const pendingPaymentsList = rawPayments.filter((p: any) => (p.paymentStatus || p.payment_status || p.status || '').toLowerCase() === 'pending');
-  const failedPaymentsList = rawPayments.filter((p: any) => {
-    const s = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
-    return s === 'failed' || s === 'unpaid';
-  });
+  const totalTransactions = baseScopedPayments.length;
+  const successRatePct = totalTransactions > 0 ? Math.round((successfulPayments.length / totalTransactions) * 100) : 0;
+  const pendingRatePct = totalTransactions > 0 ? Math.round((pendingPaymentsList.length / totalTransactions) * 100) : 0;
+  const failedRatePct = totalTransactions > 0 ? Math.round((failedPaymentsList.length / totalTransactions) * 100) : 0;
+  const activeCountryCount = new Set(baseScopedPayments.map((p: any) => (p.country || 'India').trim() || 'India')).size;
+  const activeProgramCount = new Set(baseScopedPayments.map((p: any) => p.certificationName || p.certification_name).filter(Boolean)).size;
 
-  // Dynamic 6-Month Revenue Trend from real successfulPayments
+  // Dynamic Revenue Trend from real scoped successfulPayments
   const monthlyTrend = React.useMemo(() => {
-    const monthsCount = periodFilter === '12m' ? 12 : 6;
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const buckets: { label: string; year: number; month: number; amount: number }[] = [];
     const refDate = new Date();
-    for (let i = monthsCount - 1; i >= 0; i--) {
-      const d = new Date(refDate.getFullYear(), refDate.getMonth() - i, 1);
-      buckets.push({ label: monthNames[d.getMonth()], year: d.getFullYear(), month: d.getMonth(), amount: 0 });
-    }
-    for (const p of successfulPayments) {
-      const rawDt = p.paidAt || p.createdAt || p.created_at;
-      if (!rawDt) continue;
-      const dt = new Date(rawDt);
-      if (Number.isNaN(dt.getTime())) continue;
-      const target = buckets.find((b) => b.year === dt.getFullYear() && b.month === dt.getMonth());
-      if (target) {
-        const amt = Number(p.amount) || 0;
-        const cur = String(p.currency || 'INR').toUpperCase();
-        target.amount += cur === 'USD' ? Math.round(amt * 85) : amt;
+    const buckets: { label: string; year: number; month: number; amount: number }[] = [];
+
+    if (periodFilter === 'all' || periodFilter === 'custom') {
+      const monthKeys = new Map<string, { year: number; month: number }>();
+      for (const p of successfulPayments) {
+        const dt = getPaymentDate(p);
+        if (!dt) continue;
+        const k = `${dt.getFullYear()}-${dt.getMonth()}`;
+        monthKeys.set(k, { year: dt.getFullYear(), month: dt.getMonth() });
       }
+      const sorted = Array.from(monthKeys.values()).sort((a, b) => (a.year !== b.year ? a.year - b.year : a.month - b.month));
+      if (sorted.length > 0) {
+        for (const item of sorted.slice(-12)) {
+          buckets.push({ label: `${monthNames[item.month]} '${String(item.year).slice(-2)}`, year: item.year, month: item.month, amount: 0 });
+        }
+      }
+    }
+
+    if (buckets.length === 0) {
+      const monthsCount = periodFilter === '12m' ? 12 : periodFilter === '30d' ? 3 : 6;
+      for (let i = monthsCount - 1; i >= 0; i--) {
+        const d = new Date(refDate.getFullYear(), refDate.getMonth() - i, 1);
+        buckets.push({ label: monthNames[d.getMonth()], year: d.getFullYear(), month: d.getMonth(), amount: 0 });
+      }
+    }
+
+    for (const p of successfulPayments) {
+      const dt = getPaymentDate(p);
+      if (!dt) continue;
+      const target = buckets.find((b) => b.year === dt.getFullYear() && b.month === dt.getMonth());
+      if (target) target.amount += toInrAmount(p);
     }
     const maxVal = Math.max(1, ...buckets.map((b) => b.amount));
     return { buckets, maxVal };
   }, [successfulPayments, periodFilter]);
 
-  // Dynamic Payment Gateway Overview from real successfulPayments
+  // Dynamic Payment Gateway Overview from real scoped successfulPayments
   const gatewayBreakdown = React.useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, { amount: number; count: number }> = {};
     let totalInr = 0;
     for (const p of successfulPayments) {
-      const methodRaw = String(p.paymentMethod || p.method || (p.razorpayPaymentId ? 'Razorpay' : 'Direct')).trim();
-      const label =
-        methodRaw.toLowerCase().includes('upi')
-          ? 'UPI'
-          : methodRaw.toLowerCase().includes('stripe')
-            ? 'Stripe'
-            : methodRaw.toLowerCase().includes('paypal')
-              ? 'PayPal'
-              : 'Razorpay';
-      const amt = Number(p.amount) || 0;
-      const inrVal = String(p.currency || 'INR').toUpperCase() === 'USD' ? Math.round(amt * 85) : amt;
-      map[label] = (map[label] || 0) + inrVal;
+      const label = getGatewayLabel(p);
+      const inrVal = toInrAmount(p);
+      if (!map[label]) map[label] = { amount: 0, count: 0 };
+      map[label].amount += inrVal;
+      map[label].count += 1;
       totalInr += inrVal;
     }
     return Object.entries(map)
-      .map(([name, amount]) => ({
+      .map(([name, info]) => ({
         name,
-        amount,
-        pct: totalInr > 0 ? ((amount / totalInr) * 100).toFixed(1) : '0.0',
+        amount: info.amount,
+        count: info.count,
+        pct: totalInr > 0 ? ((info.amount / totalInr) * 100).toFixed(1) : '0.0',
       }))
       .sort((a, b) => b.amount - a.amount);
   }, [successfulPayments]);
 
-  // Dynamic Revenue by Country from real successfulPayments
+  // Dynamic Revenue by Country from real scoped successfulPayments
   const countryBreakdown = React.useMemo(() => {
     const map: Record<string, number> = {};
     let totalInr = 0;
     for (const p of successfulPayments) {
       const cRaw = String(p.country || 'India').trim();
       const country = cRaw || 'India';
-      const amt = Number(p.amount) || 0;
-      const inrVal = String(p.currency || 'INR').toUpperCase() === 'USD' ? Math.round(amt * 85) : amt;
+      const inrVal = toInrAmount(p);
       map[country] = (map[country] || 0) + inrVal;
       totalInr += inrVal;
     }
@@ -219,8 +323,8 @@ export const AdminFinance: React.FC = () => {
     };
   }, [successfulPayments]);
 
-  // Filter payments according to required tabs & search query
-  const filteredPayments = rawPayments.filter((p: any) => {
+  // Filter payments according to required status tabs & search query
+  const filteredPayments = baseScopedPayments.filter((p: any) => {
     const matchesSearch =
       searchTerm === '' ||
       (p.candidateName || p.candidate_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -232,17 +336,10 @@ export const AdminFinance: React.FC = () => {
       (p.razorpayPaymentId || p.razorpay_payment_id || '').toLowerCase().includes(searchTerm.toLowerCase());
 
     if (!matchesSearch) return false;
-    if (certFilter !== 'All' && (p.certificationName || p.certification_name || '') !== certFilter) return false;
-    if (countryFilter !== 'All' && (p.country || 'India').toLowerCase() !== countryFilter.toLowerCase()) return false;
-    if (gatewayFilter !== 'All') {
-      const gw = String(p.paymentMethod || p.method || 'Razorpay').toLowerCase();
-      if (!gw.includes(gatewayFilter.toLowerCase())) return false;
-    }
 
-    const status = (p.paymentStatus || p.payment_status || p.status || '').toLowerCase();
-    const isSuccess = status === 'success' || status === 'successful' || status === 'paid';
-    const isFailed = status === 'failed' || status === 'unpaid';
-    const isPending = status === 'pending';
+    const isSuccess = isPaymentSuccessful(p);
+    const isFailed = isPaymentFailed(p);
+    const isPending = isPaymentPending(p);
     const isINR = (p.currency || 'INR').toUpperCase() === 'INR' || (p.country || '').toLowerCase() === 'india';
     const isUSD = (p.currency || '').toUpperCase() === 'USD' || (p.country && p.country.toLowerCase() !== 'india');
 
@@ -467,18 +564,57 @@ export const AdminFinance: React.FC = () => {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => loadFinance(false)}
+            disabled={refreshing}
+            title="Refresh live payment records"
+            className="p-2 bg-white border border-slate-200 hover:border-slate-300 text-slate-600 hover:text-[#0A1D37] rounded-xl shadow-sm transition-all cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#F47716]' : ''}`} />
+          </button>
+
           <div className="flex items-center bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-[#0A1D37] shadow-sm">
             <Calendar className="w-3.5 h-3.5 text-slate-500 mr-1.5" />
             <select
               value={periodFilter}
-              onChange={(e) => setPeriodFilter(e.target.value as any)}
+              onChange={(e) => {
+                setPeriodFilter(e.target.value as any);
+                setCurrentPage(1);
+              }}
               className="bg-transparent focus:outline-none cursor-pointer"
             >
+              <option value="30d">Last 30 Days</option>
               <option value="6m">Last 6 Months</option>
               <option value="12m">Last 12 Months</option>
               <option value="all">All Time</option>
+              <option value="custom">Custom Range</option>
             </select>
           </div>
+
+          {periodFilter === 'custom' && (
+            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-[#0A1D37] shadow-sm">
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(e) => {
+                  setCustomStartDate(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="bg-transparent focus:outline-none cursor-pointer"
+              />
+              <span className="text-slate-400">to</span>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(e) => {
+                  setCustomEndDate(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="bg-transparent focus:outline-none cursor-pointer"
+              />
+            </div>
+          )}
 
           <button
             onClick={handleExportExcel}
@@ -507,9 +643,11 @@ export const AdminFinance: React.FC = () => {
           <div className="min-w-0">
             <span className="text-[11px] font-bold text-[#0A1F3D] block">Total Revenue</span>
             <p className="text-xl font-black text-[#0A1F3D] leading-tight truncate">
-              â‚¹{totalRevenue.toLocaleString('en-IN')}
+              ₹{totalRevenue.toLocaleString('en-IN')}
             </p>
-            <span className="text-[10px] text-[#16A34A] font-bold block">Live collections</span>
+            <span className="text-[10px] text-[#16A34A] font-bold block truncate">
+              ₹{thisMonthRevenue.toLocaleString('en-IN')} this month
+            </span>
           </div>
         </div>
 
@@ -520,7 +658,7 @@ export const AdminFinance: React.FC = () => {
           <div>
             <span className="text-[11px] font-bold text-[#0A1F3D] block">Successful Payments</span>
             <p className="text-xl font-black text-[#0A1F3D] leading-tight">{successfulPayments.length}</p>
-            <span className="text-[10px] text-[#16A34A] font-bold block">Verified paid</span>
+            <span className="text-[10px] text-[#16A34A] font-bold block">{successRatePct}% conversion rate</span>
           </div>
         </div>
 
@@ -531,7 +669,7 @@ export const AdminFinance: React.FC = () => {
           <div>
             <span className="text-[11px] font-bold text-[#0A1F3D] block">Pending Payments</span>
             <p className="text-xl font-black text-[#0A1F3D] leading-tight">{pendingPaymentsList.length}</p>
-            <span className="text-[10px] text-[#B45309] font-semibold block">Awaiting capture</span>
+            <span className="text-[10px] text-[#B45309] font-semibold block">{pendingRatePct}% awaiting capture</span>
           </div>
         </div>
 
@@ -542,7 +680,7 @@ export const AdminFinance: React.FC = () => {
           <div>
             <span className="text-[11px] font-bold text-[#0A1F3D] block">Failed Payments</span>
             <p className="text-xl font-black text-[#0A1F3D] leading-tight">{failedPaymentsList.length}</p>
-            <span className="text-[10px] text-[#B91C1C] font-semibold block">Declined / unpaid</span>
+            <span className="text-[10px] text-[#B91C1C] font-semibold block">{failedRatePct}% declined / unpaid</span>
           </div>
         </div>
 
@@ -553,7 +691,9 @@ export const AdminFinance: React.FC = () => {
           <div>
             <span className="text-[11px] font-bold text-[#0A1F3D] block">Total Transactions</span>
             <p className="text-xl font-black text-[#0A1F3D] leading-tight">{totalTransactions}</p>
-            <span className="text-[10px] text-[#6D28D9] font-semibold block">All gateway logs</span>
+            <span className="text-[10px] text-[#6D28D9] font-semibold block">
+              {activeCountryCount} {activeCountryCount === 1 ? 'country' : 'countries'} • {activeProgramCount} certs
+            </span>
           </div>
         </div>
       </div>
@@ -565,7 +705,17 @@ export const AdminFinance: React.FC = () => {
           <div className="flex items-center space-x-2">
             <BarChart3 className="w-4 h-4 text-[#F47716]" />
             <h3 className="text-xs sm:text-sm font-black text-[#0A1D37]">
-              Revenue Trend ({periodFilter === '12m' ? 'Last 12 Months' : 'Last 6 Months'})
+              Revenue Trend (
+              {periodFilter === '12m'
+                ? 'Last 12 Months'
+                : periodFilter === '30d'
+                  ? 'Last 3 Months / 30d'
+                  : periodFilter === 'all'
+                    ? 'All Active Months'
+                    : periodFilter === 'custom'
+                      ? 'Custom Range'
+                      : 'Last 6 Months'}
+              )
             </h3>
           </div>
           <div className="h-36 flex items-end justify-between gap-2 pt-5 border-b border-slate-100 pb-1">
@@ -574,7 +724,7 @@ export const AdminFinance: React.FC = () => {
               return (
                 <div key={`${b.label}-${i}`} className="flex-1 flex flex-col items-center justify-end h-full">
                   <span className="text-[9.5px] font-bold text-[#0A1D37] mb-1 truncate max-w-full">
-                    â‚¹{b.amount.toLocaleString('en-IN')}
+                    ₹{b.amount.toLocaleString('en-IN')}
                   </span>
                   <div
                     className="w-full max-w-[34px] rounded-t-lg bg-gradient-to-t from-[#F47716] to-orange-300 transition-all"
@@ -605,9 +755,12 @@ export const AdminFinance: React.FC = () => {
             <div className="divide-y divide-slate-100 text-xs">
               {gatewayBreakdown.map((g) => (
                 <div key={g.name} className="py-2.5 flex items-center justify-between">
-                  <span className="font-extrabold text-[#0A1D37]">{g.name}</span>
+                  <div>
+                    <span className="font-extrabold text-[#0A1D37] block">{g.name}</span>
+                    <span className="text-[10px] text-slate-400 font-semibold">{g.count} txns</span>
+                  </div>
                   <div className="flex items-center space-x-3">
-                    <span className="font-mono font-bold text-[#0A1D37]">â‚¹{g.amount.toLocaleString('en-IN')}</span>
+                    <span className="font-mono font-bold text-[#0A1D37]">₹{g.amount.toLocaleString('en-IN')}</span>
                     <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-bold text-[10.5px]">
                       {g.pct}%
                     </span>
@@ -653,7 +806,7 @@ export const AdminFinance: React.FC = () => {
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                 <span className="text-[11px] font-black text-[#0A1D37] leading-tight">
-                  â‚¹{countryBreakdown.totalInr.toLocaleString('en-IN')}
+                  ₹{countryBreakdown.totalInr.toLocaleString('en-IN')}
                 </span>
                 <span className="text-[9px] text-slate-400 font-semibold">Total</span>
               </div>
@@ -666,10 +819,11 @@ export const AdminFinance: React.FC = () => {
                   <div key={item.country} className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 truncate font-semibold text-slate-700">
                       <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }} />
+                      <CountryFlag country={item.country} />
                       <span className="truncate">{item.country}</span>
                     </span>
                     <span className="font-mono font-bold text-[#0A1D37] whitespace-nowrap">
-                      â‚¹{item.amount.toLocaleString('en-IN')} ({item.pct}%)
+                      ₹{item.amount.toLocaleString('en-IN')} ({item.pct}%)
                     </span>
                   </div>
                 ))
@@ -690,11 +844,11 @@ export const AdminFinance: React.FC = () => {
             }}
             className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] shadow-sm cursor-pointer"
           >
-            <option value="all">All Payments ({rawPayments.length})</option>
+            <option value="all">All Payments ({baseScopedPayments.length})</option>
             <option value="success">Successful ({successfulPayments.length})</option>
             <option value="pending">Pending ({pendingPaymentsList.length})</option>
             <option value="failed">Failed ({failedPaymentsList.length})</option>
-            <option value="inr">INR (â‚¹)</option>
+            <option value="inr">INR (₹)</option>
             <option value="usd">USD ($)</option>
           </select>
 
@@ -739,10 +893,11 @@ export const AdminFinance: React.FC = () => {
             className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] shadow-sm cursor-pointer"
           >
             <option value="All">All Gateways</option>
-            <option value="Razorpay">Razorpay</option>
-            <option value="UPI">UPI</option>
-            <option value="Stripe">Stripe</option>
-            <option value="PayPal">PayPal</option>
+            {Array.from(new Set(rawPayments.map((p: any) => getGatewayLabel(p)).filter(Boolean))).map((gw: any) => (
+              <option key={gw} value={gw}>
+                {gw}
+              </option>
+            ))}
           </select>
 
           <div className="relative flex-1 min-w-[220px]">
@@ -782,7 +937,7 @@ export const AdminFinance: React.FC = () => {
                 const isUnpaid = status === 'unpaid';
                 const isFailed = status === 'failed' || isUnpaid;
                 const cur = (p.currency || 'INR').toUpperCase();
-                const symbol = cur === 'INR' ? 'â‚¹' : '$';
+                const symbol = cur === 'INR' ? '₹' : '$';
 
                 return (
                   <div key={p.id || p.paymentId || idx} className="p-4 sm:p-5 hover:bg-slate-50/80 transition-colors space-y-3">
@@ -790,16 +945,13 @@ export const AdminFinance: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <div className="font-extrabold text-[#10264B] text-sm flex items-center gap-1.5 flex-wrap">
                           <span className="truncate">{p.candidateName || p.candidate_name || 'Candidate'}</span>
-                          <span className="text-[10px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full inline-flex items-center space-x-1 flex-shrink-0">
-                            {p.country?.toLowerCase() === 'india' || !p.country ? (
-                              <span>ðŸ‡®ðŸ‡³ India</span>
-                            ) : (
-                              <span>ðŸŒ {p.country}</span>
-                            )}
+                          <span className="text-[10px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full inline-flex items-center space-x-1.5 flex-shrink-0">
+                            <CountryFlag country={p.country || 'India'} />
+                            <span>{p.country || 'India'}</span>
                           </span>
                         </div>
                         <div className="text-gray-500 font-mono text-[11px] truncate">
-                          {p.candidateEmail || p.candidate_email || 'â€”'}
+                          {p.candidateEmail || p.candidate_email || '—'}
                         </div>
                       </div>
 
@@ -847,8 +999,8 @@ export const AdminFinance: React.FC = () => {
                       <div className="flex items-center justify-between border-t border-slate-200/60 pt-2 text-[11px] font-mono">
                         <span className="text-gray-400 text-[11px] font-sans">Payment / Order</span>
                         <div className="text-right truncate max-w-[200px]">
-                          <div className="text-slate-800 font-bold truncate">{p.razorpayPaymentId || p.razorpay_payment_id || p.paymentId || 'â€”'}</div>
-                          <div className="text-slate-400 text-[10px] truncate">{p.razorpayOrderId || p.razorpay_order_id || 'â€”'}</div>
+                          <div className="text-slate-800 font-bold truncate">{p.razorpayPaymentId || p.razorpay_payment_id || p.paymentId || '—'}</div>
+                          <div className="text-slate-400 text-[10px] truncate">{p.razorpayOrderId || p.razorpay_order_id || '—'}</div>
                         </div>
                       </div>
 
@@ -861,7 +1013,7 @@ export const AdminFinance: React.FC = () => {
                               month: 'short',
                               year: 'numeric',
                             })
-                            : 'â€”'}
+                            : '—'}
                         </span>
                       </div>
                     </div>
@@ -909,22 +1061,22 @@ export const AdminFinance: React.FC = () => {
           )}
         </div>
 
-        {/* Desktop Table */}
-        <div className="hidden lg:block w-full overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0A1D37] text-white font-bold text-[11px]">
+        {/* Desktop Zero-Scroll Fit-All Table (All 11 Columns & All Action Buttons Always Visible) */}
+        <div className="hidden lg:block w-full">
+          <table className="w-full table-fixed text-left text-[11px]">
+            <thead className="bg-[#0A1D37] text-white font-bold text-[10px] leading-tight">
               <tr>
-                <th className="py-3.5 px-3 text-center w-10">#</th>
-                <th className="py-3.5 px-3">Order ID / Payment ID</th>
-                <th className="py-3.5 px-3">Candidate Name</th>
-                <th className="py-3.5 px-3">Certification</th>
-                <th className="py-3.5 px-3">Amount</th>
-                <th className="py-3.5 px-3">Currency</th>
-                <th className="py-3.5 px-3">Payment Method</th>
-                <th className="py-3.5 px-3">Country</th>
-                <th className="py-3.5 px-3">Status</th>
-                <th className="py-3.5 px-3">Payment Date</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
+                <th className="py-3 px-1.5 text-center w-[3%]">#</th>
+                <th className="py-3 px-1.5 w-[15%]">Order ID / Payment ID</th>
+                <th className="py-3 px-1.5 w-[13%]">Candidate Name</th>
+                <th className="py-3 px-1.5 w-[16%]">Certification</th>
+                <th className="py-3 px-1.5 w-[6%]">Amount</th>
+                <th className="py-3 px-1.5 w-[6%]">Currency</th>
+                <th className="py-3 px-1.5 w-[9%]">Payment Method</th>
+                <th className="py-3 px-1.5 w-[8%]">Country</th>
+                <th className="py-3 px-1.5 w-[7%]">Status</th>
+                <th className="py-3 px-1.5 w-[7%]">Payment Date</th>
+                <th className="py-3 px-1.5 text-right w-[10%]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -951,108 +1103,120 @@ export const AdminFinance: React.FC = () => {
                     const isFailed = status === 'failed' || isUnpaid;
                     const isRefunded = status === 'refunded';
                     const cur = (p.currency || 'INR').toUpperCase();
-                    const symbol = cur === 'INR' ? 'â‚¹' : cur === 'GBP' ? 'Â£' : cur === 'AED' ? 'AED ' : '$';
-                    const payId = p.razorpayPaymentId || p.razorpay_payment_id || p.paymentId || p.razorpayOrderId || p.id || 'â€”';
-                    const methodLabel = String(p.paymentMethod || p.method || 'Razorpay');
+                    const symbol = cur === 'INR' ? '₹' : cur === 'GBP' ? '£' : cur === 'AED' ? 'AED ' : '$';
+                    const payId = p.razorpayPaymentId || p.razorpay_payment_id || p.paymentId || p.razorpayOrderId || p.id || '—';
+                    const orderId = p.razorpayOrderId || p.razorpay_order_id || '';
+                    const methodLabel = String(p.paymentMethod || p.method || getGatewayLabel(p));
 
                     return (
                       <tr key={p.id || p.paymentId || idx} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3.5 px-3 text-center font-bold text-slate-600">
+                        <td className="py-3 px-1.5 text-center font-bold text-slate-600 align-middle">
                           {(currentPage - 1) * pageSize + idx + 1}
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap">
-                          <span className="inline-block px-3 py-1 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[10.5px] max-w-[165px] truncate" title={payId}>
+                        <td className="py-3 px-1.5 align-middle">
+                          <span
+                            className="inline-block max-w-full truncate px-2 py-0.5 rounded-full bg-[#EEF2F7] border border-slate-200 font-mono font-bold text-[#0A1F3D] text-[10px]"
+                            title={payId}
+                          >
                             {payId}
                           </span>
+                          {orderId && orderId !== payId && (
+                            <div className="text-[9.5px] font-mono text-slate-400 mt-0.5 pl-0.5 truncate" title={orderId}>
+                              {orderId}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3.5 px-3">
-                          <div className="font-bold text-[#0A1D37] text-[12.5px] whitespace-nowrap">
+                        <td className="py-3 px-1.5 align-middle">
+                          <div className="font-bold text-[#0A1D37] text-[11px] truncate" title={p.candidateName || p.candidate_name || 'Candidate'}>
                             {p.candidateName || p.candidate_name || 'Candidate'}
                           </div>
-                          <div className="text-slate-500 text-[10.5px] truncate max-w-[170px]">
-                            {p.candidateEmail || p.candidate_email || 'â€”'}
+                          <div className="text-slate-500 text-[9.5px] truncate" title={p.candidateEmail || p.candidate_email || '—'}>
+                            {p.candidateEmail || p.candidate_email || '—'}
                           </div>
                         </td>
-                        <td className="py-3.5 px-3 max-w-[190px]">
-                          <div className="font-bold text-[#0A1D37] truncate" title={p.certificationName || p.certification_name}>
+                        <td className="py-3 px-1.5 align-middle">
+                          <div className="font-bold text-[#0A1D37] text-[11px] truncate" title={p.certificationName || p.certification_name}>
                             {p.certificationName || p.certification_name || 'AIICQB Certification'}
                           </div>
-                          <span className="text-[10px] text-slate-500 font-semibold">
+                          <span className="text-[9.5px] text-slate-500 font-semibold block truncate" title={p.certificationLevel || p.certification_level || 'Professional Level'}>
                             {p.certificationLevel || p.certification_level || 'Professional Level'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-3 font-bold text-[#0A1D37] whitespace-nowrap font-mono">
+                        <td className="py-3 px-1.5 align-middle font-bold text-[#0A1D37] font-mono text-[11px] truncate">
                           {symbol}{(Number(p.amount) || 0).toLocaleString(cur === 'INR' ? 'en-IN' : 'en-US')}
                         </td>
-                        <td className="py-3.5 px-3 font-bold text-slate-600">{cur}</td>
-                        <td className="py-3.5 px-3 font-bold text-[#0A1D37] whitespace-nowrap">
+                        <td className="py-3 px-1.5 align-middle font-bold text-slate-600 text-[10.5px]">{cur}</td>
+                        <td className="py-3 px-1.5 align-middle font-bold text-[#0A1D37] text-[10px] truncate" title={methodLabel}>
                           {methodLabel}
                         </td>
-                        <td className="py-3.5 px-3 whitespace-nowrap text-slate-700 font-medium">
-                          {p.country || 'India'}
+                        <td className="py-3 px-1.5 align-middle text-slate-700 font-medium text-[10.5px]">
+                          <span className="inline-flex items-center gap-1 max-w-full">
+                            <CountryFlag country={p.country || 'India'} />
+                            <span className="truncate">{p.country || 'India'}</span>
+                          </span>
                         </td>
-                        <td className="py-3.5 px-3">
+                        <td className="py-3 px-1.5 align-middle">
                           {isSuccess ? (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center space-x-1">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center space-x-1">
+                              <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 flex-shrink-0" />
                               <span>Paid</span>
                             </span>
                           ) : isRefunded ? (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-orange-50 text-amber-700 border border-orange-200 inline-flex items-center space-x-1">
-                              <RotateCcw className="w-3 h-3" />
+                            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-orange-50 text-amber-700 border border-orange-200 inline-flex items-center space-x-1">
+                              <RotateCcw className="w-2.5 h-2.5 flex-shrink-0" />
                               <span>Refunded</span>
                             </span>
                           ) : isFailed ? (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center space-x-1">
-                              <XCircle className="w-3 h-3 text-rose-600" />
+                            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center space-x-1">
+                              <XCircle className="w-2.5 h-2.5 text-rose-600 flex-shrink-0" />
                               <span>{isUnpaid ? 'Unpaid' : 'Failed'}</span>
                             </span>
                           ) : (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center space-x-1">
-                              <Clock className="w-3 h-3 text-amber-600" />
+                            <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center space-x-1">
+                              <Clock className="w-2.5 h-2.5 text-amber-600 flex-shrink-0" />
                               <span>Pending</span>
                             </span>
                           )}
                         </td>
-                        <td className="py-3.5 px-3 text-slate-600 text-[11px] font-medium whitespace-nowrap">
+                        <td className="py-3 px-1.5 align-middle text-slate-600 text-[10px] font-medium whitespace-nowrap">
                           {p.paidAt || p.createdAt || p.created_at
                             ? new Date(p.paidAt || p.createdAt || p.created_at).toLocaleDateString('en-GB', {
                                 day: '2-digit',
                                 month: 'short',
                                 year: 'numeric',
                               })
-                            : 'â€”'}
+                            : '—'}
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center space-x-1">
+                        <td className="py-3 px-1.5 align-middle text-right">
+                          <div className="inline-flex items-center justify-end gap-0.5 flex-wrap">
                             <button
                               onClick={() => setViewingPayment(p)}
-                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#0A1D37] hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-[#0A1D37] hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
                               title="View Transaction Breakdown"
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
                             </button>
                             <button
                               onClick={() => handleOpenEdit(p)}
-                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer"
                               title="Edit Payment Record"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
+                              <Edit2 className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
                             </button>
                             <button
                               onClick={() => handleDeletePayment(p)}
-                              className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
                               title="Delete Payment Record"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
                             </button>
                             {isSuccess && (
                               <button
                                 onClick={() => handleRefund(p.paymentId || p.id)}
-                                className="w-7 h-7 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 inline-flex items-center justify-center transition-colors cursor-pointer"
                                 title="Process Razorpay Refund"
                               >
-                                <RotateCcw className="w-3.5 h-3.5" />
+                                <RotateCcw className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
                               </button>
                             )}
                           </div>
@@ -1181,7 +1345,7 @@ export const AdminFinance: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-gray-300 rounded-xl font-bold focus:outline-none focus:ring-1 focus:ring-[#F47716]"
                   >
-                    <option value="INR">INR (â‚¹)</option>
+                    <option value="INR">INR (₹)</option>
                     <option value="USD">USD ($)</option>
                   </select>
                 </div>
@@ -1310,7 +1474,7 @@ export const AdminFinance: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-gray-300 rounded-xl font-bold focus:outline-none focus:ring-1 focus:ring-[#F47716]"
                   >
-                    <option value="INR">INR (â‚¹)</option>
+                    <option value="INR">INR (₹)</option>
                     <option value="USD">USD ($)</option>
                   </select>
                 </div>
@@ -1407,7 +1571,7 @@ export const AdminFinance: React.FC = () => {
                 <div>
                   <span className="text-[10px] text-gray-400 font-bold uppercase block">Amount Paid</span>
                   <strong className="text-base font-black text-[#F47716] block">
-                    {(viewingPayment.currency || 'INR').toUpperCase() === 'INR' ? 'â‚¹' : '$'}{' '}
+                    {(viewingPayment.currency || 'INR').toUpperCase() === 'INR' ? '₹' : '$'}{' '}
                     {(viewingPayment.amount || 0).toLocaleString()} {viewingPayment.currency || 'INR'}
                   </strong>
                   <span className="text-emerald-700 font-bold text-[10px]">
@@ -1427,22 +1591,25 @@ export const AdminFinance: React.FC = () => {
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100">
                   <span className="text-gray-500 font-medium">Country / Jurisdiction:</span>
-                  <span className="font-semibold text-slate-700">{viewingPayment.country || 'India'}</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                    <CountryFlag country={viewingPayment.country || 'India'} />
+                    <span>{viewingPayment.country || 'India'}</span>
+                  </span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100 font-mono text-[11px]">
                   <span className="text-gray-500 font-medium font-sans">Razorpay Order ID:</span>
-                  <span className="text-slate-800 font-bold">{viewingPayment.razorpayOrderId || 'â€”'}</span>
+                  <span className="text-slate-800 font-bold">{viewingPayment.razorpayOrderId || '—'}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-gray-100 font-mono text-[11px]">
                   <span className="text-gray-500 font-medium font-sans">Razorpay Payment ID:</span>
-                  <span className="text-slate-800 font-bold">{viewingPayment.razorpayPaymentId || 'â€”'}</span>
+                  <span className="text-slate-800 font-bold">{viewingPayment.razorpayPaymentId || '—'}</span>
                 </div>
                 <div className="flex justify-between py-1">
                   <span className="text-gray-500 font-medium">Transaction Date:</span>
                   <span className="font-semibold text-slate-700">
                     {viewingPayment.paidAt || viewingPayment.createdAt
                       ? new Date(viewingPayment.paidAt || viewingPayment.createdAt).toLocaleString()
-                      : 'â€”'}
+                      : '—'}
                   </span>
                 </div>
               </div>

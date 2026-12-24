@@ -36,7 +36,7 @@ export const AdminSettings: React.FC = () => {
     ceoTitle: 'Chief Executive Officer (CEO)',
     ceoSignature: '',
     directorName: '',
-    directorTitle: 'Director â€“ Certification',
+    directorTitle: 'Director – Certification',
     directorSignature: '',
     boardName: 'AI International Certification & Qualification Board (AIICQB)',
     supportEmail: 'support@aiicqb.org',
@@ -133,7 +133,7 @@ export const AdminSettings: React.FC = () => {
           boardName: res.settings.boardName || '',
           supportEmail: res.settings.supportEmail || '',
           razorpayKeyId: res.settings.razorpayKeyId || '',
-          razorpayKeySecret: res.settings.razorpayKeySecret ? 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢' : '',
+          razorpayKeySecret: res.settings.razorpayKeySecret ? '••••••••••••••••' : '',
         });
       }
     } catch (e) {
@@ -367,7 +367,7 @@ export const AdminSettings: React.FC = () => {
                       type="text"
                       value={settingsForm.directorTitle}
                       onChange={(e) => setSettingsForm({ ...settingsForm, directorTitle: e.target.value })}
-                      placeholder="Director â€“ Certification"
+                      placeholder="Director – Certification"
                       className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
                       required
                     />
@@ -490,9 +490,9 @@ export const AdminSettings: React.FC = () => {
                         <td className="py-3 px-4 font-medium text-[#10264B]">{l.module || 'System'}</td>
                         <td className="py-3 px-4 text-gray-600">{l.details}</td>
                         <td className="py-3 px-4 text-gray-500">{l.userEmail || l.adminEmail || 'System'}</td>
-                        <td className="py-3 px-4 font-mono text-gray-400">{l.ipAddress || 'â€”'}</td>
+                        <td className="py-3 px-4 font-mono text-gray-400">{l.ipAddress || '—'}</td>
                         <td className="py-3 px-4 text-gray-400 text-right font-mono text-[11px]">
-                          {l.timestamp ? new Date(l.timestamp).toLocaleString() : 'â€”'}
+                          {l.timestamp ? new Date(l.timestamp).toLocaleString() : '—'}
                         </td>
                       </tr>
                     ))
@@ -524,7 +524,7 @@ export const AdminSettings: React.FC = () => {
                 </span>
               </div>
               <p className="text-gray-500 text-[11px]">
-                Enter your original Razorpay Key ID and Key Secret from your Razorpay Dashboard (Settings â†’ API Keys).
+                Enter your original Razorpay Key ID and Key Secret from your Razorpay Dashboard (Settings → API Keys).
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
+import { CountryFlag } from '../../components/CountryFlag';
 import {
   Users,
   Award,
@@ -125,14 +126,14 @@ export const AdminDashboard: React.FC = () => {
   const maxTrajectoryRevenue = Math.max(...trajectory.map((t) => t.revenue || 0), 1000);
 
   const formatRevenue = (amount: number) => {
-    if (!amount || amount === 0) return 'â‚¹0';
+    if (!amount || amount === 0) return '₹0';
     if (amount >= 10000000) {
-      return `â‚¹${(amount / 10000000).toFixed(2)} Cr`;
+      return `₹${(amount / 10000000).toFixed(2)} Cr`;
     }
     if (amount >= 100000) {
-      return `â‚¹${(amount / 100000).toFixed(2)}L`;
+      return `₹${(amount / 100000).toFixed(2)}L`;
     }
-    return `â‚¹${amount.toLocaleString('en-IN')}`;
+    return `₹${amount.toLocaleString('en-IN')}`;
   };
 
   const verificationUptime = stats?.verificationUptime || '100%';
@@ -480,42 +481,138 @@ export const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Row 4: Real International Country-Wise Registrations */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
-        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-          <div className="flex items-center space-x-2">
-            <Globe2 className="w-4 h-4 text-[#F47716]" />
-            <h3 className="font-bold text-sm text-[#10264B]">International Country-Wise Registrations</h3>
+      {/* Row 4: Real International Country-Wise Registrations (Graphical View) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+          <div className="flex items-center space-x-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#FFF3E6] border border-[#FDE2C4] flex items-center justify-center text-[#F47716]">
+              <Globe2 className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-sm text-[#0A1F3D]">International Country-Wise Registrations</h3>
+              <p className="text-[11px] text-slate-400 font-medium">Real-time candidate distribution across active jurisdictions</p>
+            </div>
           </div>
-          <span className="text-xs text-gray-400">
+          <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#EAF4FF] border border-[#C7E0FF] text-[#0A1F3D] text-xs font-bold">
             {countryRegistrations.length} Active Jurisdictions
           </span>
         </div>
 
         {countryRegistrations.length === 0 ? (
-          <div className="py-8 text-center text-xs text-gray-400">
-            No country registration records found.
+          <div className="py-10 flex flex-col items-center justify-center text-xs text-slate-400 gap-2">
+            <Globe2 className="w-8 h-8 text-slate-300" />
+            <span>No country registration records found.</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-            {countryRegistrations.map((c) => (
-              <div
-                key={c.country}
-                className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-              >
-                <div className="flex items-center space-x-2.5">
-                  <span className="text-base">{c.flag}</span>
-                  <span className="font-bold text-gray-800">{c.country}</span>
+          (() => {
+            const palette = ['#2563EB', '#F47716', '#16A34A', '#9333EA', '#0EA5E9', '#64748B'];
+            const totalCountryRegistrations = countryRegistrations.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
+            const circ = 2 * Math.PI * 38;
+            let offset = 0;
+
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                {/* Left: Country Share Donut Graph */}
+                <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col items-center justify-center gap-4 p-4 rounded-2xl bg-gradient-to-br from-[#F8FAFC] to-[#EEF4FF]/60 border border-slate-200/80">
+                  <div className="relative w-36 h-36 flex-shrink-0">
+                    <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                      <circle cx="50" cy="50" r="38" fill="none" stroke="#E2E8F0" strokeWidth="14" />
+                      {countryRegistrations.map((c, idx) => {
+                        const pctVal = totalCountryRegistrations > 0
+                          ? ((Number(c.count) || 0) / totalCountryRegistrations) * 100
+                          : Number(c.percent) || 0;
+                        const seg = (pctVal / 100) * circ;
+                        const color = palette[idx % palette.length];
+                        const el = (
+                          <circle
+                            key={c.country}
+                            cx="50"
+                            cy="50"
+                            r="38"
+                            fill="none"
+                            stroke={color}
+                            strokeWidth="14"
+                            strokeDasharray={`${seg} ${Math.max(0, circ - seg)}`}
+                            strokeDashoffset={-offset}
+                            strokeLinecap="butt"
+                          />
+                        );
+                        offset += seg;
+                        return el;
+                      })}
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                      <span className="text-xl font-black text-[#0A1F3D] font-mono leading-tight">
+                        {totalCountryRegistrations.toLocaleString('en-IN')}
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Total</span>
+                    </div>
+                  </div>
+
+                  {/* Donut Color Legend */}
+                  <div className="w-full space-y-1.5 text-xs">
+                    {countryRegistrations.slice(0, 6).map((c, idx) => (
+                      <div key={c.country} className="flex items-center justify-between gap-2 px-1">
+                        <span className="flex items-center gap-2 min-w-0 font-bold text-[#0A1F3D]">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                            style={{ backgroundColor: palette[idx % palette.length] }}
+                          />
+                          <CountryFlag country={c.country} />
+                          <span className="truncate">{c.country}</span>
+                        </span>
+                        <span className="font-mono font-bold text-slate-700 whitespace-nowrap">
+                          {c.count.toLocaleString('en-IN')} ({c.percent}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="text-right">
-                  <span className="font-mono font-black text-[#10264B] block">
-                    {c.count.toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[10px] text-gray-400 font-semibold">{c.percent}% of total</span>
+
+                {/* Right: Horizontal Bar Graph by Country */}
+                <div className="lg:col-span-8 space-y-3.5">
+                  {countryRegistrations.map((c, idx) => {
+                    const color = palette[idx % palette.length];
+                    const barWidth = Math.max(c.count > 0 ? 4 : 0, Math.min(100, Number(c.percent) || 0));
+                    return (
+                      <div key={c.country} className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2 hover:border-slate-300 transition-colors">
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center space-x-2.5 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                              style={{ backgroundColor: color }}
+                            />
+                            <CountryFlag country={c.country} />
+                            <span className="font-extrabold text-[#0A1F3D] truncate">{c.country}</span>
+                          </div>
+                          <div className="flex items-center gap-2.5 flex-shrink-0">
+                            <span className="font-mono font-black text-sm text-[#0A1F3D]">
+                              {c.count.toLocaleString('en-IN')}
+                            </span>
+                            <span
+                              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold text-white shadow-sm"
+                              style={{ backgroundColor: color }}
+                            >
+                              {c.percent}% of total
+                            </span>
+                          </div>
+                        </div>
+                        <div className="w-full h-3 bg-slate-200/80 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{
+                              width: `${barWidth}%`,
+                              background: `linear-gradient(90deg, ${color}, #F47716)`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            ))}
-          </div>
+            );
+          })()
         )}
       </div>
     </div>

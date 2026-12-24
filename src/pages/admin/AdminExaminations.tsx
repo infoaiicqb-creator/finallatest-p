@@ -429,7 +429,7 @@ export const AdminExaminations: React.FC = () => {
       });
 
       if (res.success) {
-        showToast(`âœ“ Successfully imported ${res.importedCount || jsonValidation.count} questions for [${jsonTargetLevel}] into Question Bank!`);
+        showToast(`✓ Successfully imported ${res.importedCount || jsonValidation.count} questions for [${jsonTargetLevel}] into Question Bank!`);
         setShowJsonModal(false);
         await loadAllData();
       } else {
@@ -1726,7 +1726,7 @@ export const AdminExaminations: React.FC = () => {
                         ) : (
                           <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                            <span>0 Alerts â€¢ Clean Stream</span>
+                            <span>0 Alerts • Clean Stream</span>
                           </span>
                         )}
                       </td>
@@ -1798,7 +1798,7 @@ export const AdminExaminations: React.FC = () => {
             </div>
             <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Passed (Score â‰¥ 70%)</p>
+                <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Passed (Score ≥ 70%)</p>
                 <h3 className="text-2xl font-black text-emerald-600 mt-1">
                   {resultsList.filter((r) => r.passed || r.percentage >= 70).length}
                 </h3>
@@ -1908,7 +1908,7 @@ export const AdminExaminations: React.FC = () => {
                           {isPass ? (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                              <span>PASSED (â‰¥ 70%)</span>
+                              <span>PASSED (≥ 70%)</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
@@ -1922,7 +1922,7 @@ export const AdminExaminations: React.FC = () => {
                           {isPass ? (
                             <span className="font-mono font-bold text-[#F47716]">{r.certificateNo || 'Pending Issuance'}</span>
                           ) : (
-                            <span className="text-red-700 font-semibold text-[11px]">Exam Failed â€¢ Re-Enroll Payment Required</span>
+                            <span className="text-red-700 font-semibold text-[11px]">Exam Failed • Re-Enroll Payment Required</span>
                           )}
                         </td>
 
@@ -1993,7 +1993,7 @@ export const AdminExaminations: React.FC = () => {
               <div>
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Registration Volume</p>
                 <h3 className="text-xl sm:text-2xl font-black text-purple-700 mt-1 font-mono">
-                  â‚¹{registrationsList.reduce((acc, r) => acc + (Number(r.examFee) || 0), 0).toLocaleString('en-IN')}
+                  ₹{registrationsList.reduce((acc, r) => acc + (Number(r.examFee) || 0), 0).toLocaleString('en-IN')}
                 </h3>
               </div>
               <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center font-bold">
@@ -2142,7 +2142,7 @@ export const AdminExaminations: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-[#10264B]">
-                            <span>â‚¹{Number(lvl.examFee).toLocaleString('en-IN')}</span>
+                            <span>₹{Number(lvl.examFee).toLocaleString('en-IN')}</span>
                             {lvl.examFeeUSD && <span className="text-gray-400 text-[10px] block font-normal">${lvl.examFeeUSD} USD</span>}
                           </td>
                           <td className="py-3 px-4 text-gray-700 font-semibold">
@@ -2183,7 +2183,7 @@ export const AdminExaminations: React.FC = () => {
                                   : 'bg-gray-100 text-gray-500 border-gray-300 hover:bg-gray-200'
                               }`}
                             >
-                              {(lvl.levelStatus || 'Active') === 'Active' ? 'â— Active' : 'â—‹ Inactive'}
+                              {(lvl.levelStatus || 'Active') === 'Active' ? '● Active' : '○ Inactive'}
                             </button>
                           </td>
                           <td className="py-3 px-4 text-right">
@@ -2364,7 +2364,7 @@ export const AdminExaminations: React.FC = () => {
                 {jsonValidation.isValid ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-green-600 flex-shrink-0" />
-                    <span>âœ“ Valid JSON Syntax: Found <strong>{jsonValidation.count}</strong> questions ready to import into {jsonTargetCert} [<strong>{jsonTargetLevel}</strong>]</span>
+                    <span>✓ Valid JSON Syntax: Found <strong>{jsonValidation.count}</strong> questions ready to import into {jsonTargetCert} [<strong>{jsonTargetLevel}</strong>]</span>
                   </>
                 ) : (
                   <>
@@ -2472,7 +2472,7 @@ export const AdminExaminations: React.FC = () => {
                     value={examForm.scheduledTime}
                     onChange={(e) => setExamForm({ ...examForm, scheduledTime: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none"
-                    placeholder="10:00 AM â€“ 11:30 AM (IST)"
+                    placeholder="10:00 AM – 11:30 AM (IST)"
                   />
                 </div>
               </div>
@@ -2643,7 +2643,7 @@ export const AdminExaminations: React.FC = () => {
                     />
                     {questionForm.correctAnswer === opt.idx && (
                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 whitespace-nowrap">
-                        âœ“ Correct
+                        ✓ Correct
                       </span>
                     )}
                   </div>
@@ -2753,7 +2753,7 @@ export const AdminExaminations: React.FC = () => {
             <div className="space-y-3">
               <div className="bg-slate-50 p-3 rounded-xl border border-gray-200 space-y-1">
                 <p className="font-bold text-sm text-[#10264B]">{selectedResult.candidateName}</p>
-                <p className="text-gray-500 font-mono text-[11px]">{selectedResult.candidateId} â€¢ {selectedResult.candidateEmail || 'Candidate'}</p>
+                <p className="text-gray-500 font-mono text-[11px]">{selectedResult.candidateId} • {selectedResult.candidateEmail || 'Candidate'}</p>
                 <p className="text-gray-700 font-medium text-xs mt-1">{selectedResult.certificationName}</p>
               </div>
 
@@ -2816,7 +2816,7 @@ export const AdminExaminations: React.FC = () => {
                 <div>
                   <h3 className="text-base font-black text-[#10264B]">AIICQB Proctoring Audit & Biometric Evidence Vault</h3>
                   <p className="text-xs text-gray-500">
-                    Candidate: <strong className="text-slate-800">{selectedAuditSession.candidateName}</strong> ({selectedAuditSession.candidateId}) â€¢ {selectedAuditSession.certificationName}
+                    Candidate: <strong className="text-slate-800">{selectedAuditSession.candidateName}</strong> ({selectedAuditSession.candidateId}) • {selectedAuditSession.certificationName}
                   </p>
                 </div>
               </div>
@@ -2876,7 +2876,7 @@ export const AdminExaminations: React.FC = () => {
                     No ID Document Uploaded
                   </div>
                 )}
-                <p className="text-[10px] text-slate-500 text-center font-mono">Restricted Access â€¢ Encrypted Gov ID Vault</p>
+                <p className="text-[10px] text-slate-500 text-center font-mono">Restricted Access • Encrypted Gov ID Vault</p>
               </div>
             </div>
 
@@ -3085,7 +3085,7 @@ export const AdminExaminations: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Exam Fee (INR â‚¹) *</label>
+                  <label className="block font-semibold text-gray-700 mb-1">Exam Fee (INR ₹) *</label>
                   <input
                     type="number"
                     min="0"
@@ -3418,7 +3418,7 @@ export const AdminExaminations: React.FC = () => {
                               </span>
                             </td>
                             <td className="py-2.5 px-3 font-mono font-bold text-[#10264B]">
-                              â‚¹{Number(r.examFee || 0).toLocaleString('en-IN')}
+                              ₹{Number(r.examFee || 0).toLocaleString('en-IN')}
                             </td>
                             <td className="py-2.5 px-3">
                               <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">

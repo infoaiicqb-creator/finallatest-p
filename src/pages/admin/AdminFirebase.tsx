@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { firebaseConfig } from '../../config/firebase';
 import {
@@ -298,7 +298,7 @@ export const AdminFirebase: React.FC = () => {
               {status?.isConnected ? 'Cloud Firestore' : 'Local Hybrid (JSON)'}
             </span>
             <span className="text-[11px] font-semibold text-emerald-600">
-              {status?.isConnected ? 'â— Synchronizing in Real-Time' : 'â— Auto-Cached Offline'}
+              {status?.isConnected ? '● Synchronizing in Real-Time' : '● Auto-Cached Offline'}
             </span>
           </div>
         </div>
@@ -662,7 +662,7 @@ const firebaseConfig = {
                 </a>
               </div>
               <p className="text-slate-600 leading-relaxed text-[11px]">
-                1. Open your Firebase project &gt; Click <strong>Project Settings âš™ï¸</strong> &gt; Select <strong>Service accounts</strong> tab.<br />
+                1. Open your Firebase project &gt; Click <strong>Project Settings ⚙️</strong> &gt; Select <strong>Service accounts</strong> tab.<br />
                 2. Click <strong>Generate new private key</strong> &gt; Open the downloaded <code className="bg-white px-1.5 py-0.5 rounded border">.json</code> file.<br />
                 3. Paste the complete JSON contents below and click <strong>Activate Service Account</strong>.
               </p>
@@ -694,7 +694,7 @@ const firebaseConfig = {
 
               {configSuccess && (
                 <span className="text-xs text-emerald-700 font-bold bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
-                  âœ“ {configSuccess}
+                  ✓ {configSuccess}
                 </span>
               )}
             </div>
@@ -756,7 +756,7 @@ const firebaseConfig = {
 
               {configSuccess && (
                 <span className="text-xs text-emerald-700 font-bold bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
-                  âœ“ {configSuccess}
+                  ✓ {configSuccess}
                 </span>
               )}
             </div>

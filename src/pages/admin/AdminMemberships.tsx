@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import {
@@ -311,7 +311,7 @@ export const AdminMemberships: React.FC = () => {
           {/* Permission Badge */}
           <span className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Full CRUD Authorized âœ“</span>
+            <span>Full CRUD Authorized ✓</span>
           </span>
 
           <button

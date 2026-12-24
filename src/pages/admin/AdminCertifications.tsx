@@ -988,7 +988,7 @@ export const AdminCertifications: React.FC = () => {
                                 const usd = Number(lvl.examFeeUSD ?? (inr / 85));
                                 return (
                                   <div key={lIdx}>
-                                    â‚¹{inr.toLocaleString('en-IN')} / ${usd.toFixed(2).replace(/\.00$/, '')}
+                                    ₹{inr.toLocaleString('en-IN')} / ${usd.toFixed(2).replace(/\.00$/, '')}
                                   </div>
                                 );
                               })}
@@ -1022,7 +1022,7 @@ export const AdminCertifications: React.FC = () => {
                                   month: 'short',
                                   year: 'numeric',
                                 })
-                              : 'â€”'}
+                              : '—'}
                           </td>
 
                           {/* ACTIONS */}
@@ -1092,7 +1092,7 @@ export const AdminCertifications: React.FC = () => {
                     <Award className="w-4 h-4 text-white" />
                   </div>
                   <span className="font-black text-xl tracking-tight text-[#10264B]">
-                    AIICQB<sup className="text-[10px]">Â®</sup>
+                    AIICQB<sup className="text-[10px]">®</sup>
                   </span>
                   <span className="text-gray-300">|</span>
                   <span className="text-[10.5px] font-bold text-[#10264B] leading-tight">
@@ -1207,9 +1207,9 @@ export const AdminCertifications: React.FC = () => {
                       className={`w-full p-2.5 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47716] font-bold text-xs cursor-pointer ${status === 'Active' ? 'text-green-700' : 'text-gray-700'
                         }`}
                     >
-                      <option value="Active">â— Active (Published)</option>
-                      <option value="Inactive">â— Inactive</option>
-                      <option value="Draft">â— Draft</option>
+                      <option value="Active">● Active (Published)</option>
+                      <option value="Inactive">● Inactive</option>
+                      <option value="Draft">● Draft</option>
                     </select>
                   </div>
                 </div>
@@ -1312,7 +1312,7 @@ export const AdminCertifications: React.FC = () => {
                           {/* Exam Fee (INR) */}
                           <td className="py-2.5 px-3">
                             <div className="relative">
-                              <span className="absolute left-2.5 top-2 font-bold text-gray-500">â‚¹</span>
+                              <span className="absolute left-2.5 top-2 font-bold text-gray-500">₹</span>
                               <input
                                 type="number"
                                 required
