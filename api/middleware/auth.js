@@ -220,34 +220,9 @@ export async function authenticate(req, res, next) {
     const cacheKeyUid = uidForLookup ? String(uidForLookup) : emailLowerForLookup;
     const cachedAuthState = cacheKeyUid ? authUserStateCache.get(cacheKeyUid) : null;
     const useCachedFs = Boolean(cachedAuthState && cachedAuthState.expiresAt > Date.now());
-
-    // Fast path: check in-memory deletedAccounts without scanning full Firestore collection on every request
-    let deletedRecord = db.findOne(
-      'deletedAccounts',
-      d => d && ((uidForLookup && (d.uid === uidForLookup || d.id === uidForLookup)) || (emailLowerForLookup && d.email === emailLowerForLookup && d.uid === uidForLookup))
-    );
     const fsDb = getFirestore();
-    if (!deletedRecord && !useCachedFs && fsDb && uidForLookup && process.env.VERCEL) {
-      try {
-        const delSnap = await Promise.race([
-          fsDb.collection('deletedAccounts').doc(String(uidForLookup)).get(),
-          new Promise((resolve) => setTimeout(() => resolve(null), 400)),
-        ]);
-        if (delSnap && delSnap.exists) {
-          deletedRecord = { id: delSnap.id, ...delSnap.data() };
-          db.hydrateDoc('deletedAccounts', deletedRecord.id, deletedRecord);
-        }
-      } catch (_) {}
-    }
-    if (deletedRecord) {
-      return res.status(403).json({
-        success: false,
-        code: 'ACCOUNT_DEACTIVATED',
-        message: 'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.',
-      });
-    }
 
-    // Refresh user role, status & candidateId from local db or cached Firestore lookup
+    // Refresh user role, status & candidateId directly from Firestore `users` collection
     let userDoc = await resolveUserFromDbOrFirestore(decoded);
     if (fsDb && !useCachedFs && (uidForLookup || userDoc?.uid)) {
       try {

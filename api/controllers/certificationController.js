@@ -1370,12 +1370,12 @@ export async function deleteCertification(req, res) {
   try {
     await db.hydrateCollections(['certifications', 'examLevels', 'syllabi'], { force: true });
     const { id } = req.params;
-    const cert = db.findOne('certifications', c => c.id === id || c.code === id || (c.code && id && c.code.toLowerCase() === id.toLowerCase()));
+    const cert = db.findOne('certifications', c => c._firestoreDocId === id || c.id === id || c.code === id || (c.code && id && c.code.toLowerCase() === id.toLowerCase()));
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certification not found' });
     }
 
-    db.deleteDoc('certifications', cert.id);
+    db.deleteDoc('certifications', cert._firestoreDocId || cert.id);
     const linkedExamLevels = db.find('examLevels', el => el.certificationId === cert.id || el.certificationCode === cert.code);
     linkedExamLevels.forEach(el => db.deleteDoc('examLevels', el.id));
     const syllabi = db.find('syllabi', s => s.certificationId === cert.id || s.certificationCode === cert.code);

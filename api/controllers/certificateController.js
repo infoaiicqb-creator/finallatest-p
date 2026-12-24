@@ -802,7 +802,7 @@ export async function updateCertificateAdmin(req, res) {
   try {
     await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
-    const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
+    const cert = db.findOne('certificates', c => c._firestoreDocId === id || c.id === id || c.certificateNo === id);
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certificate not found' });
     }
@@ -848,12 +848,12 @@ export async function deleteCertificateAdmin(req, res) {
   try {
     await db.hydrateCollection('certificates', { force: true });
     const { id } = req.params;
-    const cert = db.findOne('certificates', c => c.id === id || c.certificateNo === id);
+    const cert = db.findOne('certificates', c => c._firestoreDocId === id || c.id === id || c.certificateNo === id);
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certificate not found' });
     }
 
-    db.deleteDoc('certificates', cert.id);
+    db.deleteDoc('certificates', cert._firestoreDocId || cert.id);
     db.invalidateCache('certificates');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_CERTIFICATE', 'Certificate Management', `Deleted certificate: ${cert.certificateNo}`);
@@ -962,6 +962,7 @@ export async function regenerateQrAdmin(req, res) {
 
 export async function downloadCertificatePdf(req, res) {
   try {
+    await db.hydrateCollections(['certificates', 'results'], { force: true });
     const { certificateNo } = req.params;
     const cleanNo = decodeURIComponent(certificateNo).trim();
     const cert = db.findOne(

@@ -266,7 +266,14 @@ export async function deleteDocFromFirestore(collectionName, docId) {
   const dbInstance = getFirestore();
   if (!dbInstance || !connectionStatus.isConnected) return false;
   try {
-    await dbInstance.collection(collectionName).doc(String(docId)).delete();
+    const docRef = dbInstance.collection(collectionName).doc(String(docId));
+    await docRef.delete();
+    const verifySnap = await docRef.get();
+    if (verifySnap.exists) {
+      console.error(`[Firebase] Verification failed: ${collectionName}/${docId} still exists after delete.`);
+      return false;
+    }
+    connectionStatus.lastSyncAt = new Date().toISOString();
     return true;
   } catch (err) {
     console.error(`[Firebase] Error deleting ${collectionName}/${docId} from Firestore:`, err.message);

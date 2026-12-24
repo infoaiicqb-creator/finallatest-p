@@ -2737,7 +2737,7 @@ export async function updateExamAdmin(req, res) {
     if (updates.passingCriteria !== undefined) updates.passingCriteria = Number(updates.passingCriteria) || DEFAULT_PASSING_PERCENTAGE;
     if (updates.candidatesCount !== undefined && updates.candidatesCount !== '') updates.candidatesCount = Number(updates.candidatesCount) || 0;
 
-    const updated = db.updateDoc('exams', exam.id || exam._id || exam.examCode, updates);
+    const updated = db.updateDoc('exams', exam._firestoreDocId || exam.id || exam._id || exam.examCode, updates);
     await db.assertFirestoreSynced();
     logAudit(req, 'UPDATE_EXAM', 'Examination Management', `Updated exam: ${updated?.examCode || exam.examCode}`);
 
@@ -2751,12 +2751,12 @@ export async function deleteExamAdmin(req, res) {
   try {
     await db.hydrateCollection('exams', { force: true });
     const { id } = req.params;
-    const exam = db.findOne('exams', e => e.id === id || e._id === id || e.examCode === id);
+    const exam = db.findOne('exams', e => e._firestoreDocId === id || e.id === id || e._id === id || e.examCode === id);
     if (!exam) {
       return res.status(404).json({ success: false, message: 'Exam not found' });
     }
 
-    db.deleteDoc('exams', exam.id || exam._id || exam.examCode);
+    db.deleteDoc('exams', exam._firestoreDocId || exam.id || exam._id || exam.examCode);
     db.invalidateCache('exams');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_EXAM', 'Examination Management', `Deleted exam: ${exam.examCode}`);
@@ -3072,12 +3072,12 @@ export async function deleteQuestionAdmin(req, res) {
   try {
     await db.hydrateCollection('questions', { force: true });
     const { id } = req.params;
-    const q = db.findOne('questions', item => item.id === id);
+    const q = db.findOne('questions', item => item._firestoreDocId === id || item.id === id);
     if (!q) {
       return res.status(404).json({ success: false, message: 'Question not found' });
     }
 
-    db.deleteDoc('questions', q.id);
+    db.deleteDoc('questions', q._firestoreDocId || q.id);
     db.invalidateCache('questions');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_QUESTION', 'Examination Management', `Deleted question ${q.id}`);
@@ -3707,12 +3707,12 @@ export async function deleteExamLevel(req, res) {
   try {
     await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
     const { id } = req.params;
-    const existing = db.findOne('examLevels', l => l.id === id) || db.findOne('examLevels', l => l.levelId === id);
+    const existing = db.findOne('examLevels', l => l._firestoreDocId === id || l.id === id || l.levelId === id);
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Exam level configuration not found' });
     }
 
-    db.deleteDoc('examLevels', existing.id);
+    db.deleteDoc('examLevels', existing._firestoreDocId || existing.id);
     const parentCert = db.findOne('certifications', c => c.id === existing.certificationId || c.code === existing.certificationCode);
     if (parentCert && Array.isArray(parentCert.levels)) {
       db.updateDoc('certifications', parentCert.id, {

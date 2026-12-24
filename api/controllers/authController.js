@@ -143,7 +143,7 @@ export async function register(req, res) {
       });
     }
 
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true });
+    await db.hydrateCollections(['users', 'candidates'], { force: true });
     const existingUser = db.findOne('users', u => u.email?.toLowerCase() === cleanEmail);
 
     if (existingUser && !isAccountDisabledOrDeleted(existingUser)) {
@@ -322,7 +322,7 @@ export async function login(req, res) {
     const cleanInput = email.trim().toLowerCase();
     const cleanDigits = cleanInput.replace(/\D/g, '');
 
-    await db.hydrateCollections(['users', 'deletedAccounts']);
+    await db.hydrateCollections(['users']);
 
     // Allow login by email or phone number (check Firestore if missing on cold Vercel container)
     let user = db.findOne('users', u => {
@@ -507,11 +507,7 @@ export async function syncFirebaseSession(req, res) {
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
 
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
-    const deletedRecord = db.findOne('deletedAccounts', d => d && uid && (d.uid === uid || d.id === uid));
-    if (deletedRecord) {
-      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
-    }
+    await db.hydrateCollections(['users', 'candidates']);
 
     let user = db.findOne(
       'users',
@@ -879,10 +875,7 @@ export async function getMe(req, res) {
       }
     }
 
-    // Never resurrect deleted users
-    await db.hydrateCollections(['deletedAccounts']);
-    const isDeleted = db.findOne('deletedAccounts', d => d && uid && (d.uid === uid || d.id === uid));
-    if (isDeleted || isAccountDisabledOrDeleted(user)) {
+    if (isAccountDisabledOrDeleted(user)) {
       return res.status(403).json({
         success: false,
         code: 'ACCOUNT_DEACTIVATED',
@@ -1101,11 +1094,7 @@ export async function googleLogin(req, res) {
     const cleanEmail = email.trim().toLowerCase();
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
-    const deletedRecord = firebaseUid ? db.findOne('deletedAccounts', d => d && (d.uid === firebaseUid || d.id === firebaseUid)) : null;
-    if (deletedRecord) {
-      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
-    }
+    await db.hydrateCollections(['users', 'candidates']);
     let user = db.findOne('users', u => (firebaseUid && (u.uid === firebaseUid || u.id === firebaseUid)) || u.email?.toLowerCase() === cleanEmail);
     if (user && isAccountDisabledOrDeleted(user)) {
       if (String(user.status || '').toLowerCase() === 'deleted') {

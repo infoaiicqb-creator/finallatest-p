@@ -2436,12 +2436,12 @@ export async function deletePaymentAdmin(req, res) {
   try {
     await db.hydrateCollection('payments', { force: true });
     const { id } = req.params;
-    const payment = db.findOne('payments', p => p.id === id || p.paymentId === id || p.razorpayOrderId === id || p.razorpayPaymentId === id);
+    const payment = db.findOne('payments', p => p._firestoreDocId === id || p.id === id || p.paymentId === id || p.razorpayOrderId === id || p.razorpayPaymentId === id);
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment record not found' });
     }
 
-    db.deleteDoc('payments', payment.id);
+    db.deleteDoc('payments', payment._firestoreDocId || payment.id);
     db.invalidateCache('payments');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_PAYMENT', 'Finance & Payments', `Deleted/Voided payment: ${payment.paymentId || payment.id}`);

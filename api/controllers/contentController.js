@@ -12,7 +12,6 @@ const getGeneralSettings = () => {
 export async function getSiteConfig(_req, res) {
   try {
     await db.hydrateCollections([
-      'deletedAccounts',
       'systemSettings',
       'certifications',
       'candidates',
@@ -27,12 +26,10 @@ export async function getSiteConfig(_req, res) {
     const rateSetting = db.findOne('systemSettings', s => s.id === 'exchangeRate' || s.key === 'exchangeRate');
     const exchangeRate = Number(settings.exchangeRate || rateSetting?.value || 0) || null;
 
-    const deletedAccounts = db.getCollection('deletedAccounts') || [];
-    const deletedUids = new Set(deletedAccounts.map(d => String(d?.uid || d?.id || '')).filter(Boolean));
     const certs = db.find('certifications', c => !c.isDeleted && (!c.status || c.status === 'Active'));
     const domains = db.getCollection('certification_domains');
     const candidates = (db.getCollection('candidates') || []).filter(
-      c => c && !deletedUids.has(String(c.uid || c.id || '')) && String(c.status || '').toLowerCase() !== 'deleted'
+      c => c && String(c.status || '').toLowerCase() !== 'deleted' && String(c.accountStatus || '').toLowerCase() !== 'deleted'
     );
     const certificates = db.getCollection('certificates');
     const attempts = db.getCollection('examAttempts');

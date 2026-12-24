@@ -1,7 +1,4 @@
-import fs from 'fs';
-import path from 'path';
 import { EventEmitter } from 'events';
-import { fileURLToPath } from 'url';
 import {
   getFirebaseStatus,
   getFirestore,
@@ -12,27 +9,8 @@ import {
   incrementCounterInFirestore,
 } from './firebase.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '../data');
-
-let effectiveDataDir = process.env.VERCEL ? path.resolve('/tmp/aicqb-data') : DATA_DIR;
-try {
-  if (!fs.existsSync(effectiveDataDir)) {
-    fs.mkdirSync(effectiveDataDir, { recursive: true });
-  }
-} catch (e) {
-  effectiveDataDir = path.resolve('/tmp/aicqb-data');
-  try {
-    if (!fs.existsSync(effectiveDataDir)) {
-      fs.mkdirSync(effectiveDataDir, { recursive: true });
-    }
-  } catch (_) {}
-}
-
-// In-memory cache + file sync with mtime validation + Firestore hydration timestamps
+// Pure Firestore-backed ephemeral in-memory cache (NO runtime JSON file reads/writes)
 const cache = {};
-const cacheMtime = {};
 const firestoreHydratedAt = {};
 const inFlightHydrations = new Map();
 const pendingLocalMutations = {};
@@ -168,53 +146,14 @@ function trackLocalMutation(name, id, op, doc = null) {
   firestoreHydratedAt[name] = Date.now();
 }
 
-function isTombstonedAccount(doc, deletedList) {
-  if (!doc || !Array.isArray(deletedList) || deletedList.length === 0) return false;
-  const docUid = String(doc.uid || '');
-  const docId = String(doc.id || '');
-  const docFsId = String(doc._firestoreDocId || '');
-  const docCandId = String(doc.candidateId || '');
-  const docEmail = String(doc.email || '').trim().toLowerCase();
-  const docCreatedMs = doc.createdAt ? new Date(doc.createdAt).getTime() : 0;
-
-  return deletedList.some((d) => {
-    if (!d) return false;
-    const tUid = String(d.uid || '');
-    const tId = String(d.id || '');
-    const tFsId = String(d._firestoreDocId || '');
-    if (docUid && (docUid === tUid || docUid === tId)) return true;
-    if (docId && (docId === tUid || docId === tId || (tFsId && docId === tFsId))) return true;
-    if (docFsId && (docFsId === tUid || docFsId === tId || (tFsId && docFsId === tFsId))) return true;
-
-    const delMs = d.deletedAt ? new Date(d.deletedAt).getTime() : 0;
-    const createdBeforeDelete = !docCreatedMs || !delMs || docCreatedMs <= delMs + 5000;
-    const tEmail = String(d.email || '').trim().toLowerCase();
-    if (docEmail && tEmail && docEmail === tEmail && createdBeforeDelete) return true;
-    const tCandId = String(d.candidateId || '');
-    if (docCandId && tCandId && docCandId === tCandId && !docUid && createdBeforeDelete) return true;
-    return false;
-  });
-}
-
 function mergeHydratedWithLocalMutations(name, remoteDocs) {
-  const deletedList =
-    name === 'users' || name === 'candidates'
-      ? (firestoreHydratedAt.deletedAccounts ? loadCollection('deletedAccounts') : [])
-      : [];
-
   const byId = new Map();
   for (const r of remoteDocs) {
     if (!r || !r.id) continue;
-    if (name === 'candidates' && isTombstonedAccount(r, deletedList)) {
-      continue;
-    }
-    if (name === 'candidates' && (String(r.status || '').toLowerCase() === 'deleted' || String(r.accountStatus || '').toLowerCase() === 'deleted')) {
-      continue;
-    }
     byId.set(String(r._firestoreDocId || r.id), r);
   }
 
-  // Firestore remoteDocs is the single source of truth; never let stale local JSON files override Firestore.
+  // Firestore remoteDocs is the single source of truth.
   // Only re-apply verified in-flight local mutations for read-your-own-writes continuity within their short TTL.
   const mutMap = pendingLocalMutations[name];
   if (mutMap && mutMap.size > 0) {
@@ -238,7 +177,6 @@ function mergeHydratedWithLocalMutations(name, remoteDocs) {
 export const ALL_DB_COLLECTIONS = [
   'users',
   'candidates',
-  'deletedAccounts',
   'certifications',
   'certification_domains',
   'certification_levels',
@@ -281,62 +219,15 @@ export const ALL_DB_COLLECTIONS = [
   'otpChallenges',
 ];
 
-function getFilePath(collectionName) {
-  const localPath = path.join(effectiveDataDir, `${collectionName}.json`);
-  if (!fs.existsSync(localPath)) {
-    const bundledPath = path.join(DATA_DIR, `${collectionName}.json`);
-    if (fs.existsSync(bundledPath)) {
-      try {
-        const content = fs.readFileSync(bundledPath, 'utf-8');
-        try { fs.writeFileSync(localPath, content, 'utf-8'); } catch (_) {}
-        return localPath;
-      } catch (_) {
-        return bundledPath;
-      }
-    }
-  }
-  return localPath;
-}
-
 function loadCollection(collectionName) {
-  const filePath = getFilePath(collectionName);
-  try {
-    if (fs.existsSync(filePath)) {
-      const stats = fs.statSync(filePath);
-      if (cache[collectionName] && cacheMtime[collectionName] === stats.mtimeMs) {
-        return cache[collectionName];
-      }
-      const content = fs.readFileSync(filePath, 'utf-8');
-      cache[collectionName] = JSON.parse(content || '[]');
-      cacheMtime[collectionName] = stats.mtimeMs;
-      return cache[collectionName];
-    }
-  } catch (err) {
-    if (cache[collectionName]) return cache[collectionName];
+  if (!Array.isArray(cache[collectionName])) {
     cache[collectionName] = [];
-  }
-  if (!cache[collectionName]) {
-    cache[collectionName] = [];
-    saveCollection(collectionName, []);
   }
   return cache[collectionName];
 }
 
 function saveCollection(collectionName, data) {
-  cache[collectionName] = data;
-  const filePath = getFilePath(collectionName);
-  try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
-    try {
-      const stats = fs.statSync(filePath);
-      cacheMtime[collectionName] = stats.mtimeMs;
-    } catch (_) {}
-  } catch (err) {
-    try {
-      const tmpPath = path.join('/tmp', `${collectionName}.json`);
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-    } catch (_) {}
-  }
+  cache[collectionName] = Array.isArray(data) ? data : [];
 }
 
 export const db = {
@@ -571,23 +462,31 @@ export const db = {
   },
 
   async assertFirestoreSynced(opts = {}) {
-    const res = await this.flushFirestoreWrites(opts);
     const fbStatus = getFirebaseStatus();
-    if (fbStatus.isConnected && process.env.NODE_ENV !== 'test' && res.failed > 0) {
-      throw new Error('Firebase Firestore synchronization failed. Please check connectivity and try again.');
+    if (!fbStatus.isConnected && process.env.NODE_ENV !== 'test') {
+      const err = new Error('Firebase Firestore is unavailable. Database write aborted without JSON fallback.');
+      err.code = 'FIREBASE_UNAVAILABLE';
+      err.status = 503;
+      throw err;
+    }
+    const res = await this.flushFirestoreWrites(opts);
+    if (process.env.NODE_ENV !== 'test' && res.failed > 0) {
+      const err = new Error('Firebase Firestore synchronization failed. Please check connectivity and try again.');
+      err.status = 503;
+      throw err;
     }
     return res;
   },
 
   /**
    * Hydrate a collection directly from Firebase Firestore (single source of truth).
-   * On Vercel serverless, defaults to 0ms TTL so multi-instance reads never serve stale /tmp caches.
+   * Never reads from or falls back to static JSON files when Firestore is unavailable.
    */
   async hydrateCollection(name, { force = false, maxAgeMs, strict } = {}) {
-    const isStrict = strict !== undefined ? strict : Boolean(process.env.VERCEL && process.env.NODE_ENV !== 'test');
+    const isStrict = strict !== undefined ? strict : process.env.NODE_ENV !== 'test';
     const fbStatus = getFirebaseStatus();
     if (!fbStatus.isConnected) {
-      if (isStrict && process.env.VERCEL && process.env.NODE_ENV !== 'test') {
+      if (isStrict) {
         const err = new Error('Firebase Firestore is not connected on this server deployment. Configure FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT) environment variables.');
         err.code = 'FIREBASE_NOT_CONFIGURED';
         err.status = 503;
@@ -605,15 +504,6 @@ export const db = {
             ? 5000
             : 8000;
 
-    // When hydrating candidates or users, always ensure deletedAccounts is fresh first
-    // so stale local deletedAccounts.json can never mask real remote Firestore records.
-    if (name === 'candidates' || name === 'users') {
-      const delLastSync = firestoreHydratedAt.deletedAccounts || 0;
-      if (force || !delLastSync || Date.now() - delLastSync >= resolvedMaxAge) {
-        await this.hydrateCollection('deletedAccounts', { force, maxAgeMs, strict: isStrict });
-      }
-    }
-
     const now = Date.now();
     const lastSync = firestoreHydratedAt[name] || 0;
     if (!force && lastSync && now - lastSync < resolvedMaxAge && Array.isArray(cache[name])) {
@@ -626,7 +516,7 @@ export const db = {
 
     const promise = (async () => {
       try {
-        const docs = await fetchCollectionFromFirestore(name, null, { strict: true, timeoutMs: 7000 });
+        const docs = await fetchCollectionFromFirestore(name, null, { strict: true, timeoutMs: 8000 });
         if (Array.isArray(docs)) {
           const cleaned = docs.map(({ syncedToFirestoreAt, ...rest }) => rest);
           const merged = mergeHydratedWithLocalMutations(name, cleaned);
@@ -634,7 +524,7 @@ export const db = {
           firestoreHydratedAt[name] = Date.now();
           return merged;
         }
-        return loadCollection(name);
+        throw new Error(`Invalid Firestore response while reading ${name}`);
       } catch (err) {
         if (isStrict) throw err;
         return loadCollection(name);
@@ -653,12 +543,7 @@ export const db = {
 
   async hydrateCollections(names = [], opts = {}) {
     const unique = Array.from(new Set((Array.isArray(names) ? names : [names]).filter(Boolean)));
-    const needsDeletedFirst = unique.some(n => n === 'candidates' || n === 'users' || n === 'deletedAccounts');
-    if (needsDeletedFirst) {
-      await this.hydrateCollection('deletedAccounts', opts);
-    }
-    const rest = unique.filter(n => n !== 'deletedAccounts' || !needsDeletedFirst);
-    await Promise.all(rest.map(col => this.hydrateCollection(col, opts)));
+    await Promise.all(unique.map(col => this.hydrateCollection(col, opts)));
     return true;
   },
 
@@ -686,7 +571,6 @@ export const db = {
 const WATCHED_FIRESTORE_COLLECTIONS = [
   'candidates',
   'users',
-  'deletedAccounts',
   'certifications',
   'examLevels',
   'exams',

@@ -18,40 +18,20 @@ import {
   isExamPassedStatus,
 } from '../services/examEnrollmentService.js';
 
-function isRecordTombstoned(rec, deletedAccounts = []) {
+function isRecordTombstoned(rec) {
   if (!rec) return false;
   const st = String(rec.status || '').toLowerCase();
   const ast = String(rec.accountStatus || '').toLowerCase();
-  if (st === 'deleted' || ast === 'deleted') return true;
-  if (!Array.isArray(deletedAccounts) || deletedAccounts.length === 0) return false;
-
-  const rUid = String(rec.uid || '');
-  const rId = String(rec.id || '');
-  const rFsId = String(rec._firestoreDocId || '');
-  const rEmail = String(rec.email || '').trim().toLowerCase();
-  const rCreatedMs = rec.createdAt ? new Date(rec.createdAt).getTime() : 0;
-
-  return deletedAccounts.some(d => {
-    if (!d) return false;
-    const dUid = String(d.uid || '');
-    const dId = String(d.id || '');
-    if (rUid && (rUid === dUid || rUid === dId)) return true;
-    if (rId && (rId === dUid || rId === dId)) return true;
-    if (rFsId && (rFsId === dUid || rFsId === dId)) return true;
-    const dEmail = String(d.email || '').trim().toLowerCase();
-    const delMs = d.deletedAt ? new Date(d.deletedAt).getTime() : 0;
-    const createdBeforeDel = !rCreatedMs || !delMs || rCreatedMs <= delMs + 5000;
-    return Boolean(rEmail && dEmail && rEmail === dEmail && createdBeforeDel);
-  });
+  return st === 'deleted' || ast === 'deleted';
 }
 
-function buildActiveCandidatesRoster(rawCandidates = [], rawUsers = [], deletedAccounts = []) {
-  const activeUsers = (rawUsers || []).filter(u => u && !isRecordTombstoned(u, deletedAccounts));
+function buildActiveCandidatesRoster(rawCandidates = [], rawUsers = []) {
+  const activeUsers = (rawUsers || []).filter(u => u && !isRecordTombstoned(u));
   const byKey = new Map();
 
   for (const c of rawCandidates || []) {
     if (!c) continue;
-    if (isRecordTombstoned(c, deletedAccounts)) continue;
+    if (isRecordTombstoned(c)) continue;
     const emailL = String(c.email || '').trim().toLowerCase();
     const uidS = String(c.uid || c.id || '');
     const matchingUser = activeUsers.find(
@@ -60,7 +40,7 @@ function buildActiveCandidatesRoster(rawCandidates = [], rawUsers = [], deletedA
     const rawUserMatch = (rawUsers || []).find(
       usr => usr && ((uidS && (usr.uid === uidS || usr.id === uidS)) || (emailL && usr.email && usr.email.toLowerCase().trim() === emailL))
     );
-    if (rawUserMatch && isRecordTombstoned(rawUserMatch, deletedAccounts)) continue;
+    if (rawUserMatch && isRecordTombstoned(rawUserMatch)) continue;
 
     const dedupKey = emailL || uidS || String(c._firestoreDocId || c.candidateId || Math.random());
     if (!byKey.has(dedupKey)) {
@@ -105,7 +85,6 @@ function buildActiveCandidatesRoster(rawCandidates = [], rawUsers = [], deletedA
 export async function getDashboardStats(req, res) {
   try {
     await db.hydrateCollections([
-      'deletedAccounts',
       'candidates',
       'users',
       'certifications',
@@ -125,11 +104,10 @@ export async function getDashboardStats(req, res) {
     ], { force: true, strict: true });
     const { dateFilter = 'all', startDate, endDate } = req.query;
 
-    const deletedAccounts = db.getCollection('deletedAccounts') || [];
     const rawCandidates = db.getCollection('candidates') || [];
     const rawUsers = db.getCollection('users') || [];
-    const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers, deletedAccounts);
-    const users = rawUsers.filter(u => !isRecordTombstoned(u, deletedAccounts));
+    const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers);
+    const users = rawUsers.filter(u => !isRecordTombstoned(u));
     const certifications = db.getCollection('certifications') || [];
     const exams = db.getCollection('exams') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
@@ -479,7 +457,6 @@ export async function getCandidates(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     await db.hydrateCollections([
-      'deletedAccounts',
       'candidates',
       'users',
       'enrollments',
@@ -491,9 +468,8 @@ export async function getCandidates(req, res) {
       'certificates',
     ], { force: true, strict: true });
     const { search, status, domain, reEnrollFilter } = req.query;
-    const deletedAccounts = db.getCollection('deletedAccounts') || [];
     const rawUsers = db.getCollection('users') || [];
-    const users = rawUsers.filter(u => !isRecordTombstoned(u, deletedAccounts));
+    const users = rawUsers.filter(u => !isRecordTombstoned(u));
     const enrollments = db.getCollection('enrollments') || [];
     const examEnrollments = db.getCollection('examEnrollments') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
@@ -511,7 +487,7 @@ export async function getCandidates(req, res) {
       );
 
     // Build complete active candidate roster from Firestore candidates + reconciled Candidate users
-    const list = buildActiveCandidatesRoster(db.getCollection('candidates') || [], rawUsers, deletedAccounts);
+    const list = buildActiveCandidatesRoster(db.getCollection('candidates') || [], rawUsers);
 
     const enrichedList = list.map(c => {
       const u = findMatchingUser(c);
@@ -670,17 +646,16 @@ export async function getCandidates(req, res) {
 export async function createCandidate(req, res) {
   let uid = null;
   try {
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true, strict: true });
+    await db.hydrateCollections(['users', 'candidates'], { force: true, strict: true });
     const { fullName, email, phoneNumber, country, domain = 'Technology & IT', status = 'Active' } = req.body;
     if (!fullName || !email) {
       return res.status(400).json({ success: false, message: 'Full name and email are required.' });
     }
 
     const cleanEmail = email.toLowerCase().trim();
-    const deletedAccounts = db.getCollection('deletedAccounts') || [];
     const existing =
-      db.findOne('users', u => u.email && u.email.toLowerCase() === cleanEmail && !isRecordTombstoned(u, deletedAccounts)) ||
-      db.findOne('candidates', c => c.email && c.email.toLowerCase() === cleanEmail && !isRecordTombstoned(c, deletedAccounts));
+      db.findOne('users', u => u.email && u.email.toLowerCase() === cleanEmail && !isRecordTombstoned(u)) ||
+      db.findOne('candidates', c => c.email && c.email.toLowerCase() === cleanEmail && !isRecordTombstoned(c));
     if (existing) {
       return res.status(400).json({ success: false, message: 'An account with this email already exists.' });
     }
@@ -795,7 +770,6 @@ export async function updateCandidate(req, res) {
 export async function deleteCandidate(req, res) {
   try {
     await db.hydrateCollections([
-      'deletedAccounts',
       'candidates',
       'users',
       'enrollments',
@@ -815,20 +789,24 @@ export async function deleteCandidate(req, res) {
       'candidates',
       c => c._firestoreDocId === rawParam || c.uid === rawParam || c.id === rawParam || c.candidateId === rawParam
     );
-    if (!candidate) {
+    const fallbackUser = !candidate
+      ? db.findOne('users', u => u._firestoreDocId === rawParam || u.uid === rawParam || u.id === rawParam || u.candidateId === rawParam)
+      : null;
+    if (!candidate && !fallbackUser) {
       return res.status(404).json({ success: false, message: 'Candidate not found' });
     }
 
-    const candidateUid = candidate.uid || candidate.id || candidate._firestoreDocId;
-    const candId = candidate.candidateId;
-    const candEmail = (candidate.email || '').toLowerCase().trim();
-    const nowIso = new Date().toISOString();
+    const baseRec = candidate || fallbackUser;
+    const candidateUid = baseRec.uid || baseRec.id || baseRec._firestoreDocId;
+    const candId = baseRec.candidateId;
+    const candEmail = (baseRec.email || '').toLowerCase().trim();
 
     const matchingUsers = db.find('users', u =>
       (candidateUid && (u.uid === candidateUid || u.id === candidateUid || u._firestoreDocId === candidateUid)) ||
-      (u.email && candEmail && u.email.toLowerCase().trim() === candEmail)
+      (u.email && candEmail && u.email.toLowerCase().trim() === candEmail) ||
+      (candId && u.candidateId === candId)
     );
-    const user = matchingUsers[0] || null;
+    const user = matchingUsers[0] || fallbackUser || null;
     const targetUid = user?.uid || user?.id || candidateUid;
 
     // 1. Revoke Firebase Auth refresh tokens and delete Firebase Auth user via Admin SDK
@@ -843,62 +821,27 @@ export async function deleteCandidate(req, res) {
         .catch(() => {});
     }
 
-    // 2. Persist deletion tombstone & update users/{uid} with Deleted status (immediately triggers real-time logout via Firestore listener + API checks)
-    const tombstoneKeys = Array.from(new Set([
-      targetUid,
-      candidate.uid,
-      candidate.id,
-      candidate._firestoreDocId,
-    ].filter(Boolean).map(String)));
-
-    for (const tKey of tombstoneKeys) {
-      const tombstone = {
-        id: tKey,
-        uid: tKey,
-        candidateId: candId || null,
-        email: candEmail,
-        deletedAt: nowIso,
-        deletedBy: req.user?.email || 'admin@aiicqb.org',
-        reason: 'Deleted by Administrator',
-      };
-      db.setDoc('deletedAccounts', tKey, tombstone);
-      await syncDocToFirestore('deletedAccounts', tKey, tombstone).catch(() => {});
-    }
     if (targetUid) invalidateAuthUserCache(targetUid);
     if (candidateUid) invalidateAuthUserCache(candidateUid);
 
-    if (matchingUsers.length > 0) {
-      for (const usr of matchingUsers) {
-        const uKey = String(usr._firestoreDocId || usr.uid || usr.id);
-        const deletedUserPayload = {
-          ...usr,
-          status: 'Deleted',
-          accountStatus: 'deleted',
-          activeSessionId: null,
-          activeDeviceId: null,
-          activeDeviceInfo: null,
-          sessionRevokedAt: nowIso,
-          deletedAt: nowIso,
-          deletedBy: req.user?.email || 'admin@aiicqb.org',
-        };
-        db.setDoc('users', usr.id || usr.uid, deletedUserPayload);
-        await syncDocToFirestore('users', uKey, deletedUserPayload).catch(() => {});
-      }
-    } else if (targetUid) {
-      await syncDocToFirestore('users', String(targetUid), {
-        uid: String(targetUid),
-        status: 'Deleted',
-        accountStatus: 'deleted',
-        activeSessionId: null,
-        sessionRevokedAt: nowIso,
-        deletedAt: nowIso,
-      }).catch(() => {});
+    // 2. Permanently delete all matching user documents directly from Firestore (single source of truth)
+    const userFirestoreDeletes = new Set();
+    for (const usr of matchingUsers) {
+      if (usr._firestoreDocId) userFirestoreDeletes.add(String(usr._firestoreDocId));
+      if (usr.id) userFirestoreDeletes.add(String(usr.id));
+      if (usr.uid) userFirestoreDeletes.add(String(usr.uid));
+      db.deleteDoc('users', usr._firestoreDocId || usr.id || usr.uid);
     }
+    if (targetUid) userFirestoreDeletes.add(String(targetUid));
+    await Promise.allSettled(
+      Array.from(userFirestoreDeletes).map(docId => deleteDocFromFirestore('users', docId))
+    );
 
-    // 3. Delete ALL duplicate/matching candidate profile records from local DB and Firestore
+    // 3. Delete ALL duplicate/matching candidate profile records directly from Firestore
     const matchingCandidates = db.find('candidates', c =>
-      c.id === candidate.id ||
-      (candidate._firestoreDocId && c._firestoreDocId === candidate._firestoreDocId) ||
+      c._firestoreDocId === rawParam ||
+      c.id === rawParam ||
+      (candidate && (c.id === candidate.id || (candidate._firestoreDocId && c._firestoreDocId === candidate._firestoreDocId))) ||
       (targetUid && (c.uid === targetUid || c.id === targetUid || c._firestoreDocId === targetUid)) ||
       (candEmail && c.email && c.email.toLowerCase().trim() === candEmail)
     );
@@ -917,17 +860,19 @@ export async function deleteCandidate(req, res) {
       Array.from(candFirestoreDeletes).map(docId => deleteDocFromFirestore('candidates', docId))
     );
 
-    // Direct Firestore sweep to ensure no shadow candidate or user doc with mismatched IDs/casing survives in cloud Firestore
+    // Direct Firestore sweep across candidates & users to ensure no shadow doc with mismatched IDs/casing survives
     const fsDb = getFirestore();
     if (fsDb) {
       const sweepQueries = [];
-      if (targetUid) sweepQueries.push(fsDb.collection('candidates').where('uid', '==', String(targetUid)).get());
-      if (candEmail) sweepQueries.push(fsDb.collection('candidates').where('email', '==', candEmail).get());
-      if (candidate.email && candidate.email.trim() !== candEmail) {
-        sweepQueries.push(fsDb.collection('candidates').where('email', '==', candidate.email.trim()).get());
-      }
-      if (candId) {
-        sweepQueries.push(fsDb.collection('candidates').where('candidateId', '==', candId).get());
+      for (const colName of ['candidates', 'users']) {
+        if (targetUid) sweepQueries.push(fsDb.collection(colName).where('uid', '==', String(targetUid)).get());
+        if (candEmail) sweepQueries.push(fsDb.collection(colName).where('email', '==', candEmail).get());
+        if (baseRec.email && baseRec.email.trim() !== candEmail) {
+          sweepQueries.push(fsDb.collection(colName).where('email', '==', baseRec.email.trim()).get());
+        }
+        if (candId) {
+          sweepQueries.push(fsDb.collection(colName).where('candidateId', '==', candId).get());
+        }
       }
       const sweepSnaps = await Promise.allSettled(sweepQueries);
       const extraDeletes = [];
@@ -937,22 +882,21 @@ export async function deleteCandidate(req, res) {
             const dData = d.data() || {};
             const dEmail = String(dData.email || '').trim().toLowerCase();
             const dUid = String(dData.uid || '');
-            // Delete unconditionally if uid/email matches OR doc has no conflicting uid/email
             const matchesSamePerson =
               (targetUid && dUid === String(targetUid)) ||
               (candEmail && dEmail === candEmail) ||
               (!dUid && !dEmail);
             if (matchesSamePerson) {
-              extraDeletes.push(d.ref.delete());
+              extraDeletes.push(deleteDocFromFirestore(d.ref.parent.id, d.id));
             }
           }
         }
       }
       if (extraDeletes.length > 0) {
         const resDeletes = await Promise.allSettled(extraDeletes);
-        const failedDel = resDeletes.find(r => r.status === 'rejected');
+        const failedDel = resDeletes.find(r => r.status === 'rejected' || (r.status === 'fulfilled' && r.value?.ok === false));
         if (failedDel && process.env.NODE_ENV !== 'test') {
-          throw new Error('Failed to permanently remove candidate document from Firestore.');
+          throw new Error('Failed to permanently remove candidate/user document from Firestore.');
         }
       }
     }
@@ -977,14 +921,13 @@ export async function deleteCandidate(req, res) {
     await Promise.allSettled(fsDeletes);
     db.invalidateCache('candidates');
     db.invalidateCache('users');
-    db.invalidateCache('deletedAccounts');
-    await db.assertFirestoreSynced({ timeoutMs: 6000 });
+    await db.assertFirestoreSynced({ timeoutMs: 8000 });
 
-    logAudit(req, 'DELETE_CANDIDATE', 'Candidate Management', `Deleted candidate ${candidate.candidateId} (${candidate.fullName}) and revoked all active sessions`);
-    return res.json({ success: true, message: 'Candidate account deleted and all active sessions revoked immediately.' });
+    logAudit(req, 'DELETE_CANDIDATE', 'Candidate Management', `Deleted candidate ${baseRec.candidateId || candId || targetUid} (${baseRec.fullName || candEmail}) from Firestore and revoked all active sessions`);
+    return res.json({ success: true, message: 'Candidate account deleted permanently from Firestore and all active sessions revoked.' });
   } catch (err) {
     console.error('[Admin] deleteCandidate error:', err);
-    return res.status(500).json({ success: false, message: 'Failed to delete candidate' });
+    return res.status(err?.status || 500).json({ success: false, message: err?.message || 'Failed to delete candidate' });
   }
 }
 
@@ -1261,7 +1204,7 @@ export async function updatePartner(req, res) {
   try {
     await db.hydrateCollection('trainingPartners', { force: true });
     const { id } = req.params;
-    const partner = db.findOne('trainingPartners', p => p.id === id || p.partnerId === id);
+    const partner = db.findOne('trainingPartners', p => p._firestoreDocId === id || p.id === id || p.partnerId === id);
     if (!partner) {
       return res.status(404).json({ success: false, message: 'Training partner not found' });
     }
@@ -1271,7 +1214,7 @@ export async function updatePartner(req, res) {
     delete safeUpdates._id;
     delete safeUpdates.createdAt;
 
-    const updated = db.updateDoc('trainingPartners', partner.id, {
+    const updated = db.updateDoc('trainingPartners', partner._firestoreDocId || partner.id, {
       ...safeUpdates,
       programsCount: safeUpdates.programsCount !== undefined ? Number(safeUpdates.programsCount) : partner.programsCount,
       updatedAt: new Date().toISOString(),
@@ -1288,12 +1231,12 @@ export async function deletePartner(req, res) {
   try {
     await db.hydrateCollection('trainingPartners', { force: true });
     const { id } = req.params;
-    const partner = db.findOne('trainingPartners', p => p.id === id || p.partnerId === id);
+    const partner = db.findOne('trainingPartners', p => p._firestoreDocId === id || p.id === id || p.partnerId === id);
     if (!partner) {
       return res.status(404).json({ success: false, message: 'Training partner not found' });
     }
 
-    db.deleteDoc('trainingPartners', partner.id);
+    db.deleteDoc('trainingPartners', partner._firestoreDocId || partner.id);
     db.invalidateCache('trainingPartners');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_PARTNER', 'Training Partner Management', `Deleted partner: ${partner.partnerId}`);
@@ -1383,7 +1326,7 @@ export async function updateMembership(req, res) {
   try {
     await db.hydrateCollection('memberships', { force: true });
     const { id } = req.params;
-    const member = db.findOne('memberships', m => m.id === id || m.memberId === id);
+    const member = db.findOne('memberships', m => m._firestoreDocId === id || m.id === id || m.memberId === id);
     if (!member) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
     }
@@ -1393,7 +1336,7 @@ export async function updateMembership(req, res) {
     delete safeUpdates._id;
     delete safeUpdates.createdAt;
 
-    const updated = db.updateDoc('memberships', member.id, {
+    const updated = db.updateDoc('memberships', member._firestoreDocId || member.id, {
       ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
@@ -1409,12 +1352,12 @@ export async function deleteMembership(req, res) {
   try {
     await db.hydrateCollection('memberships', { force: true });
     const { id } = req.params;
-    const member = db.findOne('memberships', m => m.id === id || m.memberId === id);
+    const member = db.findOne('memberships', m => m._firestoreDocId === id || m.id === id || m.memberId === id);
     if (!member) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
     }
 
-    db.deleteDoc('memberships', member.id);
+    db.deleteDoc('memberships', member._firestoreDocId || member.id);
     db.invalidateCache('memberships');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_MEMBERSHIP', 'Membership Management', `Deleted membership: ${member.memberId}`);
@@ -1481,7 +1424,7 @@ export async function updateLMSCourse(req, res) {
   try {
     await db.hydrateCollection('learningMaterials', { force: true });
     const { id } = req.params;
-    const course = db.findOne('learningMaterials', c => c.id === id || c.courseCode === id);
+    const course = db.findOne('learningMaterials', c => c._firestoreDocId === id || c.id === id || c.courseCode === id);
     if (!course) {
       return res.status(404).json({ success: false, message: 'Course content not found' });
     }
@@ -1491,7 +1434,7 @@ export async function updateLMSCourse(req, res) {
     delete safeUpdates._id;
     delete safeUpdates.createdAt;
 
-    const updated = db.updateDoc('learningMaterials', course.id, {
+    const updated = db.updateDoc('learningMaterials', course._firestoreDocId || course.id, {
       ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
@@ -1507,12 +1450,12 @@ export async function deleteLMSCourse(req, res) {
   try {
     await db.hydrateCollection('learningMaterials', { force: true });
     const { id } = req.params;
-    const course = db.findOne('learningMaterials', c => c.id === id || c.courseCode === id);
+    const course = db.findOne('learningMaterials', c => c._firestoreDocId === id || c.id === id || c.courseCode === id);
     if (!course) {
       return res.status(404).json({ success: false, message: 'Course content not found' });
     }
 
-    db.deleteDoc('learningMaterials', course.id);
+    db.deleteDoc('learningMaterials', course._firestoreDocId || course.id);
     db.invalidateCache('learningMaterials');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_COURSE', 'Content & Learning Management (LMS)', `Deleted course: ${course.courseCode}`);
@@ -1571,7 +1514,7 @@ export async function updateAnnouncement(req, res) {
   try {
     await db.hydrateCollection('announcements', { force: true });
     const { id } = req.params;
-    const ann = db.findOne('announcements', a => a.id === id);
+    const ann = db.findOne('announcements', a => a._firestoreDocId === id || a.id === id);
     if (!ann) {
       return res.status(404).json({ success: false, message: 'Announcement not found' });
     }
@@ -1581,7 +1524,7 @@ export async function updateAnnouncement(req, res) {
     delete safeUpdates._id;
     delete safeUpdates.createdAt;
 
-    const updated = db.updateDoc('announcements', ann.id, {
+    const updated = db.updateDoc('announcements', ann._firestoreDocId || ann.id, {
       ...safeUpdates,
       updatedAt: new Date().toISOString(),
     });
@@ -1597,12 +1540,12 @@ export async function deleteAnnouncement(req, res) {
   try {
     await db.hydrateCollection('announcements', { force: true });
     const { id } = req.params;
-    const ann = db.findOne('announcements', a => a.id === id);
+    const ann = db.findOne('announcements', a => a._firestoreDocId === id || a.id === id);
     if (!ann) {
       return res.status(404).json({ success: false, message: 'Announcement not found' });
     }
 
-    db.deleteDoc('announcements', ann.id);
+    db.deleteDoc('announcements', ann._firestoreDocId || ann.id);
     db.invalidateCache('announcements');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_ANNOUNCEMENT', 'Communication & Announcements', `Deleted announcement: ${ann.title}`);
@@ -1820,7 +1763,6 @@ export async function getFirebaseCollectionDataEndpoint(req, res) {
 export async function getReportsAnalyticsEndpoint(req, res) {
   try {
     await db.hydrateCollections([
-      'deletedAccounts',
       'candidates',
       'users',
       'exams',
@@ -1831,11 +1773,10 @@ export async function getReportsAnalyticsEndpoint(req, res) {
       'enrollments',
       'payments',
     ], { force: true, strict: true });
-    const deletedAccounts = db.getCollection('deletedAccounts') || [];
     const rawCandidates = db.getCollection('candidates') || [];
     const rawUsers = db.getCollection('users') || [];
-    const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers, deletedAccounts);
-    const users = rawUsers.filter(u => !isRecordTombstoned(u, deletedAccounts));
+    const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers);
+    const users = rawUsers.filter(u => !isRecordTombstoned(u));
     const exams = db.getCollection('exams') || [];
     const examAttempts = db.getCollection('examAttempts') || [];
     const results = db.getCollection('results') || [];

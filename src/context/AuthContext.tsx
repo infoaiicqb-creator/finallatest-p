@@ -487,7 +487,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!activeUid || !getAuthToken()) return;
 
     const userDocRef = doc(db, 'users', String(activeUid));
-    const deletedDocRef = doc(db, 'deletedAccounts', String(activeUid));
 
     let userDocSeenExisting = false;
     const unsubUser = onSnapshot(
@@ -533,22 +532,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       () => {}
     );
 
-    const unsubDeleted = onSnapshot(
-      deletedDocRef,
-      (snap) => {
-        if (!getAuthToken() || !snap.exists()) return;
-        const dData = snap.data() as any;
-        const delTs = dData?.deletedAt ? new Date(dData.deletedAt).getTime() : Date.now();
-        if (!sessionStartedAtRef.current || delTs >= sessionStartedAtRef.current - 2000) {
-          handleSessionReplacedLocally(undefined, undefined, 'account_deactivated');
-        }
-      },
-      () => {}
-    );
-
     return () => {
       unsubUser();
-      unsubDeleted();
     };
   }, [user?.uid, user?.id, handleSessionReplacedLocally]);
 

@@ -87,8 +87,18 @@ async function allocateCounterNextValue(counterName, minFloor) {
       db.setSequence(counterName, val, { syncToRemote: false });
       return val;
     } catch (err) {
-      console.warn(`[Counter] Firestore transaction fallback (${counterName}):`, err.message);
+      console.error(`[Counter] Firestore transaction failed (${counterName}):`, err.message);
+      if (process.env.NODE_ENV !== 'test') {
+        const counterErr = new Error(`Failed to allocate ${counterName} counter in Firestore: ${err.message}`);
+        counterErr.status = 503;
+        throw counterErr;
+      }
     }
+  } else if (process.env.NODE_ENV !== 'test') {
+    const unavailableErr = new Error(`Firebase Firestore is unavailable for counter ${counterName}.`);
+    unavailableErr.code = 'FIREBASE_UNAVAILABLE';
+    unavailableErr.status = 503;
+    throw unavailableErr;
   }
 
   const localNext = db.getNextSequence(counterName, minFloor + 1);
