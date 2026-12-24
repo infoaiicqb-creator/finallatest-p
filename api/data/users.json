@@ -15,19 +15,19 @@
     "_firestoreDocId": "Apj8l3D4yFgEK9jrDXnG0olIsAm1"
   },
   {
-    "createdAt": "2026-12-24T09:51:43.237Z",
+    "createdAt": "2026-12-24T10:34:58.467Z",
     "emailVerified": true,
-    "uid": "im1wLWCDOVX8OELpBNYsPRqRMmQ2",
+    "uid": "X7ZUDPtwI2M4c4t5eKR3rYuZUoF3",
     "role": "Candidate",
-    "activeDeviceId": "dev_1796216267896_cbwhpxje",
-    "activeSessionAt": "2026-12-24T09:51:43.237Z",
-    "fullName": "Sachin patil",
+    "activeDeviceId": "dev_1797937516558_w3fpjmx1",
+    "activeSessionAt": "2026-12-24T10:34:58.467Z",
+    "fullName": "pushpak Wani",
     "candidateId": "AIICQB-1012964",
-    "email": "sachin@gmail.com",
-    "activeDeviceInfo": "Safari on iOS",
-    "activeSessionId": "sess_1798105903651_7450224bb19c0a9061f9",
-    "id": "im1wLWCDOVX8OELpBNYsPRqRMmQ2",
-    "_firestoreDocId": "im1wLWCDOVX8OELpBNYsPRqRMmQ2"
+    "email": "wanipushpak76@gmail.com",
+    "activeDeviceInfo": "Chrome on Windows",
+    "activeSessionId": "sess_1798108498978_571890585850667f5078",
+    "id": "X7ZUDPtwI2M4c4t5eKR3rYuZUoF3",
+    "_firestoreDocId": "X7ZUDPtwI2M4c4t5eKR3rYuZUoF3"
   },
   {
     "role": "Super Admin",

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 
 import authRoutes from './routes/authRoutes.js';
 import { getFirebaseStatus } from './config/firebase.js';
-import db from './config/db.js';
+import db, { startFirestoreRealtimeWatchers } from './config/db.js';
 import { getRazorpayKeyId, getRazorpayKeySecret, getWebhookSecret } from './config/razorpay.js';
 import certificationRoutes from './routes/certificationRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
@@ -302,6 +302,8 @@ if (isDirectRun && !process.env.VERCEL) {
     console.log(` Health Check: http://localhost:${PORT}/api/health`);
     const distDir = getClientDist();
     console.log(` Client Frontend served from: ${fs.existsSync(distDir) ? distDir : 'Vite Dev Server (Port 5173)'}`);
+    const watching = startFirestoreRealtimeWatchers();
+    console.log(` Firestore Live Watchers: ${watching ? 'Active (Real-Time DB -> SSE Sync)' : 'Standby'}`);
     console.log(`====================================================`);
   });
 }

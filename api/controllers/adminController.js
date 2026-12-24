@@ -234,7 +234,7 @@ export async function getDashboardStats(req, res) {
     const paidCandidateIds = new Set(
       successfulPayments
         .filter(isCandidateRecord)
-        .map(p => p.candidateId || p.candidateUid || p.candidateEmail)
+        .map(p => (p.candidateEmail || p.candidate_email || p.candidateUid || p.candidateId || '').toLowerCase())
         .filter(Boolean)
     );
     const totalPaidCandidates = paidCandidateIds.size;
@@ -267,9 +267,11 @@ export async function getDashboardStats(req, res) {
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth();
 
-    const monthlyRevenue = (payments.filter(
-      p => p.paymentStatus === 'success' || p.status === 'Successful'
-    ))
+    const allSuccessfulPayments = payments.filter(
+      p => p.paymentStatus === 'success' || p.payment_status === 'successful' || ['paid', 'successful'].includes(String(p.status || '').toLowerCase())
+    );
+
+    const monthlyRevenue = allSuccessfulPayments
       .filter(p => {
         const d = p.paidAt || p.createdAt || p.date;
         if (!d) return false;
@@ -391,9 +393,6 @@ export async function getDashboardStats(req, res) {
     // 9. Real Registration & Revenue Trajectory for past 6 months (100% REAL)
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const trajectory = [];
-    const allSuccessfulPayments = payments.filter(
-      p => p.paymentStatus === 'success' || p.status === 'Successful'
-    );
     for (let i = 5; i >= 0; i--) {
       const d = new Date(currentYear, currentMonth - i, 1);
       const mIdx = d.getMonth();

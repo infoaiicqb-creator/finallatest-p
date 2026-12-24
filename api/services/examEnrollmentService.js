@@ -1,5 +1,5 @@
 import admin from 'firebase-admin';
-import db from '../config/db.js';
+import db, { notifyCollectionChange } from '../config/db.js';
 import {
   fetchCollectionFromFirestore,
   getFirebaseStatus,
@@ -378,6 +378,7 @@ export async function upsertExamEnrollmentAtomic(payload = {}, { strict = false 
       return merged;
     });
     db.hydrateDoc('examEnrollments', committedRecord.id, committedRecord);
+    notifyCollectionChange('examEnrollments', 'upsert', committedRecord.id);
     return committedRecord;
   } catch (err) {
     console.warn(`[examEnrollments] Transaction failure (${initialRecord.id}):`, err.message);

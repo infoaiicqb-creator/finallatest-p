@@ -43,7 +43,7 @@ realtimeEvents.setMaxListeners(200);
 const collectionVersions = {};
 let versionPushTimer = null;
 
-function notifyCollectionChange(name, op, id = null) {
+export function notifyCollectionChange(name, op = 'upsert', id = null) {
   if (!name) return;
   const now = Date.now();
   const prev = Number(collectionVersions[name] || 0);
@@ -682,6 +682,83 @@ export const db = {
     return results;
   },
 };
+
+const WATCHED_FIRESTORE_COLLECTIONS = [
+  'candidates',
+  'users',
+  'deletedAccounts',
+  'certifications',
+  'examLevels',
+  'exams',
+  'questions',
+  'payments',
+  'enrollments',
+  'examEnrollments',
+  'certificates',
+  'supportTickets',
+  'announcements',
+  'trainingPartners',
+  'memberships',
+  'learningMaterials',
+  'systemSettings',
+];
+
+let activeFirestoreWatchers = [];
+let watchersStarted = false;
+
+export function stopFirestoreRealtimeWatchers() {
+  for (const unsub of activeFirestoreWatchers) {
+    try { unsub(); } catch (_) {}
+  }
+  activeFirestoreWatchers = [];
+  watchersStarted = false;
+}
+
+/**
+ * Starts live Firestore Admin SDK onSnapshot listeners on persistent Node servers
+ * so even direct edits in Firebase Console or external serverless instances
+ * immediately invalidate caches and push SSE real-time updates to connected UIs.
+ */
+export function startFirestoreRealtimeWatchers() {
+  if (watchersStarted || process.env.VERCEL || process.env.NODE_ENV === 'test') {
+    return false;
+  }
+  const fbStatus = getFirebaseStatus();
+  const fsDb = getFirestore();
+  if (!fbStatus.isConnected || !fsDb) {
+    return false;
+  }
+
+  watchersStarted = true;
+  let errorLogged = false;
+
+  for (const col of WATCHED_FIRESTORE_COLLECTIONS) {
+    try {
+      let isInitial = true;
+      const unsub = fsDb.collection(col).onSnapshot(
+        (snap) => {
+          if (isInitial) {
+            isInitial = false;
+            return;
+          }
+          if (snap && typeof snap.docChanges === 'function' && snap.docChanges().length > 0) {
+            delete firestoreHydratedAt[col];
+            notifyCollectionChange(col, 'remote_sync');
+          }
+        },
+        (err) => {
+          if (!errorLogged) {
+            errorLogged = true;
+            console.warn('[Realtime Watcher] Firestore onSnapshot listener standby:', err?.message || 'offline');
+          }
+        }
+      );
+      activeFirestoreWatchers.push(unsub);
+    } catch (_) {}
+  }
+
+  return activeFirestoreWatchers.length > 0;
+}
 
 export default db;
 
