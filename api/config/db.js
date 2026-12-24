@@ -75,7 +75,7 @@ function trackLocalMutation(name, id, op, doc = null) {
     op,
     doc,
     mutatedAt: Date.now(),
-    expiresAt: Date.now() + (op === 'delete' ? 300000 : 90000),
+    expiresAt: Date.now() + (op === 'delete' ? 15000 : 60000),
   });
   // Refresh local hydration freshness when local mutations occur via this container
   firestoreHydratedAt[name] = Date.now();

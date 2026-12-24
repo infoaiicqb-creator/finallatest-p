@@ -29,6 +29,7 @@ import {
 export const AdminCandidates: React.FC = () => {
   const [candidates, setCandidates] = useState<CandidateProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('All');
   const [selectedDomain, setSelectedDomain] = useState('All Domains');
@@ -70,7 +71,8 @@ export const AdminCandidates: React.FC = () => {
 
   const loadCandidates = async () => {
     try {
-      if (candidates.length === 0) setLoading(true);
+      setLoading(true);
+      setLoadError(null);
       const res = await api.getAdminCandidates({
         search: searchTerm || undefined,
         status: selectedStatus !== 'All' ? selectedStatus : undefined,
@@ -79,12 +81,18 @@ export const AdminCandidates: React.FC = () => {
       });
       if (res.success && Array.isArray(res.candidates)) {
         setCandidates(res.candidates);
-      } else if (!res.success) {
-        showToast(res.message || 'Failed to load candidates', 'error');
+      } else {
+        setCandidates([]);
+        const errMsg = res.message || 'Failed to load candidates from Firebase';
+        setLoadError(errMsg);
+        showToast(errMsg, 'error');
       }
     } catch (err: any) {
       console.error('Failed to load candidates:', err);
-      showToast(err.message || 'Failed to load candidates from Firebase', 'error');
+      setCandidates([]);
+      const errMsg = err.message || 'Failed to load candidates from Firebase';
+      setLoadError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setLoading(false);
     }
@@ -438,9 +446,22 @@ export const AdminCandidates: React.FC = () => {
         {/* Mobile & Tablet Card View (Zero Horizontal Scroll) */}
         <div className="lg:hidden divide-y divide-slate-100">
           {displayCandidates.length === 0 ? (
-            <div className="py-12 text-center text-gray-400">
+            <div className="py-12 text-center text-gray-400 px-4">
               {loading ? (
                 <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#F47716]" />
+              ) : loadError ? (
+                <div className="space-y-2 text-rose-600">
+                  <AlertTriangle className="w-8 h-8 mx-auto text-rose-500" />
+                  <p className="font-bold text-sm">Failed to load candidates from database</p>
+                  <p className="text-xs text-rose-500">{loadError}</p>
+                  <button
+                    type="button"
+                    onClick={loadCandidates}
+                    className="px-4 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
               ) : (
                 <>
                   <Users className="w-8 h-8 mx-auto text-gray-300 mb-2" />
@@ -593,6 +614,19 @@ export const AdminCandidates: React.FC = () => {
                   <td colSpan={10} className="py-12 text-center text-gray-400">
                     {loading ? (
                       <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#F47716]" />
+                    ) : loadError ? (
+                      <div className="space-y-2 text-rose-600">
+                        <AlertTriangle className="w-8 h-8 mx-auto text-rose-500" />
+                        <p className="font-bold text-sm">Failed to load candidates from database</p>
+                        <p className="text-xs text-rose-500">{loadError}</p>
+                        <button
+                          type="button"
+                          onClick={loadCandidates}
+                          className="px-4 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      </div>
                     ) : (
                       <>
                         <Users className="w-8 h-8 mx-auto text-gray-300 mb-2" />

@@ -35,6 +35,7 @@ export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
   const [dateFilter, setDateFilter] = useState<string>('all');
@@ -54,6 +55,7 @@ export const AdminDashboard: React.FC = () => {
     try {
       if (!silent && !stats) setLoading(true);
       else setIsRefreshing(true);
+      setLoadError(null);
 
       const params: Record<string, string> = { dateFilter };
       if (dateFilter === 'custom') {
@@ -65,9 +67,14 @@ export const AdminDashboard: React.FC = () => {
       if (res && res.success && res.stats) {
         setStats(res.stats);
         setLastRefreshed(new Date());
+      } else {
+        setStats(null);
+        setLoadError(res?.message || 'Failed to load dashboard metrics from Firebase.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load admin stats:', err);
+      setStats(null);
+      setLoadError(err?.message || 'Failed to load dashboard metrics from Firebase.');
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -140,6 +147,21 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-xl text-xs font-bold flex items-center justify-between gap-3">
+          <div className="flex items-center space-x-2">
+            <AlertTriangle className="w-4 h-4 text-rose-500 flex-shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadDashboard(false)}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* Header & Date Range Filter Toolbar */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>

@@ -145,7 +145,7 @@ export async function getDashboardStats(req, res) {
       ? certificates
       : certificates.filter(c => matchesDate(c.issueDate || c.createdAt));
 
-    // Candidate reference set for active integrity
+    // Candidate reference set strictly derived from active non-deleted candidates
     const candidateKeys = new Set();
     filteredCandidates.forEach(c => {
       if (c.uid) candidateKeys.add(c.uid);
@@ -153,15 +153,9 @@ export async function getDashboardStats(req, res) {
       if (c.candidateId) candidateKeys.add(c.candidateId);
       if (c.email) candidateKeys.add(c.email.toLowerCase());
     });
-    users.filter(u => (u.role || '').toLowerCase() === 'candidate').forEach(u => {
-      if (u.uid) candidateKeys.add(u.uid);
-      if (u.id) candidateKeys.add(u.id);
-      if (u.candidateId) candidateKeys.add(u.candidateId);
-      if (u.email) candidateKeys.add(u.email.toLowerCase());
-    });
 
     const isCandidateRecord = (item) => {
-      if (candidateKeys.size === 0) return true;
+      if (candidateKeys.size === 0) return false;
       const email = (item.candidateEmail || item.candidate_email || item.email || '').toLowerCase();
       return candidateKeys.has(item.candidateUid) ||
         candidateKeys.has(item.candidateId) ||
@@ -174,24 +168,19 @@ export async function getDashboardStats(req, res) {
     const validCertificates = filteredCertificates.filter(isCandidateRecord);
     const validEnrollments = enrollments.filter(e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && !e.supersededByEnrollmentId);
 
-    // 1. Candidate & Payment conversion (100% REAL & DYNAMIC from candidates collection)
+    // 1. Candidate & Payment conversion (100% strictly synchronized with Candidate Management)
     const successfulPayments = filteredPayments.filter(
       p => p.paymentStatus === 'success' || p.payment_status === 'successful' || String(p.paymentStatus || p.status || '').toLowerCase() === 'paid'
     );
     const paidCandidateIds = new Set(
       successfulPayments
+        .filter(isCandidateRecord)
         .map(p => p.candidateId || p.candidateUid || p.candidateEmail)
         .filter(Boolean)
     );
     const totalPaidCandidates = paidCandidateIds.size;
 
-    // Use actual non-deleted candidate collection records for precise alignment with Candidate Management
-    const activeCandidateUsersCount = users.filter(
-      u => (u.role || '').toLowerCase() === 'candidate' && !isRecordTombstoned(u, deletedAccounts) && matchesDate(u.createdAt)
-    ).length;
-    const totalCandidates = filteredCandidates.length > 0
-      ? filteredCandidates.length
-      : activeCandidateUsersCount;
+    const totalCandidates = filteredCandidates.length;
 
     const pendingPaymentsCount = filteredPayments.filter(
       p => p.paymentStatus === 'pending' || p.payment_status === 'pending' || p.status === 'Pending'
@@ -839,22 +828,44 @@ export async function deleteCandidate(req, res) {
       Array.from(candFirestoreDeletes).map(docId => deleteDocFromFirestore('candidates', docId))
     );
 
-    // Direct Firestore sweep to ensure no shadow candidate doc with mismatched IDs survives in cloud Firestore
+    // Direct Firestore sweep to ensure no shadow candidate or user doc with mismatched IDs/casing survives in cloud Firestore
     const fsDb = getFirestore();
     if (fsDb) {
       const sweepQueries = [];
       if (targetUid) sweepQueries.push(fsDb.collection('candidates').where('uid', '==', String(targetUid)).get());
       if (candEmail) sweepQueries.push(fsDb.collection('candidates').where('email', '==', candEmail).get());
+      if (candidate.email && candidate.email.trim() !== candEmail) {
+        sweepQueries.push(fsDb.collection('candidates').where('email', '==', candidate.email.trim()).get());
+      }
+      if (candId) {
+        sweepQueries.push(fsDb.collection('candidates').where('candidateId', '==', candId).get());
+      }
       const sweepSnaps = await Promise.allSettled(sweepQueries);
       const extraDeletes = [];
       for (const s of sweepSnaps) {
         if (s.status === 'fulfilled' && s.value && !s.value.empty) {
           for (const d of s.value.docs) {
-            extraDeletes.push(d.ref.delete());
+            const dData = d.data() || {};
+            const dEmail = String(dData.email || '').trim().toLowerCase();
+            const dUid = String(dData.uid || '');
+            // Delete unconditionally if uid/email matches OR doc has no conflicting uid/email
+            const matchesSamePerson =
+              (targetUid && dUid === String(targetUid)) ||
+              (candEmail && dEmail === candEmail) ||
+              (!dUid && !dEmail);
+            if (matchesSamePerson) {
+              extraDeletes.push(d.ref.delete());
+            }
           }
         }
       }
-      if (extraDeletes.length > 0) await Promise.allSettled(extraDeletes);
+      if (extraDeletes.length > 0) {
+        const resDeletes = await Promise.allSettled(extraDeletes);
+        const failedDel = resDeletes.find(r => r.status === 'rejected');
+        if (failedDel && process.env.NODE_ENV !== 'test') {
+          throw new Error('Failed to permanently remove candidate document from Firestore.');
+        }
+      }
     }
 
     const isThisCandidate = (item) => matchesCandidateEnrollment(item, targetUid, candId, candEmail);
@@ -1722,11 +1733,8 @@ export async function getReportsAnalyticsEndpoint(req, res) {
     const enrollments = db.getCollection('enrollments') || [];
     const payments = db.getCollection('payments') || [];
 
-    // Distinct active candidates count
-    const candidateKeys = new Set();
-    candidates.forEach(c => candidateKeys.add(c.candidateId || c.email || c.id));
-    users.filter(u => String(u.role || '').toLowerCase() === 'candidate').forEach(u => candidateKeys.add(u.candidateId || u.email || u.id));
-    const totalCandidates = candidates.length > 0 ? Math.max(candidates.length, candidateKeys.size) : candidateKeys.size;
+    // Distinct active candidates count strictly from candidates collection
+    const totalCandidates = candidates.length;
 
     // Total examinations
     const totalExams = (exams.length || 0) + (examAttempts.length || 0);
