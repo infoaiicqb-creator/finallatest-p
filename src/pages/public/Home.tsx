@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { loadResolvedSiteStats } from '../../utils/firestoreEnrollmentSync';
 import { Certification } from '../../types';
-import { formatInr, getInrPrice } from '../../utils/currency';
+import { formatUsd, getUsdPrice } from '../../utils/currency';
 import {
   Award,
   Globe2,
@@ -28,20 +28,7 @@ import {
   Laptop,
   BarChart3,
 } from 'lucide-react';
-import {
-  WiproLogo,
-  CapgeminiLogo,
-  InfosysLogo,
-  TelusLogo,
-  DnbLogo,
-  AwsLogo,
-  IrisSoftwareLogo,
-  TcsLogo,
-  CognizantLogo,
-  AccentureLogo,
-  HclTechLogo,
-  MicrosoftLogo,
-} from '../../components/PartnerLogos';
+import { resolveCompanyPartnersForDisplay } from '../../components/PartnerLogos';
 
 export const Home: React.FC = () => {
   const navigate = useNavigate();
@@ -176,14 +163,7 @@ export const Home: React.FC = () => {
     }
   };
 
-  const partnerLogos = [
-    { name: 'Wipro', label: 'wipro' },
-    { name: 'Capgemini', label: 'Capgemini' },
-    { name: 'Infosys', label: 'Infosys' },
-    { name: 'TELUS', label: 'TELUS' },
-    { name: 'DNB', label: 'DNB' },
-    { name: 'AWS', label: 'aws' },
-  ];
+  const companyPartnersDisplay = resolveCompanyPartnersForDisplay(partners);
 
   return (
     <div className="space-y-6 md:space-y-16">
@@ -756,10 +736,10 @@ export const Home: React.FC = () => {
                   <div className="mt-4 pt-2 flex items-end justify-between gap-2">
                     <div>
                       <span className="text-[11px] text-slate-500 font-semibold block leading-none">
-                        Exam Fee (INR)
+                        Exam Fee (USD)
                       </span>
                       <span className="text-[22px] font-black text-[#E85D04] leading-tight block mt-0.5">
-                        {formatInr(getInrPrice(cert))}
+                        {formatUsd(getUsdPrice(cert))}
                       </span>
                     </div>
                     <Link
@@ -835,8 +815,8 @@ export const Home: React.FC = () => {
 
                 <div className="pt-6 mt-4 border-t border-gray-100 flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] text-gray-400 block font-medium">Exam Fee (INR)</span>
-                    <span className="text-lg font-black text-[#10264B]">{formatInr(getInrPrice(cert))}</span>
+                    <span className="text-[10px] text-gray-400 block font-medium">Exam Fee (USD)</span>
+                    <span className="text-lg font-black text-[#10264B]">{formatUsd(getUsdPrice(cert))}</span>
                   </div>
                   <Link
                     to={`/certifications/${cert.code || cert.id}`}
@@ -981,13 +961,20 @@ export const Home: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
-            {partners.map((p) => (
+          <div className="grid grid-cols-3 gap-2.5 pt-1">
+            {companyPartnersDisplay.map((p) => (
               <div
-                key={p.id || p.name}
+                key={p.key}
+                title={p.name}
                 className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14 text-center"
               >
-                <span className="text-xs font-bold text-[#10264B] truncate px-1">{p.name || p.companyName}</span>
+                {p.Logo ? (
+                  <p.Logo className="h-6 w-auto max-w-full" />
+                ) : p.logoUrl ? (
+                  <img src={p.logoUrl} alt={p.name} className="h-7 w-auto max-w-full object-contain" />
+                ) : (
+                  <span className="text-xs font-bold text-[#10264B] truncate px-1">{p.name}</span>
+                )}
               </div>
             ))}
           </div>
@@ -1036,13 +1023,19 @@ export const Home: React.FC = () => {
             </h2>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-6 items-center justify-items-center">
-            {partners.map((p) => (
+            {companyPartnersDisplay.map((p) => (
               <div
-                key={p.id || p.name}
-                className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex flex-col items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300 text-center"
+                key={p.key}
+                title={p.name}
+                className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300"
               >
-                <span className="text-xs font-bold text-[#10264B] line-clamp-1">{p.name || p.companyName}</span>
-                {p.country && <span className="text-[10px] text-gray-400 mt-0.5">{p.country}</span>}
+                {p.Logo ? (
+                  <p.Logo className="h-8 w-auto max-w-full" />
+                ) : p.logoUrl ? (
+                  <img src={p.logoUrl} alt={p.name} className="h-9 w-auto max-w-full object-contain" />
+                ) : (
+                  <span className="text-xs font-bold text-[#10264B] line-clamp-1">{p.name}</span>
+                )}
               </div>
             ))}
           </div>

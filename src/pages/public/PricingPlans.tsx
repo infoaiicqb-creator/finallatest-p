@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Loader2 } from 'lucide-react';
 import { api } from '../../services/api';
+import { formatUsd, getUsdPrice } from '../../utils/currency';
 
 export const PricingPlans: React.FC = () => {
   const [plans, setPlans] = useState<any[]>([]);
@@ -68,9 +69,11 @@ export const PricingPlans: React.FC = () => {
                     <h3 className="text-lg font-bold text-[#10264B]">{plan.name}</h3>
                     <div className="mt-2 flex items-baseline">
                       <span className="text-3xl font-black text-[#10264B]">
-                        ₹{Number(plan.priceINR ?? 0).toLocaleString('en-IN')}
+                        {formatUsd(getUsdPrice({ examFeeUSD: plan.priceUSD, examFeeINR: plan.priceINR }))}
                       </span>
-                      <span className="text-xs text-gray-400 ml-1.5">{plan.period || 'INR / level'}</span>
+                      <span className="text-xs text-gray-400 ml-1.5">
+                        {String(plan.period || 'USD / level').replace(/\bINR\b/gi, 'USD')}
+                      </span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1">
                       {plan.subtitle || 'All-inclusive certification examination fee'}

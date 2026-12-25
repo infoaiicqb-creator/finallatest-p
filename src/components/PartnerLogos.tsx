@@ -182,3 +182,68 @@ export const MicrosoftLogo: React.FC<{ className?: string }> = ({ className = 'h
   </svg>
 );
 
+export interface CompanyPartnerLogoItem {
+  key: string;
+  name: string;
+  category: string;
+  Logo: React.FC<{ className?: string }>;
+}
+
+export const COMPANY_PARTNER_LOGOS: CompanyPartnerLogoItem[] = [
+  { key: 'wipro', name: 'Wipro', category: 'Global Technology Partner', Logo: WiproLogo },
+  { key: 'capgemini', name: 'Capgemini', category: 'Global Consulting Partner', Logo: CapgeminiLogo },
+  { key: 'infosys', name: 'Infosys', category: 'Enterprise Technology Partner', Logo: InfosysLogo },
+  { key: 'telus', name: 'TELUS', category: 'International Telecom Partner', Logo: TelusLogo },
+  { key: 'dnb', name: 'DNB', category: 'Financial Technology Partner', Logo: DnbLogo },
+  { key: 'aws', name: 'AWS', category: 'Cloud Infrastructure Partner', Logo: AwsLogo },
+  { key: 'iris', name: 'Iris Software', category: 'Software Engineering Partner', Logo: IrisSoftwareLogo },
+  { key: 'tcs', name: 'TCS', category: 'Global IT Services Partner', Logo: TcsLogo },
+  { key: 'cognizant', name: 'Cognizant', category: 'Digital Engineering Partner', Logo: CognizantLogo },
+  { key: 'accenture', name: 'Accenture', category: 'Global Consulting & AI Partner', Logo: AccentureLogo },
+  { key: 'hcltech', name: 'HCLTech', category: 'Enterprise Engineering Partner', Logo: HclTechLogo },
+  { key: 'microsoft', name: 'Microsoft', category: 'AI & Cloud Ecosystem Partner', Logo: MicrosoftLogo },
+];
+
+const LEGACY_PLACEHOLDER_PARTNERS = new Set([
+  'acceleration training center',
+  'techlearn institute',
+  'global skill academy',
+  'nextgen education',
+]);
+
+export function resolveCompanyPartnersForDisplay(dbPartners: any[] = []) {
+  const seen = new Set<string>();
+  const list: Array<{
+    key: string;
+    name: string;
+    category: string;
+    country?: string;
+    logoUrl?: string;
+    Logo?: React.FC<{ className?: string }>;
+  }> = [];
+
+  for (const item of COMPANY_PARTNER_LOGOS) {
+    seen.add(item.name.toLowerCase());
+    list.push(item);
+  }
+
+  for (const raw of Array.isArray(dbPartners) ? dbPartners : []) {
+    const name = String(raw?.name || raw?.companyName || '').trim();
+    const lower = name.toLowerCase();
+    if (!name || LEGACY_PLACEHOLDER_PARTNERS.has(lower)) continue;
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    const matchedBrand = COMPANY_PARTNER_LOGOS.find((b) => lower.includes(b.key));
+    list.push({
+      key: String(raw.id || lower),
+      name,
+      category: raw.tier || raw.category || 'Authorized Industry Partner',
+      country: raw.country || '',
+      logoUrl: raw.logoUrl || '',
+      Logo: matchedBrand?.Logo,
+    });
+  }
+
+  return list;
+}
+

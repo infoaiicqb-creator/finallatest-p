@@ -60,10 +60,10 @@ export const CandidatePayments: React.FC = () => {
 
   const loadPayments = async () => {
     try {
-      const [res, fsPays] = await Promise.all([
-        api.getCandidatePayments(candidateId).catch(() => ({ success: false, payments: [] })),
-        fetchCandidatePaymentsFromClientFirestore(user?.uid, user?.email, candidateId),
-      ]);
+      const res = await api.getCandidatePayments(candidateId).catch(() => ({ success: false, payments: [] }));
+      const fsPays = res?.success
+        ? []
+        : await fetchCandidatePaymentsFromClientFirestore(user?.uid, user?.email, candidateId);
       const serverList = res?.success && Array.isArray(res.payments) ? res.payments : [];
       const mergedMap = new Map<string, any>();
       for (const p of [...serverList, ...fsPays]) {

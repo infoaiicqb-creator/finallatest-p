@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import QRCode from 'qrcode';
 import db from '../config/db.js';
 import { syncDocToFirestore } from '../config/firebase.js';
-import { matchesCandidateEnrollment, matchesRecordLevel } from '../services/examEnrollmentService.js';
+import { hydrateCandidateStateFromFirestore, matchesCandidateEnrollment, matchesRecordLevel } from '../services/examEnrollmentService.js';
 import { generateCertificate, ensureCandidateCertificates } from '../services/certificateService.js';
 import { logAudit } from '../middleware/auth.js';
 import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
@@ -124,10 +124,13 @@ async function formatVerifiedCertificate(cert) {
 
 export async function getCandidateCertificates(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'results', 'enrollments', 'examSchedules', 'systemSettings']);
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
     const email = req.user.email?.toLowerCase();
+    await Promise.all([
+      db.hydrateCollections(['systemSettings']),
+      hydrateCandidateStateFromFirestore(uid, candidateId, email),
+    ]);
 
     const list = await ensureCandidateCertificates({
       uid,

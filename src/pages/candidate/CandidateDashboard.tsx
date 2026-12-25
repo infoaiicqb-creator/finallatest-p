@@ -36,17 +36,105 @@ import {
 } from 'lucide-react';
 
 export const CandidateDashboard: React.FC = () => {
-  const { user, candidate, loading: authLoading, refreshUser } = useAuth();
+  const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
   const navigate = useNavigate();
 
-  const [activeCertificates, setActiveCertificates] = useState<Certificate[]>([]);
-  const [upcomingExams, setUpcomingExams] = useState<ExamSchedule[]>([]);
-  const [completedExams, setCompletedExams] = useState<any[]>([]);
-  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>([]);
-  const [examEnrollments, setExamEnrollments] = useState<any[]>([]);
+  const initialSeed = React.useMemo(() => {
+    const seedEes = Array.isArray(authExamEnrollments) ? authExamEnrollments : [];
+    const certs: Certificate[] = [];
+    const upcoming: ExamSchedule[] = [];
+    const completed: any[] = [];
+    const enrolledIds: string[] = [];
+
+    for (const ee of seedEes) {
+      if (!ee) continue;
+      const pSt = String(ee.paymentStatus || '').toUpperCase();
+      const eSt = String(ee.examStatus || '').toUpperCase();
+      const enrSt = String(ee.enrollmentStatus || '').toUpperCase();
+      const isFailedMax =
+        ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt) ||
+        ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS'].includes(enrSt) ||
+        Boolean(ee.reEnrollRequired) ||
+        ee.attemptsRemaining === 0;
+      const isCompletedPassed =
+        (eSt === 'COMPLETED' || eSt === 'PASSED') &&
+        ee.result?.passed !== false &&
+        !isFailedMax;
+
+      if (isCompletedPassed) {
+        const lvlName = canonicalLevelName(ee.examLevel || ee.certificationLevel);
+        const certNo = ee.result?.certificateNo || `AIICQB-${getLevelExamCode(ee.certificationCode || 'ST', lvlName)}-${new Date().getFullYear()}`;
+        completed.push({
+          id: ee.scheduleId || `comp_${ee.examId || ee.id}`,
+          examId: ee.examId,
+          certificationId: ee.certificationId,
+          certificationCode: ee.certificationCode || ee.examCode,
+          certificationName: ee.examName,
+          examName: ee.examName,
+          level: lvlName,
+          examLevel: lvlName,
+          certificationLevel: lvlName,
+          score: ee.result?.score ?? ee.result?.percentage,
+          percentage: ee.result?.percentage,
+          passed: true,
+          completed: true,
+          examStatus: 'COMPLETED',
+          certificateNo: ee.result?.certificateNo || certNo,
+        });
+        certs.push({
+          id: ee.result?.certificateId || certNo,
+          certificateNo: certNo,
+          candidateUid: ee.candidateUid,
+          candidateId: ee.candidateId,
+          candidateName: ee.candidateName || user?.fullName || 'Candidate',
+          certificationId: ee.certificationId,
+          certificationName: ee.examName || 'AIICQB Certification',
+          certificationCode: ee.certificationCode || ee.examCode,
+          credentialLevel: lvlName,
+          certificationLevel: lvlName,
+          grade: ee.result?.grade || 'Verified Pass',
+          status: 'Issued',
+        } as any);
+      } else if (
+        (pSt === 'PAID' || pSt === 'SUCCESS' || ['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS'].includes(eSt)) &&
+        !['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'UNPAID', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED'].includes(pSt) &&
+        !isFailedMax
+      ) {
+        if (ee.examId) enrolledIds.push(ee.examId);
+        if (ee.examCode) enrolledIds.push(ee.examCode);
+        upcoming.push({
+          id: ee.scheduleId || `sch_${ee.id}`,
+          scheduleId: ee.scheduleId || `sch_${ee.id}`,
+          examId: ee.examId,
+          examName: ee.examName,
+          examCode: ee.examCode,
+          certificationId: ee.certificationId,
+          certificationName: ee.examName,
+          certificationCode: ee.certificationCode,
+          level: ee.examLevel,
+          examLevel: ee.examLevel,
+          certificationLevel: ee.examLevel,
+          durationMinutes: ee.examDuration || 90,
+          passingPercentage: ee.passingPercentage ?? 50,
+          paymentStatus: 'PAID',
+          enrollmentStatus: ee.enrollmentStatus || 'ACTIVE',
+          examStatus: ee.examStatus || 'ENROLLED',
+          scheduledTime: 'Available Now • Online Proctored',
+          purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
+        } as any);
+      }
+    }
+    return { seedEes, certs, upcoming, completed, enrolledIds };
+  }, []);
+
+  const [activeCertificates, setActiveCertificates] = useState<Certificate[]>(initialSeed.certs);
+  const [upcomingExams, setUpcomingExams] = useState<ExamSchedule[]>(initialSeed.upcoming);
+  const [completedExams, setCompletedExams] = useState<any[]>(initialSeed.completed);
+  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(initialSeed.enrolledIds);
+  const [examEnrollments, setExamEnrollments] = useState<any[]>(initialSeed.seedEes);
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => initialSeed.seedEes.length === 0);
   const [showReferModal, setShowReferModal] = useState(false);
   const [copiedReferral, setCopiedReferral] = useState(false);
 
@@ -182,7 +270,8 @@ export const CandidateDashboard: React.FC = () => {
       if (seq !== fetchSeqRef.current) return;
 
       const serverCerts = certRes?.success && Array.isArray(certRes.certificates) ? certRes.certificates : [];
-      const [fsEe, fsCerts] = (user?.uid || user?.email || candidate?.candidateId || user?.candidateId)
+      const needClientFallback = !certRes?.success || !statusRes?.success;
+      const [fsEe, fsCerts] = needClientFallback && (user?.uid || user?.email || candidate?.candidateId || user?.candidateId)
         ? await Promise.all([
             fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || user?.candidateId),
             fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || user?.candidateId),
@@ -379,7 +468,6 @@ export const CandidateDashboard: React.FC = () => {
         setUpcomingExams(freshUpcoming);
         setCompletedExams(freshCompleted);
       }
-      refreshUser().catch(() => { });
     } catch (err) {
       console.error('Failed to load candidate dashboard:', err);
     } finally {

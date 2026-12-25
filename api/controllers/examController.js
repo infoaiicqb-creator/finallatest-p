@@ -208,22 +208,11 @@ export async function getCandidateSchedules(req, res) {
     // Strictly scope schedules, payments, enrollments, results & certificates to this authenticated user (NEVER match another user's email/UID).
     const isMatch = (item) => matchesCandidateEnrollment(item, req.user.uid, req.user.candidateId, req.user.email);
 
-    // Always hydrate latest Firestore collections before assembling My Exams (single source of truth)
-    await db.hydrateCollections([
-      'examSchedules',
-      'examRegistrations',
-      'payments',
-      'enrollments',
-      'examEnrollments',
-      'examAttempts',
-      'results',
-      'certificates',
-      'certifications',
-      'examLevels',
+    // Hydrate small catalog collections in parallel with candidate-scoped Firestore state & pending payment check
+    await Promise.all([
+      db.hydrateCollections(['certifications', 'examLevels']),
+      reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0),
     ]);
-
-    // Reconcile pending payments with Razorpay & hydrate latest Firestore records before assembling My Exams
-    await reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0);
 
     // 1. Fetch existing exam schedules strictly for this candidate
     let schedules = db.find('examSchedules', s => isMatch(s));

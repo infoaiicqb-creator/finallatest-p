@@ -6,7 +6,7 @@ import { Certification, Certificate } from '../../types';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { CertificateModal } from '../../components/CertificateModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
-import { formatInr, getInrPrice, getUsdPrice } from '../../utils/currency';
+import { formatUsd, getInrPrice, getUsdPrice } from '../../utils/currency';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import {
   fetchCandidateCertificatesFromClientFirestore,
@@ -42,8 +42,30 @@ import {
 export const CandidateCertifications: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user, candidate, loading: authLoading } = useAuth();
+  const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
+
+  const initialEnrollmentSeed = React.useMemo(() => {
+    const ees = Array.isArray(authExamEnrollments) ? authExamEnrollments : [];
+    const enrIds: string[] = [];
+    const compIds: string[] = [];
+    for (const ee of ees) {
+      if (!ee) continue;
+      const pSt = String(ee.paymentStatus || '').toUpperCase();
+      const eSt = String(ee.examStatus || '').toUpperCase();
+      if (eSt === 'COMPLETED' && ee.result?.passed !== false) {
+        if (ee.examId) compIds.push(ee.examId);
+      } else if (pSt === 'PAID' || pSt === 'SUCCESS') {
+        if (ee.examId) enrIds.push(ee.examId);
+        if (ee.examCode) enrIds.push(ee.examCode);
+      }
+    }
+    return {
+      ees,
+      enrIds: Array.from(new Set(enrIds)).filter((id) => !compIds.includes(id)),
+      compIds: Array.from(new Set(compIds)),
+    };
+  }, []);
 
   const [certifications, setCertifications] = useState<Certification[]>([]);
   const [loading, setLoading] = useState(true);
@@ -64,13 +86,13 @@ export const CandidateCertifications: React.FC = () => {
   const [showMobileFilterMenu, setShowMobileFilterMenu] = useState(false);
 
   // Candidate status (Level-Scoped Enrolled, Pending, Failed & Completed)
-  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>([]);
+  const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(initialEnrollmentSeed.enrIds);
   const [pendingCertIds, setPendingCertIds] = useState<string[]>([]);
   const [failedCertIds, setFailedCertIds] = useState<string[]>([]);
-  const [completedCertIds, setCompletedCertIds] = useState<string[]>([]);
+  const [completedCertIds, setCompletedCertIds] = useState<string[]>(initialEnrollmentSeed.compIds);
   const [candidateCertificates, setCandidateCertificates] = useState<Certificate[]>([]);
   const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>([]);
-  const [examEnrollments, setExamEnrollments] = useState<any[]>([]);
+  const [examEnrollments, setExamEnrollments] = useState<any[]>(initialEnrollmentSeed.ees);
 
   // Modals
   const [selectedForLevelModal, setSelectedForLevelModal] = useState<Certification | null>(null);
@@ -159,45 +181,12 @@ export const CandidateCertifications: React.FC = () => {
         const freshEnrolledRaw = Array.isArray((statusRes as any).enrolledExamIds)
           ? (statusRes as any).enrolledExamIds
           : (Array.isArray(statusRes.enrolledCertIds) ? statusRes.enrolledCertIds : []);
-        let combinedExamEnrollments = Array.isArray((statusRes as any).examEnrollments) ? [...(statusRes as any).examEnrollments] : [];
-        const extraEnrolledIds = [...freshEnrolledRaw];
-        let combinedCerts = Array.isArray(statusRes.certificates) ? [...statusRes.certificates] : [];
+        const combinedExamEnrollments = Array.isArray((statusRes as any).examEnrollments) ? [...(statusRes as any).examEnrollments] : [];
+        const combinedCerts = Array.isArray(statusRes.certificates) ? [...statusRes.certificates] : [];
 
-        if (user?.uid || user?.email) {
-          const [fsEnrollments, fsCerts] = await Promise.all([
-            fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
-            fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
-          ]);
-          if (seq !== fetchSeqRef.current) return;
-          if (fsEnrollments.length > 0) {
-            const eeMap = new Map<string, any>();
-            for (const ee of [...combinedExamEnrollments, ...fsEnrollments]) {
-              if (!ee) continue;
-              const k = ee.examId || `${ee.certificationId}__${normalizeLevelKey(ee.examLevel || ee.certificationLevel)}`;
-              eeMap.set(k, ee);
-            }
-            combinedExamEnrollments = Array.from(eeMap.values());
-            fsEnrollments.forEach((ee: any) => {
-              const pSt = String(ee?.paymentStatus || '').toUpperCase();
-              const eSt = String(ee?.examStatus || '').toUpperCase();
-              if (eSt === 'COMPLETED') {
-                if (ee.examId) freshCompleted.push(ee.examId);
-              } else if (pSt === 'PAID' || pSt === 'SUCCESS') {
-                if (ee.examId) extraEnrolledIds.push(ee.examId);
-                if (ee.examCode) extraEnrolledIds.push(ee.examCode);
-              }
-            });
-          }
-          if (fsCerts.length > 0) {
-            const certMap = new Map<string, any>();
-            for (const c of [...combinedCerts, ...fsCerts]) {
-              if (c) certMap.set(String(c.certificateNo || c.id), c);
-            }
-            combinedCerts = Array.from(certMap.values());
-          }
-        }
-
-        const freshEnrolled = Array.from(new Set(extraEnrolledIds)).filter((id: string) => !freshCompleted.includes(id));
+        const freshEnrolled: string[] = Array.from(
+          new Set<string>(freshEnrolledRaw.map((id: any) => String(id)))
+        ).filter((id: string) => !freshCompleted.includes(id));
         setEnrolledCertIds(freshEnrolled);
         setCompletedCertIds(freshCompleted);
         if (Array.isArray(statusRes.enrollments)) {
@@ -219,6 +208,28 @@ export const CandidateCertifications: React.FC = () => {
         if (combinedCerts.length > 0 || Array.isArray(statusRes.certificates)) {
           setCandidateCertificates(combinedCerts);
         }
+      } else if (isAuthed && (user?.uid || user?.email)) {
+        const [fsEnrollments, fsCerts] = await Promise.all([
+          fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
+          fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
+        ]);
+        if (seq !== fetchSeqRef.current) return;
+        const freshCompleted: string[] = [];
+        const extraEnrolledIds: string[] = [];
+        fsEnrollments.forEach((ee: any) => {
+          const pSt = String(ee?.paymentStatus || '').toUpperCase();
+          const eSt = String(ee?.examStatus || '').toUpperCase();
+          if (eSt === 'COMPLETED' && ee?.result?.passed !== false) {
+            if (ee.examId) freshCompleted.push(ee.examId);
+          } else if (pSt === 'PAID' || pSt === 'SUCCESS') {
+            if (ee.examId) extraEnrolledIds.push(ee.examId);
+            if (ee.examCode) extraEnrolledIds.push(ee.examCode);
+          }
+        });
+        setEnrolledCertIds(Array.from(new Set(extraEnrolledIds)).filter((id) => !freshCompleted.includes(id)));
+        setCompletedCertIds(Array.from(new Set(freshCompleted)));
+        if (fsEnrollments.length > 0) setExamEnrollments(fsEnrollments);
+        if (fsCerts.length > 0) setCandidateCertificates(fsCerts);
       }
     } catch (err) {
       console.error('Failed to load certifications data:', err);
@@ -1042,8 +1053,10 @@ export const CandidateCertifications: React.FC = () => {
                   {/* Bottom Price + Action Pill */}
                   <div className="relative z-10 mt-2.5 flex items-center justify-between gap-3">
                     <div className="flex items-baseline gap-1.5 flex-shrink-0">
-                      <span className="text-[10.5px] font-bold text-[#081B3A]">Exam Fee (INR)</span>
-                      <span className="text-xl font-black text-[#081B3A] leading-none">{formatInr(displayInrFee)}</span>
+                      <span className="text-[10.5px] font-bold text-[#081B3A]">Exam Fee (USD)</span>
+                      <span className="text-xl font-black text-[#081B3A] leading-none">
+                        {formatUsd(displayUsdFee > 0 ? displayUsdFee : getUsdPrice({ examFeeINR: displayInrFee }))}
+                      </span>
                     </div>
 
                     <button
@@ -1506,11 +1519,11 @@ export const CandidateCertifications: React.FC = () => {
                     )}
 
                     <div className="text-right">
-                      <span className="text-[10px] text-gray-400 sm:hidden block font-medium">Exam Fee (INR)</span>
+                      <span className="text-[10px] text-gray-400 sm:hidden block font-medium">Exam Fee (USD)</span>
                       <span className="text-base sm:text-lg font-black text-[#10264B]">
-                        {formatInr(displayInrFee)}
+                        {formatUsd(displayUsdFee > 0 ? displayUsdFee : getUsdPrice({ examFeeINR: displayInrFee }))}
                       </span>
-                      <span className="text-[10px] text-gray-400 block font-semibold">INR</span>
+                      <span className="text-[10px] text-gray-400 block font-semibold">USD</span>
                     </div>
                   </div>
 

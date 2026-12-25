@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { formatInr } from '../utils/currency';
+import { formatUsd, getUsdPrice } from '../utils/currency';
 import {
   GraduationCap,
   X,
@@ -353,15 +353,15 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Right: Divider & Exam Fee (INR) */}
+                    {/* Right: Divider & Exam Fee (USD) */}
                     <div className="text-right pl-2.5 sm:pl-3 border-l border-slate-200 flex-shrink-0 min-w-[82px]">
                       <span className="text-[8.5px] text-slate-500 font-semibold block uppercase tracking-wider">
                         Exam Fee
                       </span>
                       <span className="text-sm sm:text-base font-black text-[#10264B]">
-                        {formatInr(lvl.feeINR)}
+                        {formatUsd(lvl.feeUSD > 0 ? lvl.feeUSD : getUsdPrice({ examFeeINR: lvl.feeINR }))}
                       </span>
-                      <span className="text-[8.5px] font-bold text-slate-400 block uppercase">INR</span>
+                      <span className="text-[8.5px] font-bold text-slate-400 block uppercase">USD</span>
                     </div>
                   </div>
                 </div>

@@ -114,8 +114,21 @@ async function allocateCounterNextValue(counterName, minFloor) {
  * Never overwrites existing historical `AICQB-` IDs on login.
  */
 export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferredCandidateId = '' } = {}) {
+  const cleanPref = preferredCandidateId ? String(preferredCandidateId).trim() : '';
+  if (isValidCanonicalCandidateId(cleanPref)) {
+    const cleanEmailFast = (email || '').trim().toLowerCase();
+    const cleanUidFast = uid ? String(uid).trim() : '';
+    const existingFast = db.findOne(
+      'users',
+      (u) => u && u.candidateId === cleanPref && ((cleanUidFast && u.uid !== cleanUidFast && u.id !== cleanUidFast) || (cleanEmailFast && u.email && u.email.toLowerCase() !== cleanEmailFast))
+    );
+    if (!existingFast) {
+      return cleanPref;
+    }
+  }
+
   return withSerializedQueue(async () => {
-    await db.hydrateCollections(['users', 'candidates', 'payments', 'enrollments', 'examEnrollments'], { force: true });
+    await db.hydrateCollections(['users', 'candidates', 'payments', 'enrollments', 'examEnrollments'], { force: false });
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanUid = uid ? String(uid).trim() : '';
 

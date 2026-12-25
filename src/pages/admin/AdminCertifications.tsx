@@ -3,6 +3,7 @@ import { api } from '../../services/api';
 import { Certification, CertificationDomain, CertificationLevel } from '../../types';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { formatUsd, getUsdPrice } from '../../utils/currency';
 import {
   Award,
   Plus,
@@ -807,7 +808,7 @@ export const AdminCertifications: React.FC = () => {
                   <th className="py-3 px-2 w-[15%]">Certification Name</th>
                   <th className="py-3 px-2 w-[14%]">Domain</th>
                   <th className="py-3 px-2 w-[12%]">Levels</th>
-                  <th className="py-3 px-2 w-[13%]">Exam Fee (INR / USD)</th>
+                  <th className="py-3 px-2 w-[13%]">Exam Fee (USD)</th>
                   <th className="py-3 px-2 text-center w-[9%]">Status</th>
                   <th className="py-3 px-2 w-[10%]">Created Date</th>
                   <th className="py-3 px-2 text-right w-[10%]">Actions</th>
@@ -897,15 +898,14 @@ export const AdminCertifications: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* EXAM FEE (INR / USD) */}
+                          {/* EXAM FEE (USD) */}
                           <td className="py-3 px-2 whitespace-nowrap">
                             <div className="space-y-1.5 text-[10.5px] font-bold text-[#0A1D37] font-mono">
                               {certLevels.map((lvl: any, lIdx: number) => {
-                                const inr = Number(lvl.examFeeINR ?? lvl.examFee ?? 0);
-                                const usd = Number(lvl.examFeeUSD ?? (inr / 85));
+                                const usd = getUsdPrice({ examFeeUSD: lvl.examFeeUSD, examFeeINR: lvl.examFeeINR ?? lvl.examFee });
                                 return (
                                   <div key={lIdx}>
-                                    ₹{inr.toLocaleString('en-IN')} / ${usd.toFixed(2).replace(/\.00$/, '')}
+                                    {formatUsd(usd)} USD
                                   </div>
                                 );
                               })}

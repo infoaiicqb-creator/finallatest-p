@@ -391,7 +391,7 @@ export async function upsertExamEnrollmentAtomic(payload = {}, { strict = false 
 
 const candidateHydrationInFlight = new Map();
 const candidateHydratedAt = new Map();
-const CANDIDATE_HYDRATION_TTL_MS = 6000;
+const CANDIDATE_HYDRATION_TTL_MS = 20000;
 
 export function invalidateCandidateHydration(uid, candidateId, email) {
   [uid, candidateId, email ? String(email).toLowerCase().trim() : null].filter(Boolean).forEach((k) => {
@@ -411,12 +411,19 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
   const emailLower = email ? String(email).trim().toLowerCase() : '';
   const dedupKey = `${uid || ''}::${candidateId || ''}::${emailLower}`;
   if (!force && !strict) {
-    const lastTs = candidateHydratedAt.get(String(uid || candidateId || emailLower)) || 0;
+    const lastTs = Math.max(
+      uid ? Number(candidateHydratedAt.get(String(uid)) || 0) : 0,
+      candidateId ? Number(candidateHydratedAt.get(String(candidateId)) || 0) : 0,
+      emailLower ? Number(candidateHydratedAt.get(emailLower) || 0) : 0
+    );
     if (lastTs && Date.now() - lastTs < CANDIDATE_HYDRATION_TTL_MS) {
       return true;
     }
-    if (candidateHydrationInFlight.has(dedupKey)) {
-      return candidateHydrationInFlight.get(dedupKey);
+    const existingInFlight =
+      candidateHydrationInFlight.get(dedupKey) ||
+      (uid ? candidateHydrationInFlight.get(`uid:${uid}`) : null);
+    if (existingInFlight) {
+      return existingInFlight;
     }
   }
 
@@ -466,11 +473,13 @@ export async function hydrateCandidateStateFromFirestore(uid, candidateId, email
       return false;
     } finally {
       candidateHydrationInFlight.delete(dedupKey);
+      if (uid) candidateHydrationInFlight.delete(`uid:${uid}`);
     }
   })();
 
   if (!strict) {
     candidateHydrationInFlight.set(dedupKey, runPromise);
+    if (uid) candidateHydrationInFlight.set(`uid:${uid}`, runPromise);
   }
   return runPromise;
 }
@@ -482,14 +491,8 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
   const fbStatus = getFirebaseStatus();
   if (fbStatus.isConnected) {
     try {
-      const [, eeBatches] = await Promise.all([
-        hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict: strictFirestore }),
-        Promise.all([
-          uid ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateUid', '==', uid), { strict: strictFirestore }) : Promise.resolve([]),
-          candidateId ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateId', '==', candidateId), { strict: strictFirestore }) : Promise.resolve([]),
-          email ? fetchCollectionFromFirestore('examEnrollments', ref => ref.where('candidateEmail', '==', email.toLowerCase()), { strict: strictFirestore }) : Promise.resolve([]),
-        ]),
-      ]);
+      await hydrateCandidateStateFromFirestore(uid, candidateId, email, { strict: strictFirestore });
+      const eeBatches = [db.find('examEnrollments', e => matchesCandidateEnrollment(e, uid, candidateId, email))];
 
       for (const docs of eeBatches) {
         for (const doc of docs) {

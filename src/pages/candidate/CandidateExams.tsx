@@ -42,20 +42,86 @@ export const CandidateExams: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navLevel = searchParams.get('level') || (location.state as any)?.level;
 
-  const { user, candidate, loading: authLoading } = useAuth();
+  const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
   const candidateId = user?.candidateId || candidate?.candidateId || '';
 
-  const [activeTab, setActiveTab] = useState<'upcoming' | 'completed' | 'all'>('all');
-  const [upcoming, setUpcoming] = useState<any[]>(() => {
+  const initialSeed = React.useMemo(() => {
     const stateSchedule = (location.state as any)?.newSchedule;
-    return stateSchedule ? [stateSchedule] : [];
-  });
-  const [completed, setCompleted] = useState<any[]>([]);
+    const upList: any[] = stateSchedule ? [stateSchedule] : [];
+    const compList: any[] = [];
+    for (const ee of Array.isArray(authExamEnrollments) ? authExamEnrollments : []) {
+      if (!ee) continue;
+      const pSt = String(ee.paymentStatus || '').toUpperCase();
+      const eSt = String(ee.examStatus || '').toUpperCase();
+      const enrSt = String(ee.enrollmentStatus || '').toUpperCase();
+      const isPassDone = (eSt === 'COMPLETED' || eSt === 'PASSED') && ee?.result?.passed !== false;
+      if (isPassDone) {
+        compList.push({
+          id: ee.scheduleId || `comp_${ee.examId || ee.id}`,
+          examId: ee.examId,
+          certificationId: ee.certificationId,
+          certificationCode: ee.certificationCode || ee.examCode,
+          certificationName: ee.examName,
+          examName: ee.examName,
+          level: ee.examLevel,
+          examLevel: ee.examLevel,
+          certificationLevel: ee.examLevel,
+          score: ee.result?.score ?? ee.result?.percentage,
+          percentage: ee.result?.percentage,
+          passed: true,
+          completed: true,
+          examStatus: 'COMPLETED',
+          certificateNo: ee.result?.certificateNo || null,
+        });
+        continue;
+      }
+      if (['FAILED', 'PAYMENT_FAILED', 'PENDING', 'PAYMENT_PENDING', 'UNPAID', 'CANCELLED', 'CANCELED', 'REFUNDED', 'REVOKED'].includes(pSt)) continue;
+      if (pSt !== 'PAID' && !['PAID', 'ENROLLED', 'RE-ENROLLED', 'RE_ENROLLED', 'IN_PROGRESS', 'EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt)) continue;
+      const isFailedState =
+        ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt) ||
+        ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS'].includes(enrSt) ||
+        Boolean(ee.reEnrollRequired) ||
+        ee.attemptsRemaining === 0;
+      const isReEnrState = Boolean(ee.isReEnrollment || enrSt === 'RE-ENROLLED' || enrSt === 'RE_ENROLLED' || eSt === 'RE-ENROLLED');
+      if (!upList.some((u) => u.examId === ee.examId)) {
+        upList.push({
+          id: ee.scheduleId || `sch_${ee.id}`,
+          scheduleId: ee.scheduleId || `sch_${ee.id}`,
+          examId: ee.examId,
+          examName: ee.examName,
+          examCode: ee.examCode,
+          certificationId: ee.certificationId,
+          certificationName: ee.examName,
+          certificationCode: ee.certificationCode,
+          level: ee.examLevel,
+          examLevel: ee.examLevel,
+          certificationLevel: ee.examLevel,
+          durationMinutes: ee.examDuration || 90,
+          passingPercentage: ee.passingPercentage || 70,
+          paymentStatus: 'Paid',
+          enrollmentStatus: isFailedState ? 'Exam Failed' : (isReEnrState ? 'Re-Enrolled' : (ee.enrollmentStatus || 'Paid')),
+          examStatus: isFailedState ? 'Exam Failed' : (isReEnrState ? 'Re-Enrolled' : (ee.examStatus || 'Enrolled')),
+          reEnrollRequired: isFailedState,
+          attemptsCompleted: isFailedState ? 1 : Number(ee.attemptsCompleted ?? 0),
+          attemptsRemaining: isFailedState ? 0 : 1,
+          totalAttemptsAllowed: 1,
+          attemptCycle: ee.attemptCycle ?? 1,
+          scheduledTime: 'Available Now • Online Proctored',
+          purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
+        });
+      }
+    }
+    return { upList, compList };
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<'upcoming' | 'completed' | 'all'>('all');
+  const [upcoming, setUpcoming] = useState<any[]>(initialSeed.upList);
+  const [completed, setCompleted] = useState<any[]>(initialSeed.compList);
   const [attemptHistory, setAttemptHistory] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => initialSeed.upList.length === 0 && initialSeed.compList.length === 0);
   const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string; certificationId?: string } | null>(null);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
   const [selectedExamForGuidelines, setSelectedExamForGuidelines] = useState<any>(null);
@@ -215,7 +281,9 @@ export const CandidateExams: React.FC = () => {
     if (authLoading || !(user || getAuthToken())) return;
     const seq = ++fetchSeqRef.current;
     try {
-      setLoading(true);
+      if (upcoming.length === 0 && completed.length === 0 && attemptHistory.length === 0) {
+        setLoading(true);
+      }
       const res = await api.getMySchedules();
       if (seq !== fetchSeqRef.current) return;
       if (res && res.success) {
@@ -306,8 +374,8 @@ export const CandidateExams: React.FC = () => {
           }
         }
 
-        // If backend returned empty upcoming (e.g. cold serverless container without Admin SDK env), read directly from Client Firestore
-        if (mergedUpcoming.length === 0 && (user?.uid || user?.email)) {
+        // If backend returned no examEnrollments array (e.g. cold serverless container without Admin SDK env), read directly from Client Firestore
+        if (!Array.isArray((res as any).examEnrollments) && mergedUpcoming.length === 0 && (user?.uid || user?.email)) {
           const fsEnrollments = await fetchCandidateEnrollmentsFromClientFirestore(
             user?.uid,
             user?.email,

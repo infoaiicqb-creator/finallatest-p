@@ -13,11 +13,61 @@ import {
 import { normalizeLevelKey, canonicalLevelName, getLevelExamCode } from '../../utils/examLevels';
 
 export const CandidateCertificates: React.FC = () => {
-  const { user, candidate, loading: authLoading } = useAuth();
+  const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
-  const [certificates, setCertificates] = useState<Certificate[]>([]);
-  const [enrolledExams, setEnrolledExams] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCertSeed = React.useMemo(() => {
+    const earned: Certificate[] = [];
+    const inProg: any[] = [];
+    for (const ee of Array.isArray(authExamEnrollments) ? authExamEnrollments : []) {
+      if (!ee) continue;
+      const pSt = String(ee.paymentStatus || '').toUpperCase();
+      const eSt = String(ee.examStatus || '').toUpperCase();
+      const lvlName = canonicalLevelName(ee.examLevel || ee.certificationLevel);
+      if (eSt === 'COMPLETED' && (ee.result?.passed === true || Boolean(ee.result?.certificateNo))) {
+        const certNo = ee.result?.certificateNo || `AIICQB-${getLevelExamCode(ee.certificationCode || 'ST', lvlName)}-${new Date().getFullYear()}`;
+        earned.push({
+          id: ee.result?.certificateId || certNo,
+          certificateNo: certNo,
+          candidateUid: ee.candidateUid || user?.uid,
+          candidateId: ee.candidateId,
+          candidateName: ee.candidateName || user?.fullName || 'Candidate',
+          certificationId: ee.certificationId,
+          certificationName: ee.examName || 'AIICQB Certification',
+          certificationCode: ee.certificationCode || ee.examCode,
+          credentialLevel: lvlName,
+          certificationLevel: lvlName,
+          grade: ee.result?.grade || 'Verified Pass',
+          percentage: ee.result?.percentage,
+          score: ee.result?.score ?? ee.result?.percentage,
+          issueDate: ee.completedAt || ee.updatedAt || new Date().toISOString(),
+          issueDateFormatted: ee.completedAt ? new Date(ee.completedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Verified',
+          validUntilFormatted: '3 Years Validity',
+          status: 'Issued',
+        } as any);
+      } else if (
+        (pSt === 'PAID' || pSt === 'SUCCESS') &&
+        !ee.reEnrollRequired &&
+        ee.attemptsRemaining !== 0 &&
+        !['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt)
+      ) {
+        inProg.push({
+          id: ee.scheduleId || `sch_${ee.id}`,
+          examId: ee.examId,
+          certificationId: ee.certificationId,
+          certificationCode: ee.certificationCode || ee.examCode,
+          certificationName: ee.examName,
+          examName: ee.examName,
+          level: lvlName,
+          examLevel: lvlName,
+          certificationLevel: lvlName,
+        });
+      }
+    }
+    return { earned, inProg };
+  }, []);
+  const [certificates, setCertificates] = useState<Certificate[]>(initialCertSeed.earned);
+  const [enrolledExams, setEnrolledExams] = useState<any[]>(initialCertSeed.inProg);
+  const [loading, setLoading] = useState(() => initialCertSeed.earned.length === 0 && initialCertSeed.inProg.length === 0);
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [activeTab, setActiveTab] = useState<'earned' | 'progress'>('earned');
 
@@ -52,12 +102,19 @@ export const CandidateCertificates: React.FC = () => {
     const seq = ++fetchSeqRef.current;
     try {
       const resolvedCid = candidate?.candidateId || user?.candidateId;
-      const [resCert, resSched, fsCerts, fsEe] = await Promise.all([
+      const [resCert, resSched] = await Promise.all([
         api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
         api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [], examEnrollments: [] })),
-        fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, resolvedCid),
-        fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, resolvedCid),
       ]);
+
+      let fsCerts: any[] = [];
+      let fsEe: any[] = [];
+      if (!resCert?.success || !resSched?.success) {
+        [fsCerts, fsEe] = await Promise.all([
+          fetchCandidateCertificatesFromClientFirestore(user?.uid, user?.email, resolvedCid),
+          fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, resolvedCid),
+        ]);
+      }
 
       if (seq !== fetchSeqRef.current) return;
 

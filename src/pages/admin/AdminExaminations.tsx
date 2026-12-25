@@ -2120,8 +2120,9 @@ export const AdminExaminations: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-[#10264B]">
-                            <span>₹{Number(lvl.examFee).toLocaleString('en-IN')}</span>
-                            {lvl.examFeeUSD && <span className="text-gray-400 text-[10px] block font-normal">${lvl.examFeeUSD} USD</span>}
+                            <span>
+                              ${Number(lvl.examFeeUSD ?? (Number(lvl.examFee || 0) / 85)).toLocaleString('en-US', { minimumFractionDigits: Number(lvl.examFeeUSD || 0) % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })} USD
+                            </span>
                           </td>
                           <td className="py-3 px-4 text-gray-700 font-semibold">
                             <div className="flex items-center space-x-1">

@@ -260,6 +260,9 @@ async function reconcilePaymentWithRazorpay(payment, req = null) {
   return { fulfilled: false, payment };
 }
 
+const reconcileInFlightMap = new Map();
+const reconcileRecentMap = new Map();
+
 export async function reconcilePendingPaymentsForCandidate(uid, candidateId, email) {
   await hydrateCandidateStateFromFirestore(uid, candidateId, email);
   const twoDaysAgoMs = Date.now() - 48 * 60 * 60 * 1000;
@@ -275,12 +278,27 @@ export async function reconcilePendingPaymentsForCandidate(uid, candidateId, ema
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
     .slice(0, 3);
 
-  let reconciledCount = 0;
-  for (const pay of candidatePayments) {
-    const res = await reconcilePaymentWithRazorpay(pay, null);
-    if (res?.fulfilled) reconciledCount++;
-  }
-  return reconciledCount;
+  if (candidatePayments.length === 0) return 0;
+
+  const key = String(uid || candidateId || email || 'anon');
+  const lastAt = reconcileRecentMap.get(key) || 0;
+  if (Date.now() - lastAt < 10000) return 0;
+  if (reconcileInFlightMap.has(key)) return reconcileInFlightMap.get(key);
+
+  const runPromise = (async () => {
+    try {
+      const outcomes = await Promise.race([
+        Promise.all(candidatePayments.map(pay => reconcilePaymentWithRazorpay(pay, null).catch(() => null))),
+        new Promise(resolve => setTimeout(() => resolve([]), 2500)),
+      ]);
+      reconcileRecentMap.set(key, Date.now());
+      return Array.isArray(outcomes) ? outcomes.filter(r => r?.fulfilled).length : 0;
+    } finally {
+      reconcileInFlightMap.delete(key);
+    }
+  })();
+  reconcileInFlightMap.set(key, runPromise);
+  return runPromise;
 }
 
 export async function reconcileCandidatePaymentsEndpoint(req, res) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api';
-import { Building2, CheckCircle2, ArrowRight, Loader2, Globe2 } from 'lucide-react';
+import { resolveCompanyPartnersForDisplay } from '../../components/PartnerLogos';
+import { Building2, CheckCircle2, ArrowRight } from 'lucide-react';
 
 export const Partners: React.FC = () => {
   const [partners, setPartners] = useState<any[]>([]);
@@ -67,30 +68,40 @@ export const Partners: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-200 p-8 sm:p-10 shadow-sm">
-        {loading ? (
-          <div className="py-10 text-center">
-            <Loader2 className="w-7 h-7 animate-spin text-[#F47716] mx-auto" />
-          </div>
-        ) : partners.length === 0 ? (
-          <p className="text-center text-xs text-gray-500 py-6">No authorized training partners found in database.</p>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 gap-5">
-            {partners.map((p) => (
+        {loading && partners.length === 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
+            {resolveCompanyPartnersForDisplay([]).map((p) => (
               <div
-                key={p.id || p.name}
-                className="p-5 rounded-xl border border-gray-200 hover:border-orange-300 transition-all hover:shadow-md bg-slate-50/50 flex items-center gap-4"
+                key={p.key}
+                className="p-5 rounded-xl border border-gray-200 hover:border-orange-300 transition-all hover:shadow-md bg-slate-50/50 flex flex-col items-center justify-center gap-2 h-28"
               >
-                <div className="w-11 h-11 rounded-xl bg-blue-50 text-[#10264B] flex items-center justify-center flex-shrink-0 border border-blue-100">
-                  <Building2 className="w-5 h-5 text-[#F47716]" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-[#10264B] truncate">{p.name || p.companyName}</h3>
-                  <p className="text-xs text-gray-500 truncate">{p.tier || p.category}</p>
-                  <p className="text-[11px] text-gray-400 flex items-center gap-1 mt-0.5">
-                    <Globe2 className="w-3 h-3" />
-                    <span>{p.country || 'Global'}</span>
-                  </p>
-                </div>
+                {p.Logo ? (
+                  <p.Logo className="h-9 w-auto max-w-full" />
+                ) : (
+                  <Building2 className="w-6 h-6 text-[#F47716]" />
+                )}
+                <span className="text-[11px] font-semibold text-gray-500 text-center truncate max-w-full">{p.category}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
+            {resolveCompanyPartnersForDisplay(partners).map((p) => (
+              <div
+                key={p.key}
+                className="p-5 rounded-xl border border-gray-200 hover:border-orange-300 transition-all hover:shadow-md bg-slate-50/50 flex flex-col items-center justify-center gap-2 h-28 text-center"
+              >
+                {p.Logo ? (
+                  <p.Logo className="h-9 w-auto max-w-full" />
+                ) : p.logoUrl ? (
+                  <img src={p.logoUrl} alt={p.name} className="h-10 w-auto max-w-full object-contain" />
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-5 h-5 text-[#F47716]" />
+                    <span className="text-sm font-bold text-[#10264B] truncate">{p.name}</span>
+                  </div>
+                )}
+                <p className="text-[11px] text-gray-500 truncate max-w-full">{p.category}</p>
               </div>
             ))}
           </div>

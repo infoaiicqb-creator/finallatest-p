@@ -63,6 +63,7 @@ export interface SessionReplacedNotice {
 interface AuthContextType {
   user: User | null;
   candidate: CandidateProfile | null;
+  examEnrollments: any[];
   loading: boolean;
   sessionReplacedNotice: SessionReplacedNotice | null;
   clearSessionReplacedNotice: () => void;
@@ -153,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [candidate, setCandidate] = useState<CandidateProfile | null>(() => {
     return readStoredObject<CandidateProfile>('aicqb_candidate');
   });
+  const [examEnrollments, setExamEnrollments] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(() => {
     // Wait until stored session or Firebase Auth initialization completes before allowing route guards to redirect
     if (getAuthToken() && !readStoredObject<User>('aicqb_user')) return true;
@@ -199,6 +201,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearApiCache();
       setUser(null);
       setCandidate(null);
+      setExamEnrollments([]);
       setLoading(false);
       auth.signOut().catch(() => { });
       const defaultMsg =
@@ -233,6 +236,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setCandidate(refreshed.candidate);
             localStorage.setItem('aicqb_candidate', JSON.stringify(refreshed.candidate));
           }
+          if (Array.isArray(refreshed.examEnrollments)) {
+            setExamEnrollments(refreshed.examEnrollments);
+          }
           return refreshed.token;
         }
       } catch (_) { }
@@ -265,6 +271,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setCandidate(synced.candidate);
                 localStorage.setItem('aicqb_candidate', JSON.stringify(synced.candidate));
               }
+              if (Array.isArray(synced.examEnrollments)) {
+                setExamEnrollments(synced.examEnrollments);
+              }
               return synced.token;
             }
           } catch (_) { }
@@ -287,6 +296,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!token) {
       setUser(null);
       setCandidate(null);
+      setExamEnrollments([]);
       setLoading(false);
       isRefreshingRef.current = false;
       return;
@@ -304,6 +314,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data && data.success && data.user) {
         setUser(data.user);
         setCandidate(data.candidate || null);
+        if (Array.isArray(data.examEnrollments)) {
+          setExamEnrollments(data.examEnrollments);
+        }
         localStorage.setItem('aicqb_user', JSON.stringify(data.user));
         if (data.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(data.candidate));
         setLoading(false);
@@ -329,6 +342,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('aicqb_candidate');
         setUser(null);
         setCandidate(null);
+        setExamEnrollments([]);
       } else {
         // Network timeout / offline: retain cached user to guarantee zero-flicker experience
         const cachedUser = localStorage.getItem('aicqb_user');
@@ -573,6 +587,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setAuthToken(synced.token);
             setUser(synced.user);
             setCandidate(synced.candidate || null);
+            if (Array.isArray(synced.examEnrollments)) {
+              setExamEnrollments(synced.examEnrollments);
+            }
             localStorage.setItem('aicqb_user', JSON.stringify(synced.user));
             if (synced.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(synced.candidate));
             return synced;
@@ -650,6 +667,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthToken(token);
       setUser(finalUser);
       setCandidate(finalCand);
+      setExamEnrollments([]);
       localStorage.setItem('aicqb_user', JSON.stringify(finalUser));
       localStorage.setItem('aicqb_candidate', JSON.stringify(finalCand));
 
@@ -681,13 +699,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.success && data.token) {
         const assignedSessionId = data.sessionId || createClientSessionId();
         if (data.firebaseCustomToken && (!auth.currentUser || auth.currentUser.uid !== data.user?.uid)) {
-          await signInWithCustomToken(auth, data.firebaseCustomToken).catch(() => {});
+          signInWithCustomToken(auth, data.firebaseCustomToken).catch(() => {});
         } else if (
           auth.currentUser?.email &&
           data.user?.email &&
           auth.currentUser.email.toLowerCase() !== data.user.email.toLowerCase()
         ) {
-          await auth.signOut().catch(() => { });
+          auth.signOut().catch(() => { });
         }
         clearCandidateStorage();
         clearApiCache();
@@ -697,6 +715,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAuthToken(data.token);
         setUser(data.user);
         setCandidate(data.candidate);
+        setExamEnrollments(Array.isArray(data.examEnrollments) ? data.examEnrollments : []);
         localStorage.setItem('aicqb_user', JSON.stringify(data.user));
         if (data.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(data.candidate));
         return data;
@@ -935,7 +954,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (backendData?.success && backendData?.token) {
         if (backendData.firebaseCustomToken && (!auth.currentUser || auth.currentUser.uid !== backendData.user?.uid)) {
-          await signInWithCustomToken(auth, backendData.firebaseCustomToken).catch(() => {});
+          signInWithCustomToken(auth, backendData.firebaseCustomToken).catch(() => {});
         }
       } else if (firebaseUid) {
         try {
@@ -1000,6 +1019,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setUser(finalUser);
       setCandidate(finalCand);
+      setExamEnrollments(Array.isArray(backendData?.examEnrollments) ? backendData.examEnrollments : []);
       localStorage.setItem('aicqb_user', JSON.stringify(finalUser));
       localStorage.setItem('aicqb_candidate', JSON.stringify(finalCand));
 
@@ -1048,6 +1068,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSessionId(null);
     setUser(null);
     setCandidate(null);
+    setExamEnrollments([]);
     localStorage.removeItem('aicqb_user');
     localStorage.removeItem('aicqb_candidate');
     localStorage.removeItem('aicqb_session_started_at');
@@ -1076,6 +1097,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         candidate,
+        examEnrollments,
         loading,
         sessionReplacedNotice,
         clearSessionReplacedNotice,

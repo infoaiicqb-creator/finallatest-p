@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { Certification } from '../../types';
-import { formatInr, getInrPrice } from '../../utils/currency';
+import { formatUsd, getUsdPrice } from '../../utils/currency';
 import { useAuth } from '../../context/AuthContext';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
@@ -160,8 +160,8 @@ export const CertificationDetails: React.FC = () => {
         <div className="md:text-right flex-shrink-0 space-y-2 border-t md:border-t-0 md:border-l border-gray-100 pt-4 md:pt-0 md:pl-6">
           <p className="text-xs text-gray-400 font-medium">Standard Examination Fee</p>
           <p className="text-3xl font-black text-[#10264B]">
-            {formatInr(getInrPrice(cert))}{' '}
-            <span className="text-xs font-bold text-slate-400 uppercase align-middle">INR</span>
+            {formatUsd(getUsdPrice(cert))}{' '}
+            <span className="text-xs font-bold text-slate-400 uppercase align-middle">USD</span>
           </p>
           <p className="text-[10px] text-slate-500">All-inclusive certification examination fee</p>
           <button
@@ -251,8 +251,8 @@ export const CertificationDetails: React.FC = () => {
           <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4 sticky top-28">
             <h3 className="font-bold text-sm text-[#10264B] uppercase tracking-wider">Candidate Enrollment</h3>
             <div className="border-b border-gray-100 pb-4">
-              <span className="text-3xl font-black text-[#10264B]">{formatInr(getInrPrice(cert))}</span>
-              <span className="text-xs font-bold text-slate-500 ml-1">INR</span>
+              <span className="text-3xl font-black text-[#10264B]">{formatUsd(getUsdPrice(cert))}</span>
+              <span className="text-xs font-bold text-slate-500 ml-1">USD</span>
               <span className="text-xs text-gray-400 ml-1.5">all inclusive</span>
             </div>
 
