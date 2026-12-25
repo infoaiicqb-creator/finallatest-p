@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
 
@@ -209,8 +210,17 @@ export function useFirestoreRealtimeSync(
       }
     } catch (_) {}
 
-    const unsubscribers: Array<() => void> = [];
-    if (auth.currentUser && db) {
+    let unsubscribers: Array<() => void> = [];
+    const clearSnapshotListeners = () => {
+      for (const unsub of unsubscribers) {
+        try { unsub(); } catch (_) {}
+      }
+      unsubscribers = [];
+    };
+
+    const attachSnapshotListeners = (fbUser: any) => {
+      clearSnapshotListeners();
+      if (!fbUser || !db) return;
       for (const colName of collections) {
         try {
           const q = query(collection(db, colName), limit(100));
@@ -229,19 +239,23 @@ export function useFirestoreRealtimeSync(
           unsubscribers.push(unsub);
         } catch (_) {}
       }
-    }
+    };
+
+    attachSnapshotListeners(auth.currentUser);
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      attachSnapshotListeners(fbUser);
+    });
 
     return () => {
       unsubscribeStream();
+      unsubAuth();
       window.removeEventListener('focus', triggerSafe);
       window.removeEventListener(SYNC_EVENT_NAME, triggerSafe);
       document.removeEventListener('visibilitychange', onVisibility);
       if (bc) {
         try { bc.close(); } catch (_) {}
       }
-      for (const unsub of unsubscribers) {
-        try { unsub(); } catch (_) {}
-      }
+      clearSnapshotListeners();
     };
   }, [collectionsKey, minIntervalMs, ...deps]);
 }

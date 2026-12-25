@@ -226,7 +226,7 @@ export const AdminLayout: React.FC = () => {
         </header>
 
         {/* Admin Page Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:px-8 lg:pt-6 lg:pb-14 relative z-10">
+        <main className="flex-1 p-4 sm:p-6 lg:px-8 lg:pt-6 lg:pb-14 relative">
           <Suspense fallback={<div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse" />}>
             <Outlet />
           </Suspense>

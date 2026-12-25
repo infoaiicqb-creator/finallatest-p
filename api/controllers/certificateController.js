@@ -124,7 +124,7 @@ async function formatVerifiedCertificate(cert) {
 
 export async function getCandidateCertificates(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'results', 'enrollments', 'examSchedules', 'systemSettings'], { force: true });
+    await db.hydrateCollections(['certificates', 'results', 'enrollments', 'examSchedules', 'systemSettings']);
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
     const email = req.user.email?.toLowerCase();
@@ -160,7 +160,7 @@ export async function verifyCertificate(req, res) {
       'examSchedules',
       'enrollments',
       'examEnrollments',
-    ], { force: true });
+    ]);
     const { certificateNo } = req.params;
     if (!certificateNo) {
       return res.status(400).json({ success: false, message: 'Certificate ID or Candidate ID is required' });
@@ -459,7 +459,7 @@ export async function verifyCertificate(req, res) {
 
 export async function getPublicCertificatesRegistry(req, res) {
   try {
-    await db.hydrateCollection('certificates', { force: true });
+    await db.hydrateCollection('certificates');
     const list = db.getCollection('certificates') || [];
     const publicList = list
       .filter(c => c && c.status === 'Issued')
@@ -484,7 +484,7 @@ export async function getPublicCertificatesRegistry(req, res) {
 
 export async function getAllCertificatesAdmin(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'certificateVerification'], { force: true });
+    await db.hydrateCollections(['certificates', 'certificateVerification']);
     const list = db.getCollection('certificates');
     const verifications = db.getCollection('certificateVerification');
 
@@ -709,7 +709,7 @@ export async function rejectCertificateAdmin(req, res) {
 
 export async function getVerificationStatsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['certificates', 'certificateVerification'], { force: true });
+    await db.hydrateCollections(['certificates', 'certificateVerification']);
     const list = db.getCollection('certificates') || [];
     const verifications = db.getCollection('certificateVerification') || [];
 
@@ -846,7 +846,7 @@ export async function updateCertificateAdmin(req, res) {
 
 export async function deleteCertificateAdmin(req, res) {
   try {
-    await db.hydrateCollection('certificates', { force: true });
+    await db.hydrateCollections(['certificates', 'certificateVerification'], { force: true });
     const { id } = req.params;
     const cert = db.findOne('certificates', c => c._firestoreDocId === id || c.id === id || c.certificateNo === id);
     if (!cert) {
@@ -854,7 +854,14 @@ export async function deleteCertificateAdmin(req, res) {
     }
 
     db.deleteDoc('certificates', cert._firestoreDocId || cert.id);
+    const linkedVerifs = (db.getCollection('certificateVerification') || []).filter(
+      v => v && (v.certificateId === cert.id || v.certificateNo === cert.certificateNo || v.certificateNumber === cert.certificateNo)
+    );
+    for (const v of linkedVerifs) {
+      db.deleteDoc('certificateVerification', v._firestoreDocId || v.id);
+    }
     db.invalidateCache('certificates');
+    db.invalidateCache('certificateVerification');
     await db.assertFirestoreSynced();
     logAudit(req, 'DELETE_CERTIFICATE', 'Certificate Management', `Deleted certificate: ${cert.certificateNo}`);
     return res.json({ success: true, message: 'Certificate deleted successfully' });

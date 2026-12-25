@@ -31,7 +31,7 @@ export const BlogInsights: React.FC = () => {
         <span className="text-xs font-bold text-[#F47716] uppercase tracking-wider">Knowledge Base</span>
         <h1 className="text-3xl font-extrabold text-[#10264B]">Blog & Insights</h1>
         <p className="text-xs sm:text-sm text-gray-500">
-          Latest updates, industry trends, exam tips and career guidance from the AICQB board.
+          Latest updates, industry trends, exam tips and career guidance from the AIICQB board.
         </p>
       </div>
 

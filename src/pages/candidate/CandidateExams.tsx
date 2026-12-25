@@ -361,37 +361,16 @@ export const CandidateExams: React.FC = () => {
               .sort((a: any, b: any) => new Date(b.submittedAt || b.createdAt || 0).getTime() - new Date(a.submittedAt || a.createdAt || 0).getTime())
           : [];
 
-        // Trust server truth directly so completed exams are NEVER re-injected from stale localStorage
+        // Trust server/Firestore truth directly (never read/write stale localStorage exam schedules)
         setUpcoming(mergedUpcoming);
         setCompleted(cleanCompleted);
         setAttemptHistory(completedAttHistory);
-        try {
-          localStorage.setItem('aicqb_my_upcoming', JSON.stringify(mergedUpcoming));
-          localStorage.setItem('aicqb_my_schedules', JSON.stringify(mergedUpcoming));
-          localStorage.setItem('aicqb_my_completed', JSON.stringify(cleanCompleted));
-          localStorage.setItem('aicqb_my_attempts', JSON.stringify(completedAttHistory));
-        } catch (_) { }
       } else {
-        // Retain previous in-memory state on transient error; never wipe loaded schedules
-        const localUpcoming = (() => {
-          try {
-            const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-            return raw ? JSON.parse(raw) : [];
-          } catch (_) { return []; }
-        })();
-        setUpcoming((prev) => (prev.length > 0 ? prev : localUpcoming));
         setSyncNotice('Synchronizing your enrollments with Firestore. Showing preserved exam state.');
       }
     } catch (err: any) {
       if (seq !== fetchSeqRef.current) return;
       console.error('Failed to load schedules:', err);
-      const localUpcoming = (() => {
-        try {
-          const raw = localStorage.getItem('aicqb_my_upcoming') || localStorage.getItem('aicqb_my_schedules');
-          return raw ? JSON.parse(raw) : [];
-        } catch (_) { return []; }
-      })();
-      setUpcoming((prev) => (prev.length > 0 ? prev : localUpcoming));
       setSyncNotice('Temporary sync issue loading latest exams. Your existing state is preserved.');
       if (err?.data?.temporarySyncError || err?.status === 503) {
         setTimeout(() => {
@@ -1370,7 +1349,7 @@ export const CandidateExams: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-black text-base sm:text-lg text-[#10264B]">
-                    AICQB Official Examination Guidelines
+                    AIICQB Official Examination Guidelines
                   </h3>
                   <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                     <p className="text-xs text-gray-500">

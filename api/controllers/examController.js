@@ -184,7 +184,7 @@ function isAttemptInActiveCycle(attempt, scheduleOrEnrollment) {
 
 export async function getExams(req, res) {
   try {
-    await db.hydrateCollection('exams', { force: true });
+    await db.hydrateCollection('exams');
     const list = db.getCollection('exams');
     return res.json({ success: true, count: list.length, exams: list });
   } catch (err) {
@@ -220,7 +220,7 @@ export async function getCandidateSchedules(req, res) {
       'certificates',
       'certifications',
       'examLevels',
-    ], { force: true });
+    ]);
 
     // Reconcile pending payments with Razorpay & hydrate latest Firestore records before assembling My Exams
     await reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0);
@@ -305,7 +305,7 @@ export async function getCandidateSchedules(req, res) {
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
         const resolvedCertId = payCertId || cert?.id;
-        const resolvedCertCode = payCertCode || cert?.code || 'AICQB-CERT';
+        const resolvedCertCode = payCertCode || cert?.code || 'AIICQB-CERT';
         const autoSchedule = {
           id: `sch_pay_${pay.id || Date.now()}`,
           scheduleId: `sch_pay_${pay.id || Date.now()}`,
@@ -375,7 +375,7 @@ export async function getCandidateSchedules(req, res) {
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
         const resolvedCertId = enrCertId || cert?.id;
-        const resolvedCertCode = enrCertCode || cert?.code || 'AICQB-CERT';
+        const resolvedCertCode = enrCertCode || cert?.code || 'AIICQB-CERT';
 
         const autoSchedule = {
           id: `sch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -2769,7 +2769,7 @@ export async function deleteExamAdmin(req, res) {
 
 export async function getQuestionsAdmin(req, res) {
   try {
-    await db.hydrateCollection('questions', { force: true });
+    await db.hydrateCollection('questions');
     const { certificationCode, level } = req.query;
     let questions = db.getCollection('questions');
 
@@ -3346,7 +3346,7 @@ export async function reviewSessionAdmin(req, res) {
 
 export async function getExamMonitoringAdmin(req, res) {
   try {
-    await db.hydrateCollections(['examAttempts', 'examSchedules', 'identityVerifications', 'examProctoringLogs'], { force: true });
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'identityVerifications', 'examProctoringLogs']);
     const attempts = db.getCollection('examAttempts');
     const schedules = db.getCollection('examSchedules');
     const allVerifications = db.getCollection('identityVerifications') || [];
@@ -3372,7 +3372,7 @@ export async function getExamMonitoringAdmin(req, res) {
         candidateId: att.candidateId || matchedSchedule?.candidateId || '',
         candidateEmail: att.candidateEmail || matchedSchedule?.candidateEmail || '',
         certificationName: att.certificationName || matchedSchedule?.certificationName || 'Certification Exam',
-        certificationCode: att.certificationCode || matchedSchedule?.certificationCode || 'AICQB',
+        certificationCode: att.certificationCode || matchedSchedule?.certificationCode || 'AIICQB',
         startTime: att.startTime || att.createdAt || new Date().toISOString(),
         status: att.status || 'in-progress',
         passed: att.passed,
@@ -3413,7 +3413,7 @@ export async function getExamMonitoringAdmin(req, res) {
 
 export async function getResultsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['results', 'certificates', 'examAttempts'], { force: true });
+    await db.hydrateCollections(['results', 'certificates', 'examAttempts']);
     const rawResults = db.getCollection('results');
     const certificates = db.getCollection('certificates');
     const allAttempts = db.getCollection('examAttempts');
@@ -3469,7 +3469,7 @@ export async function getResultsAdmin(req, res) {
 
 export async function getExamLevels(req, res) {
   try {
-    await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
+    await db.hydrateCollections(['examLevels', 'certifications']);
     const { certificationId, status } = req.query;
     let list = db.getCollection('examLevels') || [];
 
@@ -3556,7 +3556,7 @@ export async function createExamLevel(req, res) {
       id: newId,
       levelId,
       certificationId: cert ? cert.id : certificationId,
-      certificationCode: cert ? cert.code : 'AICQB-CERT',
+      certificationCode: cert ? cert.code : 'AIICQB-CERT',
       levelName: cleanLevelName,
       examFee: resolvedFee,
       examFeeINR: resolvedFee,
@@ -3738,7 +3738,7 @@ export async function deleteExamLevel(req, res) {
 
 export async function getExamRegistrations(req, res) {
   try {
-    await db.hydrateCollection('examRegistrations', { force: true });
+    await db.hydrateCollection('examRegistrations');
     const norm = (str) => (str || '').toString().trim().toLowerCase();
     const userUid = norm(req.user.uid);
     const userEmail = norm(req.user.email);

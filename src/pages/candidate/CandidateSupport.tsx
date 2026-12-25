@@ -411,7 +411,7 @@ export const CandidateSupport: React.FC = () => {
         </div>
 
         <div
-          onClick={() => alert('Accessing AICQB Knowledge Base & Frequently Asked Questions.')}
+          onClick={() => alert('Accessing AIICQB Knowledge Base & Frequently Asked Questions.')}
           className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer space-y-3 text-center group"
         >
           <div className="w-12 h-12 rounded-xl bg-green-50 text-green-700 flex items-center justify-center mx-auto group-hover:scale-105 transition-transform">

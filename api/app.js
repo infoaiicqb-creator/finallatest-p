@@ -297,7 +297,7 @@ const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === path.r
 if (isDirectRun && !process.env.VERCEL) {
   app.listen(PORT, () => {
     console.log(`====================================================`);
-    console.log(` AICQB International Certification Platform`);
+    console.log(` AIICQB International Certification Platform`);
     console.log(` Running on: http://localhost:${PORT}`);
     console.log(` Health Check: http://localhost:${PORT}/api/health`);
     const distDir = getClientDist();

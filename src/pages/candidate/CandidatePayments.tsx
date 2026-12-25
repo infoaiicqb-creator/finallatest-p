@@ -74,7 +74,8 @@ export const CandidatePayments: React.FC = () => {
       const mergedList = Array.from(mergedMap.values());
       if (res?.success || mergedList.length > 0) {
         setPayments(mergedList);
-        try { localStorage.setItem('aicqb_my_payments', JSON.stringify(mergedList)); } catch (_) { }
+      } else {
+        setPayments([]);
       }
     } catch (err) {
       console.error('Failed to load payments:', err);

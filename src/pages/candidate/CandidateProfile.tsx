@@ -284,7 +284,7 @@ export const CandidateProfile: React.FC = () => {
 
           <div className="pt-3 border-t border-gray-100 text-[11px] text-gray-400 flex items-center space-x-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Identity verified under AICQB Candidate Registry</span>
+            <span>Identity verified under AIICQB Candidate Registry</span>
           </div>
         </div>
 
@@ -348,7 +348,7 @@ export const CandidateProfile: React.FC = () => {
             </div>
             <div>
               <h2 className="font-bold text-base text-[#10264B]">Professional Background & Summary</h2>
-              <p className="text-xs text-gray-400">Your bio displayed on earned AICQB credentials</p>
+              <p className="text-xs text-gray-400">Your bio displayed on earned AIICQB credentials</p>
             </div>
           </div>
           <button

@@ -249,7 +249,7 @@ export const AdminFirebase: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            Real-time bidirectional synchronization between AICQB local persistent storage and Google Cloud Firestore.
+            Real-time bidirectional synchronization between AIICQB Firebase cache and Google Cloud Firestore.
           </p>
         </div>
 

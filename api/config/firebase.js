@@ -237,13 +237,23 @@ export function getFirebaseStatus() {
 
 /**
  * Sync a single document to Firebase Firestore in real-time
+/**
+ * Sync (create/upsert) a single document to Firebase Firestore in real-time.
+ * Set `onlyIfExists: true` for update-only mutations so a deleted document is never recreated.
  */
-export async function syncDocToFirestore(collectionName, docId, data) {
+export async function syncDocToFirestore(collectionName, docId, data, { onlyIfExists = false } = {}) {
   const dbInstance = getFirestore();
   if (!dbInstance || !connectionStatus.isConnected) return false;
   try {
     const { _firestoreDocId, ...cleanData } = data || {};
     const docRef = dbInstance.collection(collectionName).doc(String(docId));
+    if (onlyIfExists) {
+      const snap = await docRef.get();
+      if (!snap.exists) {
+        console.warn(`[Firebase] Skipped update on non-existent/deleted doc ${collectionName}/${docId}`);
+        return { ok: false, notFound: true };
+      }
+    }
     await docRef.set(
       {
         ...cleanData,
@@ -256,6 +266,43 @@ export async function syncDocToFirestore(collectionName, docId, data) {
   } catch (err) {
     console.error(`[Firebase] Error syncing ${collectionName}/${docId} to Firestore:`, err.message);
     return false;
+  }
+}
+
+/**
+ * Update an existing document in Firebase Firestore WITHOUT recreating it if it was deleted.
+ * Returns { ok: true } on success, { ok: false, notFound: true } if missing in Firestore, or { ok: false, error }.
+ */
+export async function updateDocInFirestore(collectionName, docId, updates) {
+  const dbInstance = getFirestore();
+  if (!dbInstance || !connectionStatus.isConnected) return { ok: false, offline: true };
+  try {
+    const { _firestoreDocId, id, _id, ...cleanUpdates } = updates || {};
+    const docRef = dbInstance.collection(collectionName).doc(String(docId));
+    const res = await dbInstance.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists) {
+        return { ok: false, notFound: true };
+      }
+      tx.set(
+        docRef,
+        {
+          ...cleanUpdates,
+          syncedToFirestoreAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return { ok: true };
+    });
+    if (res.notFound) {
+      console.warn(`[Firebase] Refused to recreate deleted document ${collectionName}/${docId} during update`);
+      return res;
+    }
+    connectionStatus.lastSyncAt = new Date().toISOString();
+    return res;
+  } catch (err) {
+    console.error(`[Firebase] Error updating ${collectionName}/${docId} in Firestore:`, err.message);
+    return { ok: false, error: err.message };
   }
 }
 
@@ -401,7 +448,7 @@ export async function testFirebaseConnection() {
     const pingRef = firestoreDb.collection('_system_health').doc('ping');
     await pingRef.set({
       pingAt: admin.firestore.FieldValue.serverTimestamp(),
-      platform: 'AICQB Executive System',
+      platform: 'AIICQB Executive System',
       version: '2026.1.0-PROD',
     });
     const latencyMs = Date.now() - start;
@@ -431,6 +478,7 @@ export default {
   getFirebaseStatus,
   getFirestoreDatabaseId,
   syncDocToFirestore,
+  updateDocInFirestore,
   deleteDocFromFirestore,
   syncCollectionToFirestore,
   incrementCounterInFirestore,

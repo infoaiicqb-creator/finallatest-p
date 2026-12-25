@@ -220,67 +220,6 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     });
 
     try {
-      const normCode = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
-      const rawEnr = localStorage.getItem('aicqb_enrolled_cert_ids');
-      const enrList = rawEnr ? JSON.parse(rawEnr) : [];
-      const updatedEnr = Array.from(new Set([...(Array.isArray(enrList) ? enrList : []), scopedExamId, scopedExamCode].filter(Boolean)));
-      localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(updatedEnr));
-
-      if (resData?.enrollment) {
-        const rawEnrs = localStorage.getItem('aicqb_my_enrollments');
-        const enrsList = rawEnrs ? JSON.parse(rawEnrs) : [];
-        const filteredEnrs = (Array.isArray(enrsList) ? enrsList : []).filter(
-          (e: any) =>
-            !(
-              e &&
-              (e.examId === scopedExamId ||
-                ((e.certificationId === certificationId || normCode(e.certificationCode) === normCode(displayCertCode)) &&
-                  normalizeLevelKey(e.certificationLevel || e.examLevel || e.levelName) === targetLevelKey))
-            )
-        );
-        localStorage.setItem('aicqb_my_enrollments', JSON.stringify([resData.enrollment, ...filteredEnrs]));
-      }
-
-      const rawUpcoming = localStorage.getItem('aicqb_my_upcoming');
-      const upcomingList = rawUpcoming ? JSON.parse(rawUpcoming) : [];
-      const filteredUpcoming = (Array.isArray(upcomingList) ? upcomingList : []).filter(
-        (u: any) =>
-          u &&
-          u.id !== scheduleToStore.id &&
-          !(
-            u.examId === scopedExamId ||
-            ((u.certificationId === certificationId || normCode(u.certificationCode) === normCode(displayCertCode)) &&
-              normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === targetLevelKey)
-          )
-      );
-      const mergedList = [scheduleToStore, ...filteredUpcoming];
-      localStorage.setItem('aicqb_my_upcoming', JSON.stringify(mergedList));
-      localStorage.setItem('aicqb_my_schedules', JSON.stringify(mergedList));
-
-      if (resData?.payment) {
-        const rawPays = localStorage.getItem('aicqb_my_payments');
-        const payList = rawPays ? JSON.parse(rawPays) : [];
-        const safePays = Array.isArray(payList) ? payList : [];
-        const pId = resData.payment.id || resData.payment.paymentId;
-        const filteredPays = safePays.filter((p: any) => p && (p.id !== pId && p.paymentId !== pId));
-        localStorage.setItem('aicqb_my_payments', JSON.stringify([resData.payment, ...filteredPays]));
-      }
-
-      if (resData?.examEnrollment) {
-        const rawEe = localStorage.getItem('aicqb_exam_enrollments');
-        const eeList = rawEe ? JSON.parse(rawEe) : [];
-        const safeEe = Array.isArray(eeList) ? eeList : [];
-        const filteredEe = safeEe.filter(
-          (e: any) =>
-            e &&
-            !(
-              e.examId === scopedExamId ||
-              (e.certificationId === certificationId && normalizeLevelKey(e.examLevel || e.certificationLevel) === targetLevelKey)
-            )
-        );
-        localStorage.setItem('aicqb_exam_enrollments', JSON.stringify([resData.examEnrollment, ...filteredEe]));
-      }
-
       // Notify My Exams, Dashboard, Certifications, Certificates & Payments immediately so everything updates with zero refresh
       window.dispatchEvent(
         new CustomEvent('aicqb:exam-enrolled', {

@@ -2402,7 +2402,7 @@ export const AdminExaminations: React.FC = () => {
                     value={examForm.examCode}
                     onChange={(e) => setExamForm({ ...examForm, examCode: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-gray-300 rounded-lg font-mono font-bold focus:ring-1 focus:ring-[#F47716] focus:outline-none"
-                    placeholder="AICQB-AI-CP-EXAM"
+                    placeholder="AIICQB-AI-CP-EXAM"
                   />
                 </div>
                 <div>
@@ -3388,7 +3388,7 @@ export const AdminExaminations: React.FC = () => {
                               {r.registrationId || r.id}
                             </td>
                             <td className="py-2.5 px-3">
-                              <span className="font-semibold text-slate-800">{r.certificationCode || 'AICQB'}</span>
+                              <span className="font-semibold text-slate-800">{r.certificationCode || 'AIICQB'}</span>
                             </td>
                             <td className="py-2.5 px-3">
                               <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${badgeStyle}`}>

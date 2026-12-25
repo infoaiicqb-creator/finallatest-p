@@ -246,7 +246,7 @@ export const AdminMemberships: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `AICQB_Memberships_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `AIICQB_Memberships_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -680,7 +680,7 @@ export const AdminMemberships: React.FC = () => {
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value, organization: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-gray-300 rounded-xl font-bold focus:outline-none focus:ring-1 focus:ring-[#F47716]"
-                  placeholder="e.g. Innovatech Solutions or Priya Deshmukh"
+                  placeholder="e.g. Organization or Member Name"
                 />
               </div>
 

@@ -589,7 +589,7 @@ export const AdminCertificates: React.FC = () => {
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-gray-400">
                     <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-                    <p className="font-semibold text-xs">Loading real certificates from AICQB database...</p>
+                    <p className="font-semibold text-xs">Loading real certificates from AIICQB database...</p>
                   </td>
                 </tr>
               ) : filteredCertificates.length === 0 ? (

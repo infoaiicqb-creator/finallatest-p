@@ -16,6 +16,7 @@ import {
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  signInWithCustomToken,
   updateProfile,
   onAuthStateChanged,
   GoogleAuthProvider,
@@ -24,7 +25,7 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, updateDoc, onSnapshot, collection, query, where, limit, getDocs } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, collection, query, where, limit, getDocs } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
 
 const resolveFirestoreIdentityByEmail = async (uid: string, cleanEmail: string) => {
@@ -305,9 +306,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCandidate(data.candidate || null);
         localStorage.setItem('aicqb_user', JSON.stringify(data.user));
         if (data.candidate) localStorage.setItem('aicqb_candidate', JSON.stringify(data.candidate));
-        if (Array.isArray(data.examEnrollments)) {
-          localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(data.examEnrollments));
-        }
         setLoading(false);
         return;
       }
@@ -643,20 +641,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         coursesInProgressCount: 0,
       };
 
-      // Persist active single-device session in Firestore asynchronously (do not block login UI)
-      setDoc(
-        doc(db, 'users', userCredential.user.uid),
-        {
-          ...finalUser,
-          activeSessionId: sessionId,
-          activeDeviceId: deviceId,
-          activeDeviceInfo: deviceInfo,
-          activeSessionAt: nowIso,
-          lastLoginAt: nowIso,
-        },
-        { merge: true }
-      ).catch(() => { });
-
       clearCandidateStorage();
       clearApiCache();
       const token = await userCredential.user.getIdToken();
@@ -696,8 +680,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await api.login(payload);
       if (data.success && data.token) {
         const assignedSessionId = data.sessionId || createClientSessionId();
-        // If Firebase Auth holds a different user's stale session, sign it out cleanly so tokens never collide
-        if (
+        if (data.firebaseCustomToken && (!auth.currentUser || auth.currentUser.uid !== data.user?.uid)) {
+          await signInWithCustomToken(auth, data.firebaseCustomToken).catch(() => {});
+        } else if (
           auth.currentUser?.email &&
           data.user?.email &&
           auth.currentUser.email.toLowerCase() !== data.user.email.toLowerCase()
@@ -850,24 +835,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     let finalSessionId = regRes?.sessionId || initialSessionId;
-    await withTimeout(
-      Promise.all([
-        setDoc(doc(db, 'users', firebaseUid), {
-          ...newUser,
-          activeSessionId: finalSessionId,
-          activeDeviceId: deviceId,
-          activeDeviceInfo: deviceInfo,
-          activeSessionAt: nowIso,
-          createdAt: nowIso,
-        }, { merge: true }),
-        setDoc(doc(db, 'candidates', firebaseUid), {
-          ...newCand,
-          createdAt: nowIso,
-        }, { merge: true }),
-      ]),
-      2500,
-      null
-    ).catch(() => null);
     const persistentToken = regRes?.token || token;
 
     // Step 6: Clear any previous candidate's cached portal data BEFORE establishing the new user session
@@ -967,110 +934,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let candidateProfile: CandidateProfile | null = null;
 
       if (backendData?.success && backendData?.token) {
-        if (firebaseUid) {
-          setDoc(
-            doc(db, 'users', firebaseUid),
-            {
-              ...(backendData.user || {}),
-              activeSessionId: assignedSessionId,
-              activeDeviceId: deviceId,
-              activeDeviceInfo: deviceInfo,
-              activeSessionAt: nowIso,
-              lastLoginAt: nowIso,
-            },
-            { merge: true }
-          ).catch(() => { });
+        if (backendData.firebaseCustomToken && (!auth.currentUser || auth.currentUser.uid !== backendData.user?.uid)) {
+          await signInWithCustomToken(auth, backendData.firebaseCustomToken).catch(() => {});
         }
       } else if (firebaseUid) {
         try {
           const { userData: matchedByEmailUser, candData: matchedByEmailCand } = await resolveFirestoreIdentityByEmail(firebaseUid, cleanEmail);
-          const userDocRef = doc(db, 'users', firebaseUid);
-          const existingData = matchedByEmailUser;
-
-          if (existingData) {
-            // Existing user by UID or Email: update last login & session while preserving canonical candidateId
-            const preservedCandId = existingData.candidateId || matchedByEmailCand?.candidateId;
-            const updatedFields = {
-              ...(preservedCandId ? { candidateId: preservedCandId } : {}),
-              lastLoginAt: nowIso,
-              loginMethod: 'google',
-              photoUrl: photoUrl || existingData.photoUrl || '',
-              activeSessionId: assignedSessionId,
-              activeDeviceId: deviceId,
-              activeDeviceInfo: deviceInfo,
-              activeSessionAt: nowIso,
-            };
-            await withTimeout(setDoc(userDocRef, { ...existingData, ...updatedFields, id: firebaseUid, uid: firebaseUid }, { merge: true }), 3000, null).catch(() => { });
-            userProfile = {
-              ...(existingData as any),
-              ...updatedFields,
-              id: firebaseUid,
-              uid: firebaseUid,
-            };
+          if (matchedByEmailUser) {
+            userProfile = matchedByEmailUser;
             candidateProfile = matchedByEmailCand || null;
-          } else {
-            // New user: prefer backend-assigned canonical AIICQB- candidateId (no random client fallback)
-            const candidateId =
-              backendData?.user?.candidateId ||
-              matchedByEmailCand?.candidateId ||
-              '';
-            const newUser: any = {
-              id: firebaseUid,
-              uid: firebaseUid,
-              email: cleanEmail,
-              fullName,
-              photoUrl,
-              role: 'Candidate', // Default Candidate role strictly enforced
-              candidateId,
-              status: 'Active',
-              emailVerified,
-              loginMethod: 'google',
-              activeSessionId: assignedSessionId,
-              activeDeviceId: deviceId,
-              activeDeviceInfo: deviceInfo,
-              activeSessionAt: nowIso,
-              createdAt: nowIso,
-              lastLoginAt: nowIso,
-            };
-
-            const newCand: CandidateProfile = {
-              id: firebaseUid,
-              uid: firebaseUid,
-              candidateId,
-              fullName,
-              email: cleanEmail,
-              phoneNumber: '',
-              country: '',
-              address: '',
-              gender: 'Not specified',
-              dateOfBirth: '',
-              aboutMe: '',
-              photoUrl,
-              profileCompletion: 0,
-              emailVerified,
-              rewardPoints: 0,
-              activeCertificationsCount: 0,
-              upcomingExamsCount: 0,
-              certificatesEarnedCount: 0,
-              coursesInProgressCount: 0,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-              lastLoginAt: nowIso,
-            };
-
-            await withTimeout(
-              Promise.all([
-                setDoc(userDocRef, newUser),
-                setDoc(doc(db, 'candidates', firebaseUid), newCand),
-              ]),
-              5000,
-              null
-            ).catch((err) => console.warn('[Firestore] Google user creation warning:', err?.message));
-
-            userProfile = newUser;
-            candidateProfile = newCand;
           }
-
           if (!candidateProfile) {
             const candSnap = await withTimeout(getDoc(doc(db, 'candidates', firebaseUid)), 3000, null as any).catch(() => null);
             if (candSnap && candSnap.exists()) {
@@ -1161,32 +1034,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
-    const currentUid = user?.uid || user?.id;
     const currentSessionId = getSessionId();
     const currentDeviceId = getOrCreateDeviceId();
 
-    // Release active session on server & Firestore so user can seamlessly log in on another device
+    // Release active session on server & Firestore cleanly via backend Admin SDK
     if (getAuthToken()) {
       api.logout({ sessionId: currentSessionId, deviceId: currentDeviceId }).catch(() => { });
-    }
-    if (currentUid) {
-      const userDocRef = doc(db, 'users', String(currentUid));
-      getDoc(userDocRef)
-        .then((snap) => {
-          if (snap.exists()) {
-            const data = snap.data() as any;
-            if (!data.activeSessionId || data.activeSessionId === currentSessionId || data.activeDeviceId === currentDeviceId) {
-              updateDoc(userDocRef, {
-                activeSessionId: null,
-                activeDeviceId: null,
-                activeDeviceInfo: null,
-                activeSessionAt: null,
-                lastLogoutAt: new Date().toISOString(),
-              }).catch(() => { });
-            }
-          }
-        })
-        .catch(() => { });
     }
 
     sessionStartedAtRef.current = 0;

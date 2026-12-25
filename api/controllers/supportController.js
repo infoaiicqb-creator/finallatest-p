@@ -18,7 +18,7 @@ export async function createTicket(req, res) {
       const num = m ? parseInt(m[1], 10) : 0;
       return num > max ? num : max;
     }, 1000);
-    const ticketId = `#AICQB-${maxTicketNum + 1}`;
+    const ticketId = `#AIICQB-${maxTicketNum + 1}`;
 
     const newTicket = {
       id: `tick_${Date.now()}`,
@@ -57,7 +57,7 @@ export async function createTicket(req, res) {
 
 export async function getCandidateTickets(req, res) {
   try {
-    await db.hydrateCollection('supportTickets', { force: true });
+    await db.hydrateCollection('supportTickets');
     const uid = req.user.uid;
     const candidateId = req.user.candidateId;
 
@@ -74,7 +74,7 @@ export async function getCandidateTickets(req, res) {
 
 export async function getAllTicketsAdmin(req, res) {
   try {
-    await db.hydrateCollection('supportTickets', { force: true });
+    await db.hydrateCollection('supportTickets');
     const list = db.getCollection('supportTickets');
     return res.json({ success: true, count: list.length, tickets: list.reverse() });
   } catch (err) {
@@ -95,7 +95,7 @@ export async function replyTicket(req, res) {
 
     const replies = ticket.replies || [];
     replies.push({
-      sender: req.user.fullName || 'AICQB Support Officer',
+      sender: req.user.fullName || 'AIICQB Support Officer',
       senderRole: req.user.role || 'Support Admin',
       message: message.trim(),
       timestamp: new Date().toISOString(),

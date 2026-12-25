@@ -85,9 +85,7 @@ export const CandidateDashboard: React.FC = () => {
         const addedEe = evt.detail.examEnrollment;
         setExamEnrollments((prev) => {
           const filtered = prev.filter((e: any) => e && e.id !== addedEe.id && e.examId !== addedEe.examId);
-          const next = [addedEe, ...filtered];
-          try { localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(next)); } catch (_) { }
-          return next;
+          return [addedEe, ...filtered];
         });
       }
       loadDashboardData(addedSchedule);
@@ -270,7 +268,6 @@ export const CandidateDashboard: React.FC = () => {
       const mergedCertificates = Array.from(certMap.values());
       if (certRes?.success || examRes?.success || mergedCertificates.length > 0) {
         setActiveCertificates(mergedCertificates);
-        try { localStorage.setItem('aicqb_my_certs', JSON.stringify(mergedCertificates)); } catch (_) { }
       }
 
       const isExcludedStatus = (rec: any) => {
@@ -295,7 +292,6 @@ export const CandidateDashboard: React.FC = () => {
 
       if (mergedEe.length > 0 || statusRes?.success) {
         setExamEnrollments(mergedEe);
-        try { localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(mergedEe)); } catch (_) { }
       }
 
       if (statusRes?.success || mergedEe.length > 0) {
@@ -312,13 +308,6 @@ export const CandidateDashboard: React.FC = () => {
           ])
         ).filter((id: string) => !freshCompleted.includes(id));
         setEnrolledCertIds(freshEnrolled);
-        try {
-          localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(freshEnrolled));
-          localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(freshCompleted));
-          if (Array.isArray(statusRes?.enrollments)) {
-            localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
-          }
-        } catch (_) { }
       }
 
       if (examRes?.success || eligibleActiveEe.length > 0 || completedEeList.length > 0) {
@@ -389,11 +378,6 @@ export const CandidateDashboard: React.FC = () => {
         }
         setUpcomingExams(freshUpcoming);
         setCompletedExams(freshCompleted);
-        try {
-          localStorage.setItem('aicqb_my_upcoming', JSON.stringify(freshUpcoming));
-          localStorage.setItem('aicqb_my_schedules', JSON.stringify(freshUpcoming));
-          localStorage.setItem('aicqb_my_completed', JSON.stringify(freshCompleted));
-        } catch (_) { }
       }
       refreshUser().catch(() => { });
     } catch (err) {
@@ -1227,7 +1211,7 @@ export const CandidateDashboard: React.FC = () => {
                 <Award className="w-10 h-10 text-gray-300 mx-auto" />
                 <p className="text-xs font-bold text-[#10264B]">No Active Certification In Progress</p>
                 <p className="text-xs text-gray-400 max-w-sm mx-auto">
-                  Explore the AICQB certification catalog and enroll in high-demand international programs to start your certification journey.
+                  Explore the AIICQB certification catalog and enroll in high-demand international programs to start your certification journey.
                 </p>
                 <Link
                   to="/portal/certifications"
@@ -1402,7 +1386,7 @@ export const CandidateDashboard: React.FC = () => {
                 Explore More Certifications
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Advance your career with AICQB's global professional certifications in Data Science, Cloud, DevOps, and Cybersecurity.
+                Advance your career with AIICQB's global professional certifications in Data Science, Cloud, DevOps, and Cybersecurity.
               </p>
             </div>
 
@@ -1440,12 +1424,12 @@ export const CandidateDashboard: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <input
                   readOnly
-                  value={`https://aicqb.org/register?ref=${candidateId || 'AIICQB'}`}
+                  value={`https://aiicqb.org/register?ref=${candidateId || 'AIICQB'}`}
                   className="bg-transparent text-xs text-gray-700 flex-1 outline-none font-mono select-all truncate"
                 />
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(`https://aicqb.org/register?ref=${candidateId || 'AIICQB'}`);
+                    navigator.clipboard.writeText(`https://aiicqb.org/register?ref=${candidateId || 'AIICQB'}`);
                     setCopiedReferral(true);
                     setTimeout(() => setCopiedReferral(false), 2000);
                   }}

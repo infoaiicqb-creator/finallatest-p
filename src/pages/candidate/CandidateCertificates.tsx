@@ -142,7 +142,6 @@ export const CandidateCertificates: React.FC = () => {
       const finalCerts = Array.from(certMap.values());
       if (resCert?.success || resSched?.success || finalCerts.length > 0) {
         setCertificates(finalCerts);
-        try { localStorage.setItem('aicqb_my_certs', JSON.stringify(finalCerts)); } catch (_) { }
       }
 
       const rawUpcoming = resSched?.success && Array.isArray(resSched.upcoming) ? [...resSched.upcoming] : [];
@@ -188,7 +187,6 @@ export const CandidateCertificates: React.FC = () => {
 
       if (resSched?.success || freshUpcoming.length > 0) {
         setEnrolledExams(freshUpcoming);
-        try { localStorage.setItem('aicqb_my_schedules', JSON.stringify(freshUpcoming)); } catch (_) { }
       }
     } catch (err) {
       console.error('Failed to load certificates:', err);

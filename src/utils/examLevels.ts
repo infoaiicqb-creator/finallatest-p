@@ -22,7 +22,7 @@ export function getLevelSuffix(levelNameOrKey?: string): 'CF' | 'CP' | 'CE' {
 }
 
 export function getLevelExamCode(baseCode?: string, levelNameOrKey?: string): string {
-  const clean = (baseCode || 'AICQB-CERT')
+  const clean = (baseCode || 'AIICQB-CERT')
     .replace(/®/g, '')
     .replace(/-\d+$/, '')
     .replace(/-(CF|CP|CE)$/i, '')

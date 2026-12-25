@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Certificate } from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -190,9 +191,9 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
     certificate.ceoName ||
     '';
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-3 overflow-hidden">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-6xl 2xl:max-w-7xl w-full overflow-hidden border border-gray-200 flex flex-col max-h-[96vh]">
+  const modalContent = (
+    <div className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-6xl 2xl:max-w-7xl w-full overflow-hidden border border-gray-200 flex flex-col max-h-[94vh] my-auto">
         {/* Modal Header Panel (Pinned, Never Overlapping) */}
         <div className="bg-[#0A1D37] text-white px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between border-b border-slate-700/80 flex-shrink-0 z-10 shadow-sm">
           <div className="flex items-center space-x-3 min-w-0 pr-2">
@@ -251,8 +252,8 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
             className="relative shadow-2xl rounded-sm overflow-hidden select-none bg-white flex-shrink-0"
             style={{
               aspectRatio: '1024 / 683',
-              width: 'min(1060px, calc((96vh - 165px) * (1024 / 683)), 94vw)',
-              maxHeight: 'calc(96vh - 165px)',
+              width: 'min(1060px, calc((94vh - 180px) * (1024 / 683)), 94vw)',
+              maxHeight: 'calc(94vh - 180px)',
               boxShadow: '0 20px 45px -10px rgba(10, 29, 55, 0.45), 0 0 0 1px rgba(10, 29, 55, 0.12)',
             }}
           >
@@ -591,20 +592,20 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
         </div>
 
         {/* Modal Footer Controls */}
-        <div className="bg-slate-50 px-4 sm:px-6 py-2.5 border-t border-slate-200 flex flex-wrap items-center justify-between text-xs text-gray-500 gap-2 flex-shrink-0">
-          <div className="flex items-center space-x-2 font-montserrat">
+        <div className="bg-slate-50 px-4 sm:px-6 py-2.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs text-gray-500 gap-2 flex-shrink-0">
+          <div className="flex items-center space-x-2 font-montserrat min-w-0">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-            <span>
+            <span className="truncate">
               Cryptographically verifiable at <span className="font-semibold text-[#0A1D37]">www.aiicqb.org/verify</span>
             </span>
           </div>
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center justify-between sm:justify-end gap-3 flex-shrink-0">
             <span className="text-[11px] text-gray-400 font-montserrat">
               Board Accredited Framework • Independent Global Standard
             </span>
             <button
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold text-xs transition-colors cursor-pointer font-montserrat"
+              className="px-3.5 py-1.5 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold text-xs transition-colors cursor-pointer font-montserrat flex-shrink-0"
             >
               Close
             </button>
@@ -613,4 +614,6 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

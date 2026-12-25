@@ -150,7 +150,6 @@ export const CandidateCertifications: React.FC = () => {
 
       if (certRes.success && Array.isArray(certRes.certifications)) {
         setCertifications(certRes.certifications);
-        try { localStorage.setItem('aicqb_all_certifications', JSON.stringify(certRes.certifications)); } catch (_) { }
       }
 
       if (statusRes.success) {
@@ -203,9 +202,6 @@ export const CandidateCertifications: React.FC = () => {
         setCompletedCertIds(freshCompleted);
         if (Array.isArray(statusRes.enrollments)) {
           setCandidateEnrollments(statusRes.enrollments);
-          try {
-            localStorage.setItem('aicqb_my_enrollments', JSON.stringify(statusRes.enrollments));
-          } catch (_) { }
         }
         if (combinedExamEnrollments.length > 0 || Array.isArray((statusRes as any).examEnrollments)) {
           setExamEnrollments(combinedExamEnrollments);
@@ -220,13 +216,6 @@ export const CandidateCertifications: React.FC = () => {
         } else if (Array.isArray((statusRes as any).failedCertIds)) {
           setFailedCertIds((statusRes as any).failedCertIds);
         }
-        try {
-          localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(freshEnrolled));
-          localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(freshCompleted));
-          if (Array.isArray((statusRes as any).examEnrollments)) {
-            localStorage.setItem('aicqb_exam_enrollments', JSON.stringify((statusRes as any).examEnrollments));
-          }
-        } catch (_) { }
         if (combinedCerts.length > 0 || Array.isArray(statusRes.certificates)) {
           setCandidateCertificates(combinedCerts);
         }
@@ -1675,13 +1664,7 @@ export const CandidateCertifications: React.FC = () => {
               setActiveTab('enrolled');
 
               // Instantly update local enrolled states strictly scoped by examId
-              setEnrolledCertIds((prev) => {
-                const next = Array.from(new Set([...prev, enrolledScopedId, enrolledScopedCode]));
-                try {
-                  localStorage.setItem('aicqb_enrolled_cert_ids', JSON.stringify(next));
-                } catch (_) { }
-                return next;
-              });
+              setEnrolledCertIds((prev) => Array.from(new Set([...prev, enrolledScopedId, enrolledScopedCode])));
 
               if (verifyPayload?.enrollment) {
                 setCandidateEnrollments((prev) => [
@@ -1699,15 +1682,7 @@ export const CandidateCertifications: React.FC = () => {
                 ]);
               }
 
-              // Refresh schedules from server immediately (no-store) so My Exams has authoritative record ready
-              api.getMySchedules().then((res) => {
-                if (res?.success && Array.isArray(res.upcoming)) {
-                  try {
-                    localStorage.setItem('aicqb_my_upcoming', JSON.stringify(res.upcoming));
-                    localStorage.setItem('aicqb_my_schedules', JSON.stringify(res.upcoming));
-                  } catch (_) { }
-                }
-              }).catch(() => { });
+              api.getMySchedules().catch(() => { });
             }
             loadData();
           }}

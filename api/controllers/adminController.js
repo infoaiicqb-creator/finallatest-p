@@ -94,14 +94,12 @@ export async function getDashboardStats(req, res) {
       'results',
       'certificates',
       'payments',
-      'trainingPartners',
-      'memberships',
       'auditLogs',
       'enrollments',
       'examEnrollments',
       'examRegistrations',
       'certificateVerification',
-    ], { force: true, strict: true });
+    ], { strict: true });
     const { dateFilter = 'all', startDate, endDate } = req.query;
 
     const rawCandidates = db.getCollection('candidates') || [];
@@ -203,15 +201,42 @@ export async function getDashboardStats(req, res) {
     const validAttempts = filteredAttempts.filter(isCandidateRecord);
     const validResults = filteredResults.filter(isCandidateRecord);
     const validCertificates = filteredCertificates.filter(isCandidateRecord);
-    const validEnrollments = enrollments.filter(e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && !e.supersededByEnrollmentId);
+
+    // Track active (non-deleted) payment IDs so deleted payments' orphaned registrations/enrollments never inflate dashboard metrics
+    const activePaymentRefs = new Set();
+    payments.forEach(p => {
+      if (!p || !isCandidateRecord(p)) return;
+      [p.id, p._firestoreDocId, p.paymentId, p.payment_id, p.razorpayPaymentId, p.razorpay_payment_id, p.razorpayOrderId, p.razorpay_order_id]
+        .filter(Boolean)
+        .forEach(v => activePaymentRefs.add(String(v)));
+    });
+    const hasActivePaymentRef = (rec) => {
+      if (!rec) return false;
+      const refs = [
+        rec.paymentId,
+        rec.payment_id,
+        rec.razorpayPaymentId,
+        rec.razorpay_payment_id,
+        rec.razorpayOrderId,
+        rec.razorpay_order_id,
+      ].filter(Boolean).map(String);
+      if (refs.length === 0) return true;
+      return refs.some(ref => activePaymentRefs.has(ref));
+    };
+
+    const validEnrollments = enrollments.filter(
+      e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && !e.supersededByEnrollmentId && hasActivePaymentRef(e)
+    );
+
+    const activeCandidatePayments = filteredPayments.filter(isCandidateRecord);
+    const allActiveCandidatePayments = payments.filter(isCandidateRecord);
 
     // 1. Candidate & Payment conversion (100% strictly synchronized with Candidate Management)
-    const successfulPayments = filteredPayments.filter(
-      p => p.paymentStatus === 'success' || p.payment_status === 'successful' || String(p.paymentStatus || p.status || '').toLowerCase() === 'paid'
+    const successfulPayments = activeCandidatePayments.filter(
+      p => p.paymentStatus === 'success' || p.payment_status === 'successful' || ['paid', 'successful'].includes(String(p.paymentStatus || p.status || '').toLowerCase())
     );
     const paidCandidateIds = new Set(
       successfulPayments
-        .filter(isCandidateRecord)
         .map(p => (p.candidateEmail || p.candidate_email || p.candidateUid || p.candidateId || '').toLowerCase())
         .filter(Boolean)
     );
@@ -219,22 +244,24 @@ export async function getDashboardStats(req, res) {
 
     const totalCandidates = filteredCandidates.length;
 
-    const pendingPaymentsCount = filteredPayments.filter(
+    const pendingPaymentsCount = activeCandidatePayments.filter(
       p => p.paymentStatus === 'pending' || p.payment_status === 'pending' || p.status === 'Pending'
     ).length;
-    const failedPaymentsCount = filteredPayments.filter(
+    const failedPaymentsCount = activeCandidatePayments.filter(
       p => ['failed', 'unpaid'].includes(String(p.paymentStatus || p.payment_status || p.status || '').toLowerCase())
     ).length;
     const successfulPaymentsCount = successfulPayments.length;
-    const totalRegistrationsCount = examRegistrations.filter(r => isCandidateRecord(r) && isVerifiedPaidEnrollmentRecord(r)).length;
+    const totalRegistrationsCount = examRegistrations.filter(
+      r => isCandidateRecord(r) && isVerifiedPaidEnrollmentRecord(r) && hasActivePaymentRef(r)
+    ).length;
     const activeEnrollmentsList = examEnrollments.filter(
-      e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && !isExamFailedStatus(e) && !isExamPassedStatus(e)
+      e => isCandidateRecord(e) && isVerifiedPaidEnrollmentRecord(e) && hasActivePaymentRef(e) && !isExamFailedStatus(e) && !isExamPassedStatus(e)
     );
     const activeEnrollmentsCount = activeEnrollmentsList.length > 0
       ? activeEnrollmentsList.length
       : validEnrollments.filter(e => !isExamFailedStatus(e) && !isExamPassedStatus(e)).length;
     const upcomingExamsCount = examSchedules.filter(
-      s => isCandidateRecord(s) && s.status !== 'completed' && !isExamFailedStatus(s) && isVerifiedPaidEnrollmentRecord(s)
+      s => isCandidateRecord(s) && s.status !== 'completed' && !isExamFailedStatus(s) && isVerifiedPaidEnrollmentRecord(s) && hasActivePaymentRef(s)
     ).length || activeEnrollmentsList.length;
 
     const paymentConversion = totalCandidates > 0 ? Math.min(100, Math.round((totalPaidCandidates / totalCandidates) * 100)) : 0;
@@ -245,7 +272,7 @@ export async function getDashboardStats(req, res) {
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth();
 
-    const allSuccessfulPayments = payments.filter(
+    const allSuccessfulPayments = allActiveCandidatePayments.filter(
       p => p.paymentStatus === 'success' || p.payment_status === 'successful' || ['paid', 'successful'].includes(String(p.status || '').toLowerCase())
     );
 
@@ -288,7 +315,19 @@ export async function getDashboardStats(req, res) {
     // 6. Dynamic Certifications & Verifications (Core Platform Assets)
     const totalCertifications = certifications.filter(c => !c.isDeleted).length;
     const activeCertifications = certifications.filter(c => !c.isDeleted && (c.status === 'Active' || !c.status)).length;
-    const totalVerifications = verifications.length;
+    const activeCertKeys = new Set();
+    validCertificates.forEach(c => {
+      if (c.id) activeCertKeys.add(String(c.id));
+      if (c.certificateNo) activeCertKeys.add(String(c.certificateNo));
+      if (c.certificateNumber) activeCertKeys.add(String(c.certificateNumber));
+    });
+    const scopedVerifications = verifications.filter(v => {
+      if (!v) return false;
+      const vid = v.certificateId || v.certificateNo || v.certificateNumber || '';
+      if (vid && activeCertKeys.size > 0 && activeCertKeys.has(String(vid))) return true;
+      return isCandidateRecord(v);
+    });
+    const totalVerifications = scopedVerifications.length;
 
     // 7. Country Registrations (100% REAL calculated dynamically)
     const countryFlags = {
@@ -400,7 +439,7 @@ export async function getDashboardStats(req, res) {
     }
 
     // 10. Verification health uptime (100% REAL)
-    const validVerifications = verifications.filter(v => v.isValid !== false).length;
+    const validVerifications = scopedVerifications.filter(v => v.isValid !== false).length;
     const verificationUptime = totalVerifications > 0
       ? (Math.min(99.99, (validVerifications / totalVerifications) * 100)).toFixed(2) + '%'
       : '—';
@@ -411,7 +450,6 @@ export async function getDashboardStats(req, res) {
         dateFilter,
         totalCandidates,
         totalRegistrations: totalRegistrationsCount,
-        candidatesList: filteredCandidates,
         totalPaidCandidates,
         successfulPaymentsCount,
         failedPaymentsCount,
@@ -466,7 +504,7 @@ export async function getCandidates(req, res) {
       'results',
       'payments',
       'certificates',
-    ], { force: true, strict: true });
+    ], { strict: true });
     const { search, status, domain, reEnrollFilter } = req.query;
     const rawUsers = db.getCollection('users') || [];
     const users = rawUsers.filter(u => !isRecordTombstoned(u));
@@ -660,6 +698,12 @@ export async function createCandidate(req, res) {
       return res.status(400).json({ success: false, message: 'An account with this email already exists.' });
     }
 
+    // If Admin explicitly creates a new candidate for a previously deleted email, clear its deleted tombstone
+    const deletedMatches = db.find('deletedAccounts', d => d && d.email?.toLowerCase() === cleanEmail);
+    for (const dm of deletedMatches) {
+      db.deleteDoc('deletedAccounts', dm._firestoreDocId || dm.id);
+    }
+
     uid = `usr_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
     const candidateId = await resolveOrCreateCanonicalCandidateId({ uid, email: cleanEmail });
     const acctStatusLower = String(status || 'Active').toLowerCase() === 'active' ? 'active' : 'suspended';
@@ -779,6 +823,7 @@ export async function deleteCandidate(req, res) {
       'examAttempts',
       'results',
       'certificates',
+      'certificateVerification',
       'payments',
       'invoices',
     ], { force: true });
@@ -894,20 +939,50 @@ export async function deleteCandidate(req, res) {
       }
       if (extraDeletes.length > 0) {
         const resDeletes = await Promise.allSettled(extraDeletes);
-        const failedDel = resDeletes.find(r => r.status === 'rejected' || (r.status === 'fulfilled' && r.value?.ok === false));
+        const failedDel = resDeletes.find(
+          r => r.status === 'rejected' || (r.status === 'fulfilled' && (r.value === false || r.value?.ok === false))
+        );
         if (failedDel && process.env.NODE_ENV !== 'test') {
           throw new Error('Failed to permanently remove candidate/user document from Firestore.');
         }
       }
     }
 
+    // Write deletedAccounts tombstone so stale client auth tokens or webhook retries can never resurrect this deleted account
+    const tombstoneId = String(targetUid || candidateUid || candEmail.replace(/[^a-z0-9]/g, '_'));
+    const deletedRecord = {
+      id: tombstoneId,
+      uid: targetUid || candidateUid || tombstoneId,
+      email: candEmail || '',
+      candidateId: candId || '',
+      fullName: baseRec.fullName || '',
+      deletedAt: new Date().toISOString(),
+      deletedBy: req.user?.email || 'admin@aiicqb.org',
+      reason: 'Deleted by administrator',
+    };
+    db.setDoc('deletedAccounts', tombstoneId, deletedRecord);
+
     const isThisCandidate = (item) => matchesCandidateEnrollment(item, targetUid, candId, candEmail);
 
-    const cascadeCollections = ['enrollments', 'examEnrollments', 'examSchedules', 'examRegistrations', 'examAttempts', 'results', 'certificates', 'payments', 'invoices'];
+    const cascadeCollections = ['enrollments', 'examEnrollments', 'examSchedules', 'examRegistrations', 'examAttempts', 'results', 'certificates', 'certificateVerification', 'payments', 'invoices'];
     const fsDeletes = [];
     for (const col of cascadeCollections) {
       const items = (db.getCollection(col) || []).filter(isThisCandidate);
       for (const item of items) {
+        if (col === 'payments') {
+          const idempKeys = [item.razorpayPaymentId, item.razorpay_payment_id, item.razorpayOrderId, item.razorpay_order_id, item.paymentId, item.id]
+            .filter(Boolean)
+            .map(v => String(v).replace(/[^a-zA-Z0-9_-]/g, '_'));
+          for (const ik of new Set(idempKeys)) {
+            db.setDoc('paymentIdempotency', `deleted_${ik}`, {
+              id: `deleted_${ik}`,
+              key: ik,
+              paymentId: item.paymentId || item.id,
+              deletedAt: new Date().toISOString(),
+              deletedBy: req.user?.email || 'admin@aiicqb.org',
+            });
+          }
+        }
         const docId = item._firestoreDocId || item.id || item.attemptId || item.certificateId || item.paymentId || item.scheduleId;
         if (docId) {
           db.deleteDoc(col, docId);
@@ -921,6 +996,9 @@ export async function deleteCandidate(req, res) {
     await Promise.allSettled(fsDeletes);
     db.invalidateCache('candidates');
     db.invalidateCache('users');
+    for (const col of cascadeCollections) {
+      db.invalidateCache(col);
+    }
     await db.assertFirestoreSynced({ timeoutMs: 8000 });
 
     logAudit(req, 'DELETE_CANDIDATE', 'Candidate Management', `Deleted candidate ${baseRec.candidateId || candId || targetUid} (${baseRec.fullName || candEmail}) from Firestore and revoked all active sessions`);
@@ -1075,7 +1153,7 @@ export async function getCandidateDetails(req, res) {
       'examAttempts',
       'results',
       'certificates',
-    ], { force: true });
+    ]);
     const { candidateId } = req.params;
     const candidate = db.findOne('candidates', c => c.candidateId === candidateId || c.uid === candidateId || c.id === candidateId);
     if (!candidate) {
@@ -1126,7 +1204,7 @@ export async function getCandidateDetails(req, res) {
 
 export async function getPartners(req, res) {
   try {
-    await db.hydrateCollection('trainingPartners', { force: true });
+    await db.hydrateCollection('trainingPartners');
     const partners = db.getCollection('trainingPartners');
     return res.json({ success: true, count: partners.length, partners });
   } catch (err) {
@@ -1248,7 +1326,7 @@ export async function deletePartner(req, res) {
 
 export async function getMemberships(req, res) {
   try {
-    await db.hydrateCollection('memberships', { force: true });
+    await db.hydrateCollection('memberships');
     const memberships = db.getCollection('memberships');
     return res.json({ success: true, count: memberships.length, memberships });
   } catch (err) {
@@ -1369,7 +1447,7 @@ export async function deleteMembership(req, res) {
 
 export async function getLMSCourses(req, res) {
   try {
-    await db.hydrateCollection('learningMaterials', { force: true });
+    await db.hydrateCollection('learningMaterials');
     const courses = db.getCollection('learningMaterials');
     return res.json({ success: true, count: courses.length, courses });
   } catch (err) {
@@ -1467,7 +1545,7 @@ export async function deleteLMSCourse(req, res) {
 
 export async function getAnnouncements(req, res) {
   try {
-    await db.hydrateCollection('announcements', { force: true });
+    await db.hydrateCollection('announcements');
     const announcements = db.getCollection('announcements');
     return res.json({ success: true, count: announcements.length, announcements });
   } catch (err) {
@@ -1557,7 +1635,7 @@ export async function deleteAnnouncement(req, res) {
 
 export async function getAuditLogs(req, res) {
   try {
-    await db.hydrateCollection('auditLogs', { force: true });
+    await db.hydrateCollection('auditLogs');
     const logs = db.getCollection('auditLogs');
     return res.json({ success: true, count: logs.length, logs: logs.slice(-100).reverse() });
   } catch (err) {
@@ -1567,7 +1645,7 @@ export async function getAuditLogs(req, res) {
 
 export async function getSystemSettings(req, res) {
   try {
-    await db.hydrateCollection('systemSettings', { force: true });
+    await db.hydrateCollection('systemSettings');
     const settings =
       db.findOne('systemSettings', s => s.id === 'general' || s.key === 'general') ||
       db.findOne('systemSettings', s => Boolean(s.boardName || s.supportEmail)) ||
@@ -1734,11 +1812,10 @@ export async function getFirebaseCollectionsEndpoint(req, res) {
 export async function syncFirebaseSingleCollectionEndpoint(req, res) {
   try {
     const { name } = req.params;
-    const docs = db.getCollection(name) || [];
-    const { syncCollectionToFirestore } = await import('../config/firebase.js');
-    const result = await syncCollectionToFirestore(name, docs);
-    logAudit(req.user?.email || 'admin@aiicqb.org', 'FIREBASE_COLLECTION_SYNC', `Synchronized collection ${name} (${docs.length} records) to Firestore`);
-    return res.json({ success: true, collection: name, count: docs.length, result });
+    const docs = await db.hydrateCollection(name, { force: true });
+    db.notifyCollectionChange?.(name, 'reconcile');
+    logAudit(req.user?.email || 'admin@aiicqb.org', 'FIREBASE_COLLECTION_SYNC', `Reconciled live collection ${name} (${docs.length} records) directly from Firestore`);
+    return res.json({ success: true, collection: name, count: docs.length, result: { success: true, count: docs.length, reconciledFromFirestore: true } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1772,7 +1849,7 @@ export async function getReportsAnalyticsEndpoint(req, res) {
       'trainingPartners',
       'enrollments',
       'payments',
-    ], { force: true, strict: true });
+    ], { strict: true });
     const rawCandidates = db.getCollection('candidates') || [];
     const rawUsers = db.getCollection('users') || [];
     const candidates = buildActiveCandidatesRoster(rawCandidates, rawUsers);

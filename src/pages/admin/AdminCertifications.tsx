@@ -421,9 +421,10 @@ export const AdminCertifications: React.FC = () => {
 
   // Open Edit Modal
   const handleOpenEdit = (cert: Certification) => {
+    const normalizedCode = (cert.code || '').replace(/^AICQB-/i, 'AIICQB-');
     setEditingCert(cert);
-    setName(cert.name || '');
-    setCode(cert.code || '');
+    setName((cert.name || '').replace(/\bAICQB\b/g, 'AIICQB'));
+    setCode(normalizedCode);
     setDomain(cert.domain || 'Software Testing & QA');
     setDomainId(cert.domainId || '');
     setStatus((cert.status as any) || 'Active');

@@ -20,7 +20,7 @@ export async function getSiteConfig(_req, res) {
       'examEnrollments',
       'trainingPartners',
       'certification_domains',
-    ], { force: true });
+    ]);
 
     const settings = getGeneralSettings();
     const rateSetting = db.findOne('systemSettings', s => s.id === 'exchangeRate' || s.key === 'exchangeRate');
@@ -83,7 +83,7 @@ export async function getSiteConfig(_req, res) {
 
 export async function getPricingPlans(_req, res) {
   try {
-    await db.hydrateCollections(['pricingPlans', 'systemSettings'], { force: true });
+    await db.hydrateCollections(['pricingPlans', 'systemSettings']);
     const plans = db
       .find('pricingPlans', p => !p.status || p.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -96,7 +96,7 @@ export async function getPricingPlans(_req, res) {
 
 export async function getCareers(_req, res) {
   try {
-    await db.hydrateCollection('careers', { force: true });
+    await db.hydrateCollection('careers');
     const jobs = db
       .find('careers', j => !j.status || j.status === 'Active' || j.status === 'Open')
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
@@ -135,7 +135,7 @@ export async function applyCareer(req, res) {
 
 export async function getEvents(_req, res) {
   try {
-    await db.hydrateCollection('events', { force: true });
+    await db.hydrateCollection('events');
     const events = db
       .find('events', e => !e.status || e.status === 'Active' || e.status === 'Upcoming')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -172,7 +172,7 @@ export async function registerEvent(req, res) {
 
 export async function getBlogPosts(_req, res) {
   try {
-    await db.hydrateCollection('blogPosts', { force: true });
+    await db.hydrateCollection('blogPosts');
     const posts = db
       .find('blogPosts', p => !p.status || p.status === 'Published' || p.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -185,7 +185,7 @@ export async function getBlogPosts(_req, res) {
 
 export async function getResources(_req, res) {
   try {
-    await db.hydrateCollection('resources', { force: true });
+    await db.hydrateCollection('resources');
     const resources = db
       .find('resources', r => !r.status || r.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -198,7 +198,7 @@ export async function getResources(_req, res) {
 
 export async function getFaqs(_req, res) {
   try {
-    await db.hydrateCollection('faqs', { force: true });
+    await db.hydrateCollection('faqs');
     const faqs = db
       .find('faqs', f => !f.status || f.status === 'Active')
       .sort((a, b) => Number(a.sortOrder ?? 99) - Number(b.sortOrder ?? 99));
@@ -211,7 +211,7 @@ export async function getFaqs(_req, res) {
 
 export async function getPublicPartners(_req, res) {
   try {
-    await db.hydrateCollection('trainingPartners', { force: true });
+    await db.hydrateCollection('trainingPartners');
     const partners = db
       .find('trainingPartners', p => !p.status || p.status === 'Active' || p.status === 'Verified')
       .map(p => ({
@@ -258,7 +258,7 @@ export async function applyPartner(req, res) {
 
 export async function getPublicLearning(_req, res) {
   try {
-    await db.hydrateCollections(['learningMaterials', 'certifications', 'certification_domains'], { force: true });
+    await db.hydrateCollections(['learningMaterials', 'certifications', 'certification_domains']);
     const materials = db.find('learningMaterials', m => !m.status || m.status === 'Active' || m.status === 'Published');
     const certifications = db.find('certifications', c => !c.status || c.status === 'Active');
     const domains = db.getCollection('certification_domains');

@@ -224,13 +224,27 @@ export async function authenticate(req, res, next) {
 
     // Refresh user role, status & candidateId directly from Firestore `users` collection
     let userDoc = await resolveUserFromDbOrFirestore(decoded);
+    let userVerifiedMissingInFirestore = false;
     if (fsDb && !useCachedFs && (uidForLookup || userDoc?.uid)) {
       try {
         const targetFsUid = String(userDoc?.uid || uidForLookup);
-        const snap = await Promise.race([
+        let snap = await Promise.race([
           fsDb.collection('users').doc(targetFsUid).get(),
           new Promise((resolve) => setTimeout(() => resolve(null), 450)),
         ]);
+        if (snap && !snap.exists && emailLowerForLookup) {
+          const emailQuery = await Promise.race([
+            fsDb.collection('users').where('email', '==', emailLowerForLookup).limit(1).get(),
+            new Promise((resolve) => setTimeout(() => resolve(null), 450)),
+          ]);
+          if (emailQuery && !emailQuery.empty) {
+            snap = emailQuery.docs[0];
+          } else if (emailQuery && emailQuery.empty) {
+            userVerifiedMissingInFirestore = true;
+          }
+        } else if (snap && !snap.exists && !emailLowerForLookup) {
+          userVerifiedMissingInFirestore = true;
+        }
         if (snap && snap.exists) {
           const fsData = snap.data() || {};
           const localTime = userDoc?.updatedAt ? new Date(userDoc.updatedAt).getTime() : 0;
@@ -239,11 +253,28 @@ export async function authenticate(req, res, next) {
             userDoc = { ...(userDoc || {}), id: snap.id, ...fsData };
             db.hydrateDoc('users', userDoc.id || userDoc.uid || targetFsUid, userDoc);
           }
+        } else if (userVerifiedMissingInFirestore) {
+          // User was deleted directly in Firestore (e.g., via Admin or Firebase Console): evict stale local cache immediately
+          db.rollbackDoc('users', targetFsUid);
+          if (userDoc?.id) db.rollbackDoc('users', userDoc.id);
+          userDoc = null;
         }
         if (cacheKeyUid) {
           authUserStateCache.set(cacheKeyUid, { expiresAt: Date.now() + AUTH_STATE_TTL_MS });
         }
       } catch (_) {}
+    }
+
+    if (userDoc && fsDb && !useCachedFs) {
+      // Check deletedAccounts tombstone collection if user somehow persisted
+      const deletedMatch = db.findOne(
+        'deletedAccounts',
+        d => d && ((userDoc.uid && d.uid === userDoc.uid) || (userDoc.email && d.email?.toLowerCase() === userDoc.email.toLowerCase()))
+      );
+      if (deletedMatch) {
+        db.rollbackDoc('users', userDoc.uid || userDoc.id);
+        userDoc = null;
+      }
     }
 
     const isStatelessNoFirestore = Boolean(process.env.VERCEL && !fsDb);

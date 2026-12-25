@@ -16,7 +16,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
             Examination Code of Ethics
           </h1>
           <p className="text-sm sm:text-base text-gray-600 max-w-2xl mx-auto">
-            Mandatory standards of conduct, honesty, and integrity governing all AICQB candidates, proctored examinations, and certified professionals.
+            Mandatory standards of conduct, honesty, and integrity governing all AIICQB candidates, proctored examinations, and certified professionals.
           </p>
           <p className="text-xs text-gray-400">
             Adopted & Standardized: AI International Certification & Qualification Board
@@ -27,7 +27,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
         <div className="bg-white rounded-3xl shadow-sm border border-gray-200 p-6 sm:p-10 space-y-8 text-sm text-gray-700 leading-relaxed">
           {/* Core Creed */}
           <div className="bg-orange-50/70 border-l-4 border-[#F47716] p-5 rounded-r-2xl space-y-2">
-            <h3 className="font-bold text-[#10264B] text-base">The AICQB Honor Pledge</h3>
+            <h3 className="font-bold text-[#10264B] text-base">The AIICQB Honor Pledge</h3>
             <p className="text-xs sm:text-sm text-gray-700 italic">
               "As a candidate and credentialed professional of the AI International Certification & Qualification Board, I solemnly pledge
               to uphold the highest standards of professional ethics, truthfulness, and intellectual honesty. I affirm that my examination
@@ -42,7 +42,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
               <span>Proctored Online Testing Rules</span>
             </h2>
             <p>
-              Candidates participating in AICQB online examinations must comply strictly with the following technical and operational rules:
+              Candidates participating in AIICQB online examinations must comply strictly with the following technical and operational rules:
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-xs text-gray-600">
               <li><strong>Solo Testing Environment:</strong> The examination must be taken in a quiet, private room with no other individuals present or audible.</li>
@@ -59,7 +59,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
               <span>Prohibition of Question Bank Disclosure (NDA)</span>
             </h2>
             <p>
-              All AICQB assessment questions, case scenarios, code snippets, multiple-choice items, and evaluation rubrics are confidential,
+              All AIICQB assessment questions, case scenarios, code snippets, multiple-choice items, and evaluation rubrics are confidential,
               proprietary examination materials.
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-xs text-gray-600">
@@ -75,7 +75,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
               <span>Disciplinary Actions & Credential Revocation</span>
             </h2>
             <p>
-              AICQB maintains an uncompromising zero-tolerance policy regarding academic dishonesty, fraud, and misconduct. If a violation is substantiated:
+              AIICQB maintains an uncompromising zero-tolerance policy regarding academic dishonesty, fraud, and misconduct. If a violation is substantiated:
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 space-y-1 text-xs">
@@ -90,7 +90,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
                   <AlertTriangle className="w-4 h-4 text-red-600" />
                   <span>Permanent Blacklist</span>
                 </p>
-                <p className="text-red-700">Permanent ban from retaking any AICQB certification worldwide and revocation of prior credentials.</p>
+                <p className="text-red-700">Permanent ban from retaking any AIICQB certification worldwide and revocation of prior credentials.</p>
               </div>
             </div>
           </section>
@@ -102,7 +102,7 @@ export const ExaminationCodeOfEthics: React.FC = () => {
               <span>Certified Professional Standards</span>
             </h2>
             <p>
-              Upon achieving AICQB certification, professionals are expected to maintain professional integrity throughout their industry careers:
+              Upon achieving AIICQB certification, professionals are expected to maintain professional integrity throughout their industry careers:
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-xs text-gray-600">
               <li>Represent credentials, grades, and certification numbers accurately on resumes, LinkedIn, and public platforms without misrepresentation.</li>

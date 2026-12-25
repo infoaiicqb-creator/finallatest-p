@@ -82,7 +82,7 @@ export const AdminDashboard: React.FC = () => {
   };
 
   useFirestoreRealtimeSync(
-    ['candidates', 'users', 'deletedAccounts', 'certifications', 'payments', 'certificates', 'examAttempts', 'examEnrollments'],
+    ['candidates', 'users', 'certifications', 'payments', 'certificates', 'examAttempts', 'examEnrollments'],
     () => loadDashboard(true),
     [dateFilter, startDate, endDate]
   );

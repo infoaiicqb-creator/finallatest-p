@@ -27,6 +27,52 @@ function isAccountDisabledOrDeleted(user) {
 const ACCOUNT_DEACTIVATED_MSG =
   'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.';
 
+async function isAccountDeletedTombstone(uid, email) {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const cleanUid = uid ? String(uid).trim() : '';
+  const localHit = db.findOne(
+    'deletedAccounts',
+    d => d && ((cleanUid && (d.uid === cleanUid || d.id === cleanUid)) || (cleanEmail && d.email?.toLowerCase() === cleanEmail))
+  );
+  if (localHit) return localHit;
+  const fsDb = getFirestore();
+  if (!fsDb) return null;
+  try {
+    if (cleanUid) {
+      const snap = await fsDb.collection('deletedAccounts').doc(cleanUid).get();
+      if (snap.exists) {
+        const data = { id: snap.id, ...snap.data() };
+        db.hydrateDoc('deletedAccounts', snap.id, data);
+        return data;
+      }
+    }
+    if (cleanEmail) {
+      const q = await fsDb.collection('deletedAccounts').where('email', '==', cleanEmail).limit(1).get();
+      if (!q.empty) {
+        const d = q.docs[0];
+        const data = { id: d.id, ...d.data() };
+        db.hydrateDoc('deletedAccounts', d.id, data);
+        return data;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function mintFirebaseCustomTokenSafe(user) {
+  try {
+    const fbAuth = getAuth();
+    const uid = user?.uid || user?.id;
+    if (!fbAuth || !uid) return null;
+    return await fbAuth.createCustomToken(String(uid), {
+      role: user?.role || 'Candidate',
+      candidateId: user?.candidateId || null,
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
 
 async function syncIfServerless(promises, timeoutMs = 1000) {
@@ -370,6 +416,10 @@ export async function login(req, res) {
     if (isAccountDisabledOrDeleted(user)) {
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
+    if (await isAccountDeletedTombstone(user.uid || user.id, user.email)) {
+      db.rollbackDoc('users', user.uid || user.id);
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
+    }
 
     const incomingDeviceId = req.body.deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = req.body.deviceInfo || 'Web Browser';
@@ -439,12 +489,14 @@ export async function login(req, res) {
     const examEnrollments = user.role === 'Candidate'
       ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidateProfile?.candidateId, user.email)
       : [];
+    const firebaseCustomToken = await mintFirebaseCustomTokenSafe(user);
 
     return res.json({
       success: true,
       message: 'Logged in successfully',
       token,
       sessionId,
+      ...(firebaseCustomToken ? { firebaseCustomToken } : {}),
       user: {
         uid: user.uid,
         email: user.email,
@@ -507,14 +559,15 @@ export async function syncFirebaseSession(req, res) {
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
 
-    await db.hydrateCollections(['users', 'candidates']);
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true });
 
     let user = db.findOne(
       'users',
       u => (uid && (u.uid === uid || u.id === uid)) || (cleanEmail && u.email?.toLowerCase() === cleanEmail)
     );
 
-    if (isAccountDisabledOrDeleted(user)) {
+    if (isAccountDisabledOrDeleted(user) || await isAccountDeletedTombstone(uid, cleanEmail)) {
+      if (user?.id || user?.uid) db.rollbackDoc('users', user.id || user.uid);
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
 
@@ -639,12 +692,14 @@ export async function syncFirebaseSession(req, res) {
     const examEnrollments = user.role === 'Candidate'
       ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidate?.candidateId, user.email)
       : [];
+    const firebaseCustomToken = await mintFirebaseCustomTokenSafe(user);
 
     return res.json({
       success: true,
       message: 'Logged in successfully',
       token,
       sessionId,
+      ...(firebaseCustomToken ? { firebaseCustomToken } : {}),
       user: {
         uid: user.uid,
         id: user.uid,
@@ -760,7 +815,8 @@ export async function refreshSession(req, res) {
     if (!user) {
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
-    if (isAccountDisabledOrDeleted(user)) {
+    if (isAccountDisabledOrDeleted(user) || await isAccountDeletedTombstone(user.uid || user.id, user.email || cleanEmail)) {
+      db.rollbackDoc('users', user.uid || user.id);
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
 
@@ -875,7 +931,8 @@ export async function getMe(req, res) {
       }
     }
 
-    if (isAccountDisabledOrDeleted(user)) {
+    if (isAccountDisabledOrDeleted(user) || await isAccountDeletedTombstone(uid, reqEmail || user?.email)) {
+      if (user?.id || user?.uid) db.rollbackDoc('users', user.id || user.uid);
       return res.status(403).json({
         success: false,
         code: 'ACCOUNT_DEACTIVATED',
@@ -942,38 +999,7 @@ export async function getMe(req, res) {
       } catch (_) {}
     }
 
-    if (!candidate && user.role === 'Candidate') {
-      const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
-        uid: user.uid,
-        email: user.email,
-        preferredCandidateId: user.candidateId,
-      });
-      candidate = {
-        id: user.uid,
-        uid: user.uid,
-        candidateId: canonicalCandId,
-        fullName: user.fullName,
-        email: user.email,
-        phoneNumber: user.phoneNumber || '',
-        country: user.country || '',
-        address: '',
-        gender: 'Not specified',
-        dateOfBirth: '',
-        panNumber: '',
-        aboutMe: '',
-        profileCompletion: 0,
-        emailVerified: user.emailVerified || false,
-        rewardPoints: 0,
-        activeCertificationsCount: 0,
-        upcomingExamsCount: 0,
-        certificatesEarnedCount: 0,
-        coursesInProgressCount: 0,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      db.setDoc('candidates', candidate.uid, candidate);
-      await syncDocToFirestore('candidates', candidate.uid, candidate).catch(() => {});
-    } else if (candidate && user.candidateId && candidate.candidateId !== user.candidateId) {
+    if (candidate && user.candidateId && candidate.candidateId !== user.candidateId) {
       candidate = db.updateDoc('candidates', candidate.id || candidate.uid, { candidateId: user.candidateId }) || {
         ...candidate,
         candidateId: user.candidateId,
@@ -1094,15 +1120,11 @@ export async function googleLogin(req, res) {
     const cleanEmail = email.trim().toLowerCase();
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
-    await db.hydrateCollections(['users', 'candidates']);
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true });
     let user = db.findOne('users', u => (firebaseUid && (u.uid === firebaseUid || u.id === firebaseUid)) || u.email?.toLowerCase() === cleanEmail);
-    if (user && isAccountDisabledOrDeleted(user)) {
-      if (String(user.status || '').toLowerCase() === 'deleted') {
-        db.deleteDoc('users', user.id || user.uid);
-        user = null;
-      } else {
-        return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
-      }
+    if (isAccountDisabledOrDeleted(user) || await isAccountDeletedTombstone(firebaseUid || user?.uid, cleanEmail)) {
+      if (user?.id || user?.uid) db.rollbackDoc('users', user.id || user.uid);
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
     let candidate = null;
 
@@ -1249,11 +1271,13 @@ export async function googleLogin(req, res) {
     const examEnrollments = user.role === 'Candidate'
       ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidate?.candidateId, user.email)
       : [];
+    const firebaseCustomToken = await mintFirebaseCustomTokenSafe(user);
 
     return res.json({
       success: true,
       token,
       sessionId,
+      ...(firebaseCustomToken ? { firebaseCustomToken } : {}),
       user: {
         uid: user.uid,
         id: user.uid,

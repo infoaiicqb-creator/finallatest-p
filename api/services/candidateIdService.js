@@ -231,7 +231,7 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
 }
 
 /**
- * Generates sequential Registration ID (`REG-AICQB-YYYY-XXXXXX`) via backend transaction.
+ * Generates sequential Registration ID (`REG-AIICQB-YYYY-XXXXXX`) via backend transaction.
  */
 export async function generateNextRegistrationId(year = new Date().getFullYear()) {
   return withSerializedQueue(async () => {
@@ -240,10 +240,10 @@ export async function generateNextRegistrationId(year = new Date().getFullYear()
     const usedRegIds = new Set(existingRegs.map((r) => r?.registrationId).filter(Boolean));
     for (let attempt = 0; attempt < 15; attempt++) {
       const seq = await allocateCounterNextValue('registration_serial', DEFAULT_REGISTRATION_FLOOR);
-      const regId = `REG-AICQB-${year}-${seq}`;
+      const regId = `REG-AIICQB-${year}-${seq}`;
       if (!usedRegIds.has(regId)) return regId;
     }
-    return `REG-AICQB-${year}-${Date.now().toString().slice(-6)}`;
+    return `REG-AIICQB-${year}-${Date.now().toString().slice(-6)}`;
   });
 }
 

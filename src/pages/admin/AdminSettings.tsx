@@ -299,7 +299,7 @@ export const AdminSettings: React.FC = () => {
                       type="text"
                       value={settingsForm.ceoName}
                       onChange={(e) => setSettingsForm({ ...settingsForm, ceoName: e.target.value })}
-                      placeholder="e.g. Pushpak Wani"
+                      placeholder="e.g. Authorized CEO Name"
                       className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
                       required
                     />
@@ -360,7 +360,7 @@ export const AdminSettings: React.FC = () => {
                       type="text"
                       value={settingsForm.directorName}
                       onChange={(e) => setSettingsForm({ ...settingsForm, directorName: e.target.value })}
-                      placeholder="e.g. Dr. Neha Kulkarni"
+                      placeholder="e.g. Authorized Director Name"
                       className="w-full text-xs font-medium px-3 py-2 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] focus:outline-none"
                       required
                     />

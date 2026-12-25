@@ -3,6 +3,7 @@ import {
   getFirebaseStatus,
   getFirestore,
   syncDocToFirestore,
+  updateDocInFirestore,
   deleteDocFromFirestore,
   syncCollectionToFirestore,
   fetchCollectionFromFirestore,
@@ -15,6 +16,21 @@ const firestoreHydratedAt = {};
 const inFlightHydrations = new Map();
 const pendingLocalMutations = {};
 const pendingFirestoreWrites = new Set();
+const perDocWriteChains = new Map();
+
+function enqueueDocFirestoreWrite(name, docId, taskFn) {
+  const key = `${name}:${String(docId)}`;
+  const prev = perDocWriteChains.get(key) || Promise.resolve();
+  const next = prev.then(taskFn, taskFn);
+  perDocWriteChains.set(key, next.catch(() => {}));
+  next.finally(() => {
+    if (perDocWriteChains.get(key) === next) {
+      perDocWriteChains.delete(key);
+    }
+  });
+  trackFirestoreWrite(next);
+  return next;
+}
 
 export const realtimeEvents = new EventEmitter();
 realtimeEvents.setMaxListeners(200);
@@ -133,6 +149,16 @@ function rollbackLocalDoc(name, id) {
   delete firestoreHydratedAt[name];
 }
 
+function clearPendingUpsert(name, id) {
+  if (!name || !id) return;
+  const mutMap = pendingLocalMutations[name];
+  if (!mutMap) return;
+  const entry = mutMap.get(String(id));
+  if (entry && entry.op !== 'delete') {
+    mutMap.delete(String(id));
+  }
+}
+
 function trackLocalMutation(name, id, op, doc = null) {
   if (!name || !id) return;
   if (!pendingLocalMutations[name]) pendingLocalMutations[name] = new Map();
@@ -140,7 +166,7 @@ function trackLocalMutation(name, id, op, doc = null) {
     op,
     doc,
     mutatedAt: Date.now(),
-    expiresAt: Date.now() + (op === 'delete' ? 15000 : 60000),
+    expiresAt: Date.now() + 15000,
   });
   // Refresh local hydration freshness when local mutations occur via this container
   firestoreHydratedAt[name] = Date.now();
@@ -208,6 +234,8 @@ export const ALL_DB_COLLECTIONS = [
   'systemSettings',
   'counters',
   'paymentWebhookEvents',
+  'paymentIdempotency',
+  'deletedAccounts',
   'pricingPlans',
   'careers',
   'careerApplications',
@@ -255,8 +283,15 @@ export const db = {
       ...data,
       updatedAt: new Date().toISOString(),
     });
+    if (name === 'payments') {
+      console.log(`[PaymentWrite] op=setDoc id=${docData.id} source=${docData._writeSource || 'db.setDoc'} status=${docData.paymentStatus || docData.payment_status || ''} orderId=${docData.razorpayOrderId || ''} rzpPayId=${docData.razorpayPaymentId || ''}`);
+    }
     trackLocalMutation(name, docData.id, 'upsert', docData);
-    trackFirestoreWrite(syncDocToFirestore(name, docData.id, docData));
+    enqueueDocFirestoreWrite(name, docData.id, async () => {
+      const ok = await syncDocToFirestore(name, docData.id, docData);
+      if (ok) clearPendingUpsert(name, docData.id);
+      return ok;
+    });
     notifyCollectionChange(name, 'upsert', docData.id);
     return docData;
   },
@@ -308,10 +343,17 @@ export const db = {
       createdAt: data.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    if (name === 'payments') {
+      console.log(`[PaymentWrite] op=addDoc id=${docData.id} source=${docData._writeSource || 'db.addDoc'} status=${docData.paymentStatus || docData.payment_status || ''} orderId=${docData.razorpayOrderId || ''} rzpPayId=${docData.razorpayPaymentId || ''}`);
+    }
     list.push(docData);
     saveCollection(name, list);
     trackLocalMutation(name, docData.id, 'upsert', docData);
-    trackFirestoreWrite(syncDocToFirestore(name, docData.id, docData));
+    enqueueDocFirestoreWrite(name, docData.id, async () => {
+      const ok = await syncDocToFirestore(name, docData.id, docData);
+      if (ok) clearPendingUpsert(name, docData.id);
+      return ok;
+    });
     notifyCollectionChange(name, 'create', docData.id);
     return docData;
   },
@@ -389,18 +431,37 @@ export const db = {
       delete safeUpdates._firestoreDocId;
       delete safeUpdates.createdAt;
 
-      list[index] = {
+      const updatedAt = new Date().toISOString();
+      const mergedDoc = {
         ...existing,
         ...safeUpdates,
         id: existing.id || existing._id || id,
         ...(existing._firestoreDocId ? { _firestoreDocId: existing._firestoreDocId } : {}),
-        createdAt: existing.createdAt || safeUpdates.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: existing.createdAt || safeUpdates.createdAt || updatedAt,
+        updatedAt,
       };
+      list[index] = mergedDoc;
       saveCollection(name, list);
       const docKey = list[index]._firestoreDocId || list[index].id || id;
+      if (name === 'payments') {
+        console.log(`[PaymentWrite] op=updateDoc id=${docKey} source=${safeUpdates._writeSource || 'db.updateDoc'} status=${mergedDoc.paymentStatus || mergedDoc.payment_status || ''} orderId=${mergedDoc.razorpayOrderId || ''} rzpPayId=${mergedDoc.razorpayPaymentId || ''}`);
+      }
       trackLocalMutation(name, docKey, 'upsert', list[index]);
-      trackFirestoreWrite(syncDocToFirestore(name, docKey, list[index]));
+      const firestoreUpdatePayload = { ...safeUpdates, updatedAt };
+      enqueueDocFirestoreWrite(name, docKey, async () => {
+        const res = await updateDocInFirestore(name, docKey, firestoreUpdatePayload);
+        if (res?.ok) {
+          clearPendingUpsert(name, docKey);
+          return true;
+        }
+        if (res?.notFound) {
+          // Document was already deleted in Firestore — purge stale cache copy rather than resurrecting it
+          rollbackLocalDoc(name, docKey);
+          notifyCollectionChange(name, 'delete', docKey);
+          return true;
+        }
+        return false;
+      });
       notifyCollectionChange(name, 'update', docKey);
       return list[index];
     }
@@ -431,8 +492,11 @@ export const db = {
     }
 
     for (const docId of docIdsToDelete) {
+      if (name === 'payments') {
+        console.log(`[PaymentWrite] op=deleteDoc id=${docId} source=db.deleteDoc`);
+      }
       trackLocalMutation(name, docId, 'delete');
-      trackFirestoreWrite(deleteDocFromFirestore(name, docId));
+      enqueueDocFirestoreWrite(name, docId, async () => await deleteDocFromFirestore(name, docId));
     }
     if (targets.length > 0 || docIdsToDelete.size > 0) {
       notifyCollectionChange(name, 'delete', id);
@@ -499,9 +563,9 @@ export const db = {
       maxAgeMs !== undefined
         ? maxAgeMs
         : process.env.VERCEL
-          ? 0
-          : CATALOG_COLLECTIONS.has(name)
-            ? 5000
+          ? 2000
+          : watchersStarted
+            ? 30000
             : 8000;
 
     const now = Date.now();
@@ -516,7 +580,7 @@ export const db = {
 
     const promise = (async () => {
       try {
-        const docs = await fetchCollectionFromFirestore(name, null, { strict: true, timeoutMs: 8000 });
+        const docs = await fetchCollectionFromFirestore(name, null, { strict: true, timeoutMs: 25000 });
         if (Array.isArray(docs)) {
           const cleaned = docs.map(({ syncedToFirestoreAt, ...rest }) => rest);
           const merged = mergeHydratedWithLocalMutations(name, cleaned);
@@ -556,13 +620,11 @@ export const db = {
   async syncAllToFirestore() {
     const results = {};
     for (const col of ALL_DB_COLLECTIONS) {
+      // Refresh authoritative records from Firestore first so deleted docs are NEVER pushed back from stale memory
+      await this.hydrateCollection(col, { force: true }).catch(() => {});
       const items = loadCollection(col);
-      if (items.length === 0) {
-        results[col] = { success: true, count: 0, collection: col, skippedEmpty: true };
-        continue;
-      }
-      const res = await syncCollectionToFirestore(col, items);
-      results[col] = res;
+      results[col] = { success: true, count: items.length, collection: col, reconciledFromFirestore: true };
+      notifyCollectionChange(col, 'reconcile');
     }
     return results;
   },
@@ -571,20 +633,45 @@ export const db = {
 const WATCHED_FIRESTORE_COLLECTIONS = [
   'candidates',
   'users',
+  'deletedAccounts',
   'certifications',
+  'certification_domains',
+  'certification_levels',
   'examLevels',
   'exams',
   'questions',
   'payments',
+  'paymentWebhookEvents',
+  'paymentIdempotency',
+  'invoices',
+  'refunds',
   'enrollments',
   'examEnrollments',
+  'examSchedules',
+  'examRegistrations',
+  'examAttempts',
+  'results',
   'certificates',
+  'certificateVerification',
   'supportTickets',
   'announcements',
+  'blogPosts',
+  'careers',
+  'careerApplications',
+  'events',
+  'eventRegistrations',
+  'resources',
+  'faqs',
   'trainingPartners',
+  'partnerInquiries',
   'memberships',
+  'pricingPlans',
   'learningMaterials',
+  'identityVerifications',
+  'examProctoringLogs',
   'systemSettings',
+  'counters',
+  'auditLogs',
 ];
 
 let activeFirestoreWatchers = [];
@@ -600,8 +687,8 @@ export function stopFirestoreRealtimeWatchers() {
 
 /**
  * Starts live Firestore Admin SDK onSnapshot listeners on persistent Node servers
- * so even direct edits in Firebase Console or external serverless instances
- * immediately invalidate caches and push SSE real-time updates to connected UIs.
+ * so even direct edits/deletions in Firebase Console or external serverless instances
+ * immediately update local cache and push SSE real-time updates to connected UIs.
  */
 export function startFirestoreRealtimeWatchers() {
   if (watchersStarted || process.env.VERCEL || process.env.NODE_ENV === 'test') {
@@ -621,12 +708,32 @@ export function startFirestoreRealtimeWatchers() {
       let isInitial = true;
       const unsub = fsDb.collection(col).onSnapshot(
         (snap) => {
+          const snapshotDocs = (snap && Array.isArray(snap.docs))
+            ? snap.docs.map(doc => {
+                const { syncedToFirestoreAt, ...rest } = doc.data() || {};
+                return { ...rest, id: rest.id || doc.id, _firestoreDocId: doc.id };
+              })
+            : [];
+
           if (isInitial) {
             isInitial = false;
+            if (!inFlightHydrations.has(col) && !firestoreHydratedAt[col]) {
+              const merged = mergeHydratedWithLocalMutations(col, snapshotDocs);
+              saveCollection(col, merged);
+              firestoreHydratedAt[col] = Date.now();
+            }
             return;
           }
           if (snap && typeof snap.docChanges === 'function' && snap.docChanges().length > 0) {
-            delete firestoreHydratedAt[col];
+            const changes = snap.docChanges();
+            for (const ch of changes) {
+              if (ch.type === 'removed' && ch.doc?.id) {
+                clearPendingUpsert(col, ch.doc.id);
+              }
+            }
+            const merged = mergeHydratedWithLocalMutations(col, snapshotDocs);
+            saveCollection(col, merged);
+            firestoreHydratedAt[col] = Date.now();
             notifyCollectionChange(col, 'remote_sync');
           }
         },

@@ -58,7 +58,7 @@ export const AdminReports: React.FC = () => {
     if (!data) return;
 
     let csvContent = 'data:text/csv;charset=utf-8,';
-    csvContent += 'AICQB Institutional Decision Support - Executive Report\r\n';
+    csvContent += 'AIICQB Institutional Decision Support - Executive Report\r\n';
     csvContent += `Generated On: ${new Date().toLocaleString()}\r\n\r\n`;
 
     // 1. Metric Summary
@@ -89,7 +89,7 @@ export const AdminReports: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `AICQB_Institutional_Report_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `AIICQB_Institutional_Report_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

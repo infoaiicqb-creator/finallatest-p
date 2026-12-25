@@ -58,8 +58,7 @@ export async function getCertifications(req, res) {
         'certification_levels',
         'examLevels',
         'systemSettings',
-      ],
-      { force: true }
+      ]
     );
     const { domain, level, search, status, includeArchived, sortBy, sortOrder } = req.query;
     let allList = db.getCollection('certifications');
@@ -220,7 +219,7 @@ export async function getCertifications(req, res) {
 
 export async function getCertificationById(req, res) {
   try {
-    await db.hydrateCollections(['certifications', 'syllabi', 'questions', 'examLevels'], { force: true });
+    await db.hydrateCollections(['certifications', 'syllabi', 'questions', 'examLevels']);
     const { id } = req.params;
     const cert = db.findOne('certifications', c => c.id === id || c.code.toLowerCase() === id.toLowerCase());
     if (!cert) {
@@ -305,7 +304,7 @@ export async function getCandidateCertificationStatus(req, res) {
           certificationName: pay.certificationName || cert?.name || 'Certification Program',
           certificationLevel: payLevel,
           examLevel: payLevel,
-          certificationCode: payCertCode || cert?.code || 'AICQB-CERT',
+          certificationCode: payCertCode || cert?.code || 'AIICQB-CERT',
           domain: cert?.domain || 'Technology',
           enrollmentDate: pay.paidAt || new Date().toISOString(),
           status: 'PAID',
@@ -398,7 +397,7 @@ export async function getCandidateCertificationStatus(req, res) {
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
         const cId = enr.certificationId || cert?.id;
-        const cCode = enr.certificationCode || cert?.code || 'AICQB-CERT';
+        const cCode = enr.certificationCode || cert?.code || 'AIICQB-CERT';
 
         const autoSchedule = {
           id: `sch_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -666,6 +665,7 @@ export async function enrollCertification(req, res) {
         candidateEmail: email,
         candidateName,
         candidateId,
+        _writeSource: 'enrollCertification_bindCandidate',
       });
     }
 
@@ -852,6 +852,7 @@ export async function enrollCertification(req, res) {
 // 6. AUTOMATIC UNIQUE CERTIFICATION CODE GENERATION
 export async function generateCertificationCode(req, res) {
   try {
+    await db.hydrateCollections(['certifications', 'certification_domains']);
     const { domain, domainPrefix } = req.query;
     let prefix = (domainPrefix || '').toUpperCase().trim();
 
@@ -881,8 +882,8 @@ export async function generateCertificationCode(req, res) {
     if (!prefix) prefix = 'AI';
 
     const allCerts = db.getCollection('certifications');
-    // Search existing codes to find highest sequence
-    const pattern = new RegExp(`^AIICQB-${prefix}-(?:CP-)?(\\d+)`, 'i');
+    // Search existing codes to find highest sequence (supports legacy AICQB- and canonical AIICQB-)
+    const pattern = new RegExp(`^(?:AIICQB|AICQB)-${prefix}-(?:CP-)?(\\d+)`, 'i');
     let maxSeq = 0;
     allCerts.forEach(c => {
       if (c.code) {
@@ -1403,7 +1404,7 @@ export async function deleteCertification(req, res) {
 
 export async function getDomains(req, res) {
   try {
-    await db.hydrateCollection('certification_domains', { force: true });
+    await db.hydrateCollection('certification_domains');
     const { search, status } = req.query;
     let domains = db.getCollection('certification_domains');
 
@@ -1581,7 +1582,7 @@ export async function deleteDomain(req, res) {
 
 export async function getLevels(req, res) {
   try {
-    await db.hydrateCollection('certification_levels', { force: true });
+    await db.hydrateCollection('certification_levels');
     const { status } = req.query;
     let levels = db.getCollection('certification_levels');
     if (status && status !== 'All') {
@@ -1743,7 +1744,7 @@ export async function deleteLevel(req, res) {
 
 export async function getAuditLogs(req, res) {
   try {
-    await db.hydrateCollection('certification_audit_logs', { force: true });
+    await db.hydrateCollection('certification_audit_logs');
     const logs = db.getCollection('certification_audit_logs');
     // Return latest 100 logs
     const sorted = [...logs].sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()).slice(0, 100);
@@ -1759,7 +1760,7 @@ export async function getAuditLogs(req, res) {
 
 export async function getPricingConfig(req, res) {
   try {
-    await db.hydrateCollection('systemSettings', { force: true });
+    await db.hydrateCollection('systemSettings');
     const rate = getExchangeRate();
     return res.json({
       success: true,

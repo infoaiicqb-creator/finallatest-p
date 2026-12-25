@@ -1,7 +1,13 @@
 import crypto from 'crypto';
 import os from 'os';
 import db from '../config/db.js';
-import { getFirestore, syncDocToFirestore, fetchCollectionFromFirestore, getFirebaseStatus } from '../config/firebase.js';
+import {
+  getFirestore,
+  syncDocToFirestore,
+  updateDocInFirestore,
+  fetchCollectionFromFirestore,
+  getFirebaseStatus,
+} from '../config/firebase.js';
 import {
   razorpay,
   verifyPaymentSignature,
@@ -49,6 +55,98 @@ async function withPaymentFulfillmentLock(lockKey, fn) {
       fulfillmentMutexMap.delete(key);
     }
   }
+}
+
+const lifecycleMutexMap = new Map();
+async function withPaymentLifecycleLock(lockKey, fn) {
+  const key = String(lockKey || `lifecycle_${Date.now()}`);
+  const prev = lifecycleMutexMap.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  lifecycleMutexMap.set(key, next.catch(() => {}));
+  try {
+    return await next;
+  } finally {
+    if (lifecycleMutexMap.get(key) === next) {
+      lifecycleMutexMap.delete(key);
+    }
+  }
+}
+
+async function isPaymentDeletedTombstone({ paymentId, razorpayOrderId, razorpayPaymentId } = {}) {
+  const candidates = [paymentId, razorpayOrderId, razorpayPaymentId]
+    .filter(Boolean)
+    .map(v => String(v).replace(/[^a-zA-Z0-9_-]/g, '_'));
+  if (candidates.length === 0) return false;
+
+  for (const key of candidates) {
+    const localHit = db.findOne('paymentIdempotency', d => d && (d.id === `deleted_${key}` || d.key === key));
+    if (localHit) return true;
+  }
+
+  const fsDb = getFirestore();
+  if (!fsDb) return false;
+  try {
+    const checks = await Promise.all(
+      candidates.map(key => fsDb.collection('paymentIdempotency').doc(`deleted_${key}`).get().catch(() => null))
+    );
+    for (let i = 0; i < checks.length; i++) {
+      const snap = checks[i];
+      if (snap && snap.exists) {
+        db.hydrateDoc('paymentIdempotency', snap.id, { id: snap.id, ...snap.data() });
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
+async function claimPaymentEventIdempotency({ razorpayPaymentId, razorpayOrderId, paymentId, source }) {
+  const fsDb = getFirestore();
+  const rzpKey = razorpayPaymentId ? `rzp_${String(razorpayPaymentId).replace(/[^a-zA-Z0-9_-]/g, '_')}` : null;
+  if (!fsDb || !rzpKey) return { allowed: true };
+  try {
+    const ref = fsDb.collection('paymentIdempotency').doc(rzpKey);
+    return await fsDb.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.exists) {
+        const data = snap.data() || {};
+        if (data.deleted === true) {
+          return { allowed: false, reason: 'deleted_payment', paymentId: data.paymentId || null };
+        }
+        if (data.status === 'completed' || data.status === 'processing') {
+          return { allowed: false, duplicate: true, existingPaymentId: data.paymentId || null };
+        }
+      }
+      tx.set(ref, {
+        id: rzpKey,
+        razorpayPaymentId,
+        razorpayOrderId: razorpayOrderId || null,
+        paymentId: paymentId || null,
+        status: 'processing',
+        source: source || 'unknown',
+        claimedAt: new Date().toISOString(),
+      }, { merge: true });
+      return { allowed: true };
+    });
+  } catch (_) {
+    return { allowed: true };
+  }
+}
+
+async function finalizePaymentEventIdempotency({ razorpayPaymentId, paymentId, status = 'completed' }) {
+  const fsDb = getFirestore();
+  const rzpKey = razorpayPaymentId ? `rzp_${String(razorpayPaymentId).replace(/[^a-zA-Z0-9_-]/g, '_')}` : null;
+  if (!fsDb || !rzpKey) return;
+  try {
+    await fsDb.collection('paymentIdempotency').doc(rzpKey).set(
+      {
+        status,
+        paymentId: paymentId || null,
+        completedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (_) {}
 }
 
 async function findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId } = {}) {
@@ -151,8 +249,9 @@ async function reconcilePaymentWithRazorpay(payment, req = null) {
         razorpayPaymentId: failedItem.id,
         signatureVerificationStatus: failedItem.error_description || 'razorpay_failed',
         failedAt: new Date().toISOString(),
+        _writeSource: 'reconcilePaymentWithRazorpay',
       });
-      await syncDocToFirestore('payments', updated.id, updated).catch(() => {});
+      await db.flushFirestoreWrites({ timeoutMs: 4000 });
       return { fulfilled: false, failed: true, payment: updated };
     }
   } catch (err) {
@@ -540,7 +639,7 @@ export async function createOrder(req, res) {
     }
 
     const paymentId = `pay_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
-    const invoiceId = `INV-AICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`;
+    const invoiceId = `INV-AIICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`;
 
     try {
       const orderResponse = await activeRzp.orders.create({
@@ -552,7 +651,7 @@ export async function createOrder(req, res) {
           candidateUid: uid,
           candidateId,
           candidateName: candidateName || req.user?.fullName || 'Candidate',
-          candidateEmail: candidateEmail || req.user?.email || 'candidate@aicqb.org',
+          candidateEmail: candidateEmail || req.user?.email || 'candidate@aiicqb.org',
           country: country || 'India',
           certificationId: cert.id,
           certificationName: cert.name,
@@ -585,7 +684,7 @@ export async function createOrder(req, res) {
     }
 
     const fullName = candidateName || req.user?.fullName || 'Candidate';
-    const email = candidateEmail || req.user?.email || 'candidate@aicqb.org';
+    const email = candidateEmail || req.user?.email || 'candidate@aiicqb.org';
     const phone = candidatePhone || (req.user && (req.user.phoneNumber || req.user.mobileNumber)) || '';
 
     // Create payment entry in Pending status complying with Database Structure
@@ -652,10 +751,11 @@ export async function createOrder(req, res) {
       paidAt: null,
       refundStatus: 'none',
       refundedAmount: 0,
+      _writeSource: 'createOrder',
     };
 
     db.addDoc('payments', paymentRecord);
-    await syncDocToFirestore('payments', paymentRecord.id, paymentRecord).catch(() => {});
+    await db.flushFirestoreWrites({ timeoutMs: 5000 });
 
     // Do NOT add unpaid/pending candidates to enrollments or examEnrollments;
     // enrollment is created/activated ONLY after verified payment succeeds.
@@ -843,12 +943,24 @@ async function fulfillVerifiedPayment({
         : await resolveOrCreateCanonicalCandidateId({ uid: effectiveUid, email: effectiveEmail });
     effectiveCandidateId = resolvedCandidateId;
 
+    if (await isPaymentDeletedTombstone({
+      paymentId: payment.id || payment.paymentId,
+      razorpayOrderId: razorpayOrderId || payment.razorpayOrderId,
+      razorpayPaymentId: razorpayPaymentId || payment.razorpayPaymentId,
+    })) {
+      console.warn('[PaymentWrite] Blocked fulfillVerifiedPayment for deleted payment', payment.id || razorpayOrderId || razorpayPaymentId);
+      return { success: false, blockedDeletedPayment: true, payment: null };
+    }
+
     const fsDb = getFirestore();
     const orderClaimId = (razorpayOrderId || payment.razorpayOrderId || payment.id || '').toString().replace(/[^a-zA-Z0-9_-]/g, '_');
     if (fsDb && orderClaimId) {
       const claimRef = fsDb.collection('payments').doc(String(payment.id || payment.paymentId || orderClaimId));
-      await fsDb.runTransaction(async (tx) => {
+      const claimRes = await fsDb.runTransaction(async (tx) => {
         const snap = await tx.get(claimRef);
+        if (!snap.exists && !payment._newPaymentFromWebhookOrVerify) {
+          return { missingDeletedDoc: true };
+        }
         const existingData = snap.exists ? snap.data() : {};
         if (existingData.paymentStatus !== 'success' && existingData.payment_status !== 'successful') {
           tx.set(
@@ -862,18 +974,25 @@ async function fulfillVerifiedPayment({
               candidateUid: effectiveUid,
               candidateEmail: effectiveEmail,
               claimedAt: new Date().toISOString(),
+              _writeSource: signatureVerificationStatus || 'fulfillVerifiedPayment',
             },
             { merge: true }
           );
         }
-      }).catch(() => {});
+        return { ok: true };
+      }).catch(() => ({ ok: true }));
+      if (claimRes?.missingDeletedDoc) {
+        console.warn('[PaymentWrite] Refused to recreate missing/deleted payment doc in fulfillVerifiedPayment:', payment.id);
+        db.rollbackDoc('payments', payment.id);
+        return { success: false, blockedDeletedPayment: true, payment: null };
+      }
     }
 
   const cert = db.findOne('certifications', c => c.id === payment.certificationId || c.code === payment.certificationCode) || {
     id: payment.certificationId,
     name: payment.certificationName,
     level: payment.certificationLevel || 'Professional Level',
-    code: payment.certificationCode || 'AICQB-CERT',
+    code: payment.certificationCode || 'AIICQB-CERT',
   };
 
   const targetCertLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || cert.level || 'Professional Level');
@@ -1329,11 +1448,19 @@ async function fulfillVerifiedPayment({
     enrollmentId,
     schedule_id: activeScheduleId,
     scheduleId: activeScheduleId,
+    _writeSource: signatureVerificationStatus || 'fulfillVerifiedPayment',
+  });
+
+  await finalizePaymentEventIdempotency({
+    razorpayPaymentId,
+    paymentId: updatedPayment?.id || payment.id,
+    status: 'completed',
   });
 
   // Ensure all fulfilled documents are persisted to Firestore before responding (critical for Vercel & multi-device)
+  // Note: payments uses non-resurrecting updateDocInFirestore via db.updateDoc + flushFirestoreWrites.
   await Promise.allSettled([
-    updatedPayment?.id ? syncDocToFirestore('payments', updatedPayment.id, updatedPayment) : Promise.resolve(),
+    updatedPayment?.id ? updateDocInFirestore('payments', updatedPayment.id, updatedPayment) : Promise.resolve(),
     enrollment?.id ? syncDocToFirestore('enrollments', enrollment.id, enrollment) : Promise.resolve(),
     invoiceRecord?.id ? syncDocToFirestore('invoices', invoiceRecord.id, invoiceRecord) : Promise.resolve(),
     scheduleRecord?.id ? syncDocToFirestore('examSchedules', scheduleRecord.id, scheduleRecord) : Promise.resolve(),
@@ -1413,6 +1540,17 @@ export async function verifyPayment(req, res) {
       });
     }
 
+    const lockKey = razorpayOrderId || razorpayPaymentId || paymentId;
+    return await withPaymentLifecycleLock(lockKey, async () => {
+    if (await isPaymentDeletedTombstone({ paymentId, razorpayOrderId, razorpayPaymentId })) {
+      console.warn('[PaymentWrite] Blocked verifyPayment for deleted/voided payment:', { paymentId, razorpayOrderId, razorpayPaymentId });
+      return res.status(410).json({
+        success: false,
+        deletedPayment: true,
+        message: 'This payment record has been voided or deleted by an administrator.',
+      });
+    }
+
     let payment = await findPaymentAcrossStores({ paymentId, razorpayOrderId, razorpayPaymentId });
 
     // Prevent duplicate payment processing if already processed (and ensure enrollment/schedule/examEnrollment/counts exist)
@@ -1448,7 +1586,7 @@ export async function verifyPayment(req, res) {
       });
     }
 
-    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org' && candidateEmail !== 'guest@aiicqb.org')
+    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org' && candidateEmail !== 'candidate@aiicqb.org' && candidateEmail !== 'guest@aiicqb.org')
       ? candidateEmail.trim().toLowerCase()
       : (req.user?.email && req.user.email.includes('@'))
         ? req.user.email.trim().toLowerCase()
@@ -1515,15 +1653,18 @@ export async function verifyPayment(req, res) {
         paymentStatus: 'pending',
         paymentMethod: 'UPI / Cards / NetBanking',
         signatureVerificationStatus: 'verified',
-        invoiceId: `INV-AICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`,
+        invoiceId: `INV-AIICQB-${new Date().getFullYear()}-${String(db.getCollection('payments').length + 1001)}`,
         created_at: new Date().toISOString(),
         createdAt: new Date().toISOString(),
         verified_at: null,
         paidAt: null,
         refundStatus: 'none',
         refundedAmount: 0,
+        _writeSource: 'verifyPayment_create',
+        _newPaymentFromWebhookOrVerify: true,
       };
-      db.addDoc('payments', payment);
+      payment = db.addDoc('payments', payment);
+      await db.flushFirestoreWrites({ timeoutMs: 5000 });
     }
 
     // Cryptographic HMAC SHA256 signature verification
@@ -1534,7 +1675,7 @@ export async function verifyPayment(req, res) {
     });
 
     if (!isValid) {
-      const failedDoc = db.updateDoc('payments', payment.id, {
+      db.updateDoc('payments', payment.id, {
         payment_status: 'failed',
         paymentStatus: 'failed',
         status: 'Failed',
@@ -1542,8 +1683,9 @@ export async function verifyPayment(req, res) {
         razorpay_payment_id: razorpayPaymentId,
         razorpayPaymentId,
         failedAt: new Date().toISOString(),
+        _writeSource: 'verifyPayment_invalid_signature',
       });
-      if (failedDoc?.id) await syncDocToFirestore('payments', failedDoc.id, failedDoc).catch(() => {});
+      await db.flushFirestoreWrites({ timeoutMs: 4000 });
       console.warn('[Razorpay Verification Failed] Invalid signature', { razorpayOrderId, razorpayPaymentId });
       return res.status(400).json({ success: false, message: 'Payment verification failed: Invalid signature.' });
     }
@@ -1565,15 +1707,16 @@ export async function verifyPayment(req, res) {
             return res.status(400).json({ success: false, message: 'Payment verification failed: Order ID mismatch.' });
           }
           if (remotePay.status === 'failed' || remotePay.status === 'refunded') {
-            const failedDoc = db.updateDoc('payments', payment.id, {
+            db.updateDoc('payments', payment.id, {
               payment_status: 'failed',
               paymentStatus: 'failed',
               signatureVerificationStatus: `razorpay_${remotePay.status}`,
               razorpay_payment_id: razorpayPaymentId,
               razorpayPaymentId,
               failedAt: new Date().toISOString(),
+              _writeSource: `verifyPayment_remote_${remotePay.status}`,
             });
-            if (failedDoc?.id) await syncDocToFirestore('payments', failedDoc.id, failedDoc).catch(() => {});
+            await db.flushFirestoreWrites({ timeoutMs: 4000 });
             return res.status(400).json({ success: false, message: `Razorpay payment status is ${remotePay.status}.` });
           }
           if (remotePay.status === 'authorized' && activeRzp.payments.capture) {
@@ -1600,6 +1743,14 @@ export async function verifyPayment(req, res) {
       console.warn('[Razorpay] Remote payment confirmation notice:', apiCheckErr.message);
     }
 
+    // Claim idempotency key atomically before mutating payment record
+    await claimPaymentEventIdempotency({
+      razorpayPaymentId,
+      razorpayOrderId,
+      paymentId: payment.id,
+      source: 'verifyPayment',
+    });
+
     // Fulfill verified payment & preserve verified payment before Firestore transaction so recovery can always resume
     const paidAt = new Date().toISOString();
     const verifiedPaymentSnapshot = db.updateDoc('payments', payment.id, {
@@ -1616,10 +1767,9 @@ export async function verifyPayment(req, res) {
       signatureVerificationStatus: 'verified',
       paidAt,
       paymentTimestamp: paidAt,
+      _writeSource: 'verifyPayment_verified',
     });
-    if (verifiedPaymentSnapshot?.id) {
-      await syncDocToFirestore('payments', verifiedPaymentSnapshot.id, verifiedPaymentSnapshot).catch(() => {});
-    }
+    await db.flushFirestoreWrites({ timeoutMs: 5000 });
 
     try {
       req.enforceStrictFirestore = Boolean(process.env.VERCEL);
@@ -1655,6 +1805,7 @@ export async function verifyPayment(req, res) {
         message: 'Payment confirmed! Finalizing your exam enrollment — recovering automatically.',
       });
     }
+    });
   } catch (err) {
     console.error('Payment verification error:', err);
     return res.status(500).json({ success: false, message: 'Server error during payment verification.' });
@@ -1667,6 +1818,11 @@ export async function markPaymentFailed(req, res) {
     const uid = req.user?.uid;
     const candidateId = req.user?.candidateId;
     const candidateEmail = req.user?.email;
+
+    if (await isPaymentDeletedTombstone({ paymentId, razorpayOrderId })) {
+      console.warn('[PaymentWrite] Blocked markPaymentFailed for deleted payment:', { paymentId, razorpayOrderId });
+      return res.json({ success: true, ignoredDeletedPayment: true });
+    }
 
     const payment = await findPaymentAcrossStores({ paymentId, razorpayOrderId });
 
@@ -1685,14 +1841,15 @@ export async function markPaymentFailed(req, res) {
 
     if (payment && payment.payment_status !== 'successful' && payment.paymentStatus !== 'success') {
       const isCancelledOnly = reason === 'checkout_cancelled';
-      const updated = db.updateDoc('payments', payment.id, {
+      db.updateDoc('payments', payment.id, {
         payment_status: isCancelledOnly ? 'unpaid' : 'failed',
         paymentStatus: isCancelledOnly ? 'unpaid' : 'failed',
         status: isCancelledOnly ? 'Unpaid' : 'Failed',
         signatureVerificationStatus: reason,
         failedAt: new Date().toISOString(),
+        _writeSource: `markPaymentFailed_${reason}`,
       });
-      if (updated?.id) await syncDocToFirestore('payments', updated.id, updated).catch(() => {});
+      await db.flushFirestoreWrites({ timeoutMs: 4000 });
 
       const failLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || 'Professional Level');
       const scopedFailExamId = getScopedExamId(payment.certificationId, failLevel);
@@ -1849,8 +2006,8 @@ export async function handleWebhook(req, res) {
         ? `wh_${String(event || 'evt').replace(/[^a-zA-Z0-9_-]/g, '_')}_${String(orderIdForEvent || 'ord').replace(/[^a-zA-Z0-9_-]/g, '_')}_${String(paymentIdForEvent || 'pay').replace(/[^a-zA-Z0-9_-]/g, '_')}`
         : `wh_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
 
-    // Prevent duplicate webhook processing across local storage and Firestore
-    const checkDuplicateEvent = async () => {
+    // Atomically prevent duplicate webhook processing across local storage and Firestore
+    const checkOrClaimEvent = async () => {
       const localMatch = db.findOne(
         'paymentWebhookEvents',
         e =>
@@ -1872,13 +2029,31 @@ export async function handleWebhook(req, res) {
             .catch(() => null);
           if (fsSnap && !fsSnap.empty) return true;
         }
-        const docSnap = await fsDb.collection('paymentWebhookEvents').doc(dedupDocId).get().catch(() => null);
-        if (docSnap?.exists && docSnap.data()?.processed === true) return true;
+        const evRef = fsDb.collection('paymentWebhookEvents').doc(dedupDocId);
+        const claimed = await fsDb.runTransaction(async (tx) => {
+          const docSnap = await tx.get(evRef);
+          if (docSnap.exists) {
+            const d = docSnap.data() || {};
+            if (d.processed === true || d.inFlight === true) {
+              return false;
+            }
+          }
+          tx.set(evRef, {
+            id: dedupDocId,
+            webhookEventId: eventIdHeader || null,
+            eventType: event || 'unknown',
+            inFlight: true,
+            processed: false,
+            receivedAt: new Date().toISOString(),
+          }, { merge: true });
+          return true;
+        }).catch(() => true);
+        if (!claimed) return true;
       }
       return false;
     };
 
-    if (await checkDuplicateEvent()) {
+    if (await checkOrClaimEvent()) {
       return res.status(200).json({ status: 'ok', duplicate: true });
     }
 
@@ -1919,6 +2094,24 @@ export async function handleWebhook(req, res) {
 
     if (event === 'payment.captured' || event === 'order.paid') {
       const notes = payEntity?.notes || orderEntity?.notes || {};
+      const whLockKey = orderIdForEvent || paymentIdForEvent || notes.paymentId || dedupDocId;
+      return await withPaymentLifecycleLock(whLockKey, async () => {
+      if (await isPaymentDeletedTombstone({
+        paymentId: notes.paymentId,
+        razorpayOrderId: orderIdForEvent,
+        razorpayPaymentId: paymentIdForEvent,
+      })) {
+        console.warn('[PaymentWrite] Blocked webhook recreation of deleted payment:', { event, orderIdForEvent, paymentIdForEvent });
+        const ignoredWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+          processed: true,
+          inFlight: false,
+          ignoredDeletedPayment: true,
+          processedAt: new Date().toISOString(),
+        });
+        if (ignoredWh?.id) await syncDocToFirestore('paymentWebhookEvents', ignoredWh.id, ignoredWh).catch(() => {});
+        return res.status(200).json({ status: 'ok', ignoredDeletedPayment: true });
+      }
+
       let paymentRecord = await findPaymentAcrossStores({
         paymentId: notes.paymentId,
         razorpayOrderId: orderIdForEvent,
@@ -1942,6 +2135,7 @@ export async function handleWebhook(req, res) {
         });
         const rejectedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
           processed: true,
+          inFlight: false,
           verificationRejected: true,
           rejectionReason: verification.reason,
         });
@@ -1951,7 +2145,49 @@ export async function handleWebhook(req, res) {
 
       const { orderId, rzpPayId, paidAt } = verification;
 
-      if (!paymentRecord && notes.certificationId) {
+      if (await isPaymentDeletedTombstone({
+        paymentId: paymentRecord?.id || notes.paymentId,
+        razorpayOrderId: orderId,
+        razorpayPaymentId: rzpPayId,
+      })) {
+        console.warn('[PaymentWrite] Blocked webhook recreation after verification for deleted payment:', { orderId, rzpPayId });
+        const ignoredWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+          processed: true,
+          inFlight: false,
+          ignoredDeletedPayment: true,
+          processedAt: new Date().toISOString(),
+        });
+        if (ignoredWh?.id) await syncDocToFirestore('paymentWebhookEvents', ignoredWh.id, ignoredWh).catch(() => {});
+        return res.status(200).json({ status: 'ok', ignoredDeletedPayment: true });
+      }
+
+      const idempClaim = await claimPaymentEventIdempotency({
+        razorpayPaymentId: rzpPayId,
+        razorpayOrderId: orderId,
+        paymentId: paymentRecord?.id || notes.paymentId,
+        source: `webhook_${event}`,
+      });
+      if (idempClaim.reason === 'deleted_payment') {
+        console.warn('[PaymentWrite] Idempotency tombstone blocked webhook write:', { rzpPayId, orderId });
+        const ignoredWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
+          processed: true,
+          inFlight: false,
+          ignoredDeletedPayment: true,
+          processedAt: new Date().toISOString(),
+        });
+        if (ignoredWh?.id) await syncDocToFirestore('paymentWebhookEvents', ignoredWh.id, ignoredWh).catch(() => {});
+        return res.status(200).json({ status: 'ok', ignoredDeletedPayment: true });
+      }
+      if (!paymentRecord && idempClaim.duplicate) {
+        await db.hydrateCollection('payments', { force: true });
+        paymentRecord = await findPaymentAcrossStores({
+          paymentId: idempClaim.existingPaymentId || notes.paymentId,
+          razorpayOrderId: orderId,
+          razorpayPaymentId: rzpPayId,
+        });
+      }
+
+      if (!paymentRecord && notes.certificationId && !idempClaim.duplicate) {
         const payId = notes.paymentId || `pay_wh_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
         const whLevel = canonicalLevelName(notes.certificationLevel || 'Professional Level');
         const whEmail = (notes.candidateEmail || payEntity?.email || '').toLowerCase();
@@ -1976,7 +2212,10 @@ export async function handleWebhook(req, res) {
           razorpayPaymentId: rzpPayId,
           payment_status: 'pending',
           paymentStatus: 'pending',
+          _writeSource: `webhook_${event}`,
+          _newPaymentFromWebhookOrVerify: true,
         });
+        await db.flushFirestoreWrites({ timeoutMs: 5000 });
       }
 
       let fulfilled = null;
@@ -1998,6 +2237,7 @@ export async function handleWebhook(req, res) {
 
       const processedWh = db.updateDoc('paymentWebhookEvents', eventRecord.id, {
         processed: true,
+        inFlight: false,
         candidateId: fulfilled?.payment?.candidateId || paymentRecord?.candidateId || notes.candidateId || null,
         paymentId: fulfilled?.payment?.paymentId || paymentRecord?.paymentId || null,
         enrollmentId: fulfilled?.enrollment?.enrollmentId || paymentRecord?.enrollmentId || null,
@@ -2006,10 +2246,14 @@ export async function handleWebhook(req, res) {
       });
       if (processedWh?.id) await syncDocToFirestore('paymentWebhookEvents', processedWh.id, processedWh).catch(() => {});
       return res.status(200).json({ status: 'ok' });
+      });
     }
 
     if (event === 'payment.failed' && payEntity) {
       const orderId = payEntity.order_id;
+      if (await isPaymentDeletedTombstone({ razorpayOrderId: orderId, razorpayPaymentId: payEntity.id })) {
+        return res.status(200).json({ status: 'ok', ignoredDeletedPayment: true });
+      }
       const paymentRecord = await findPaymentAcrossStores({ razorpayOrderId: orderId, razorpayPaymentId: payEntity.id });
 
       // Never overwrite an already captured/paid payment with an older failed event!
@@ -2033,7 +2277,7 @@ export async function handleWebhook(req, res) {
 
       if (paymentRecord && !alreadyCapturedPayment && !alreadyPaidEnrollment) {
         const failReason = payEntity.error_description || payEntity.error_reason || 'Payment failed';
-        const failDoc = db.updateDoc('payments', paymentRecord.id, {
+        db.updateDoc('payments', paymentRecord.id, {
           payment_status: 'failed',
           paymentStatus: 'failed',
           status: 'Failed',
@@ -2041,8 +2285,9 @@ export async function handleWebhook(req, res) {
           signatureVerificationStatus: 'webhook_failed',
           failureReason: failReason,
           failedAt: new Date().toISOString(),
+          _writeSource: 'webhook_payment.failed',
         });
-        if (failDoc?.id) await syncDocToFirestore('payments', failDoc.id, failDoc).catch(() => {});
+        await db.flushFirestoreWrites({ timeoutMs: 4000 });
 
         const isReEnrollFail = Boolean(paymentRecord.isReEnrollment) || (existingEe && isExamFailedStatus(existingEe));
 
@@ -2134,7 +2379,7 @@ export async function handleRazorpayCallback(req, res) {
 
 export async function getCandidatePayments(req, res) {
   try {
-    await db.hydrateCollections(['payments', 'enrollments', 'invoices'], { force: true });
+    await db.hydrateCollections(['payments', 'enrollments', 'invoices']);
     const { candidateId } = req.params;
     // Security check: candidates can only see their own payments
     if (req.user.role === 'Candidate' && req.user.candidateId !== candidateId && req.user.uid !== candidateId) {
@@ -2227,7 +2472,7 @@ export async function getCandidatePayments(req, res) {
 
 export async function getPaymentById(req, res) {
   try {
-    await db.hydrateCollections(['payments', 'invoices'], { force: true });
+    await db.hydrateCollections(['payments', 'invoices']);
     const { paymentId } = req.params;
     const payment = db.findOne('payments', p => p.paymentId === paymentId || p.id === paymentId);
     if (!payment) {
@@ -2289,7 +2534,7 @@ export async function processRefund(req, res) {
 
 export async function getAllPaymentsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['payments', 'refunds'], { force: true });
+    await db.hydrateCollections(['payments', 'refunds']);
     const payments = db.getCollection('payments');
     const refunds = db.getCollection('refunds');
 
@@ -2356,6 +2601,7 @@ export async function updatePaymentAdmin(req, res) {
 
     const updated = db.updateDoc('payments', payment.id, {
       ...safeUpdates,
+      _writeSource: 'updatePaymentAdmin',
       updatedAt: new Date().toISOString(),
     });
     await db.assertFirestoreSynced();
@@ -2434,20 +2680,73 @@ export async function createPaymentAdmin(req, res) {
 
 export async function deletePaymentAdmin(req, res) {
   try {
-    await db.hydrateCollection('payments', { force: true });
-    const { id } = req.params;
-    const payment = db.findOne('payments', p => p._firestoreDocId === id || p.id === id || p.paymentId === id || p.razorpayOrderId === id || p.razorpayPaymentId === id);
-    if (!payment) {
+    await db.hydrateCollections(
+      ['payments', 'enrollments', 'examEnrollments', 'examRegistrations', 'examSchedules', 'invoices'],
+      { force: true }
+    );
+    const rawId = decodeURIComponent(String(req.params.id || '')).trim();
+    const matches = db.find(
+      'payments',
+      p => p._firestoreDocId === rawId || p.id === rawId || p.paymentId === rawId || p.razorpayOrderId === rawId || p.razorpayPaymentId === rawId
+    );
+    if (!matches || matches.length === 0) {
       return res.status(404).json({ success: false, message: 'Payment record not found' });
     }
 
-    db.deleteDoc('payments', payment._firestoreDocId || payment.id);
+    const primary = matches[0];
+    const payRefs = new Set([rawId]);
+    for (const m of matches) {
+      [m._firestoreDocId, m.id, m.paymentId, m.payment_id, m.razorpayPaymentId, m.razorpay_payment_id, m.razorpayOrderId, m.razorpay_order_id]
+        .filter(Boolean)
+        .forEach(v => payRefs.add(String(v)));
+      db.deleteDoc('payments', m._firestoreDocId || m.id || rawId);
+    }
+
+    // Write idempotency & deleted-payment tombstones so late webhook retries or stale requests cannot recreate deleted payments
+    for (const refKey of payRefs) {
+      const safeKey = String(refKey).replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (!safeKey) continue;
+      db.setDoc('paymentIdempotency', `deleted_${safeKey}`, {
+        id: `deleted_${safeKey}`,
+        key: safeKey,
+        paymentId: primary.paymentId || primary.id,
+        deleted: true,
+        deletedAt: new Date().toISOString(),
+        deletedBy: req.user?.email || 'admin@aiicqb.org',
+      });
+      if (refKey.startsWith('pay_')) {
+        db.setDoc('paymentIdempotency', `rzp_${safeKey}`, {
+          id: `rzp_${safeKey}`,
+          razorpayPaymentId: refKey,
+          paymentId: primary.paymentId || primary.id,
+          deleted: true,
+          status: 'deleted',
+          deletedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    const cascadeCols = ['enrollments', 'examEnrollments', 'examRegistrations', 'examSchedules', 'invoices'];
+    for (const col of cascadeCols) {
+      const linked = (db.getCollection(col) || []).filter(item =>
+        item &&
+        [item.paymentId, item.payment_id, item.razorpayPaymentId, item.razorpay_payment_id, item.razorpayOrderId, item.razorpay_order_id]
+          .filter(Boolean)
+          .some(v => payRefs.has(String(v)))
+      );
+      for (const item of linked) {
+        const docId = item._firestoreDocId || item.id || item.scheduleId || item.registrationId;
+        if (docId) db.deleteDoc(col, docId);
+      }
+      db.invalidateCache(col);
+    }
+
     db.invalidateCache('payments');
     await db.assertFirestoreSynced();
-    logAudit(req, 'DELETE_PAYMENT', 'Finance & Payments', `Deleted/Voided payment: ${payment.paymentId || payment.id}`);
+    logAudit(req, 'DELETE_PAYMENT', 'Finance & Payments', `Deleted/Voided payment: ${primary.paymentId || primary.id}`);
     return res.json({ success: true, message: 'Payment record deleted/voided successfully' });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Failed to delete payment' });
+    return res.status(err?.status || 500).json({ success: false, message: err?.message || 'Failed to delete payment' });
   }
 }
 
@@ -2484,7 +2783,7 @@ export async function handleTestQrScan(req, res) {
       payment = payments.slice().reverse().find(p => p.payment_status === 'pending');
     }
 
-    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org' && candidateEmail !== 'guest@aiicqb.org')
+    const effectiveEmail = (candidateEmail && candidateEmail.includes('@') && candidateEmail !== 'candidate@aicqb.org' && candidateEmail !== 'candidate@aiicqb.org' && candidateEmail !== 'guest@aiicqb.org')
       ? candidateEmail.trim().toLowerCase()
       : (req.user?.email && req.user.email.includes('@'))
         ? req.user.email.trim().toLowerCase()

@@ -45,7 +45,6 @@ export const AdminCandidates: React.FC = () => {
   // CRUD & Confirmation Modals State
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingCandidate, setEditingCandidate] = useState<any>(null);
-  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<{ candidateId: string; fullName: string; email?: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -168,9 +167,8 @@ export const AdminCandidates: React.FC = () => {
     }
   };
 
-  const handleConfirmDeleteCandidate = async () => {
-    if (!confirmDeleteTarget || actionLoading) return;
-    const target = confirmDeleteTarget;
+  const handleDeleteCandidateDirect = async (target: { candidateId: string; fullName: string; email?: string }) => {
+    if (!target?.candidateId || actionLoading) return;
     try {
       setActionLoading(true);
       const res = await api.deleteAdminCandidate(target.candidateId);
@@ -178,7 +176,6 @@ export const AdminCandidates: React.FC = () => {
         showToast(res.message || 'Failed to delete candidate', 'error');
         return;
       }
-      setConfirmDeleteTarget(null);
       setActiveCandidateDetail(null);
       setCandidates((prev) =>
         prev.filter(
@@ -572,14 +569,16 @@ export const AdminCandidates: React.FC = () => {
                           <Power className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
+                          disabled={actionLoading}
                           onClick={() =>
-                            setConfirmDeleteTarget({
+                            handleDeleteCandidateDirect({
                               candidateId: c.uid || c.id || c.candidateId,
                               fullName: c.fullName,
                               email: c.email,
                             })
                           }
-                          className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/60 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/60 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
                           title="Delete Candidate Account"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -777,14 +776,16 @@ export const AdminCandidates: React.FC = () => {
                               <Power className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
                             </button>
                             <button
+                              type="button"
+                              disabled={actionLoading}
                               onClick={() =>
-                                setConfirmDeleteTarget({
+                                handleDeleteCandidateDirect({
                                   candidateId: c.uid || c.id || c.candidateId,
                                   fullName: c.fullName,
                                   email: c.email,
                                 })
                               }
-                              className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              className="w-5 h-5 xl:w-6 xl:h-6 rounded-md border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-60"
                               title="Delete Candidate Account"
                             >
                               <Trash2 className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
@@ -811,49 +812,6 @@ export const AdminCandidates: React.FC = () => {
           pageSizeOptions={[10, 25, 50, 100]}
         />
       </div>
-
-      {/* Confirmation Popup before Deleting User */}
-      {confirmDeleteTarget && (
-        <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-100">
-            <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-base font-black text-[#10264B]">Confirm Delete User</h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Are you sure you want to permanently delete{' '}
-                  <strong className="text-[#10264B]">{confirmDeleteTarget.fullName}</strong> (
-                  <span className="font-mono font-bold text-[#F47716]">{confirmDeleteTarget.candidateId}</span>)?
-                </p>
-                <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5 mt-2">
-                  This will immediately revoke all active login sessions, delete Firebase Authentication access, and log the candidate out across all devices.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={() => setConfirmDeleteTarget(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={handleConfirmDeleteCandidate}
-                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-65"
-              >
-                {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                <span>Delete User</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Candidate Profile Details & History Modal */}
       {(activeCandidateDetail || loadingDetail) && (
@@ -924,14 +882,15 @@ export const AdminCandidates: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      disabled={actionLoading}
                       onClick={() =>
-                        setConfirmDeleteTarget({
+                        handleDeleteCandidateDirect({
                           candidateId: activeCandidateDetail.candidate.uid || activeCandidateDetail.candidate.id || activeCandidateDetail.candidate.candidateId,
                           fullName: activeCandidateDetail.candidate.fullName,
                           email: activeCandidateDetail.candidate.email,
                         })
                       }
-                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete User</span>

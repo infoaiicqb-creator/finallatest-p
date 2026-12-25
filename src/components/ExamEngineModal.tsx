@@ -499,83 +499,9 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       const lvlKey = normalizeLevelKey(lvlName);
       const scopedExamId = getScopedExamId(cId, lvlName);
       const scopedExamCode = getLevelExamCode(cCode, lvlName);
-      const normCodeVal = (cCode || '').replace(/®/g, '').trim().toLowerCase();
 
       if (resResults?.passed) {
-        const currentCompleted = JSON.parse(localStorage.getItem('aicqb_completed_cert_ids') || '[]');
-        const updatedCompleted = Array.from(new Set([...(Array.isArray(currentCompleted) ? currentCompleted : []), scopedExamId, scopedExamCode].filter(Boolean)));
-        localStorage.setItem('aicqb_completed_cert_ids', JSON.stringify(updatedCompleted));
-
-        const completedItem = {
-          id: `comp_${resData?.attemptId || sessionData?.attemptId || Date.now()}`,
-          examId: scopedExamId,
-          examCode: scopedExamCode,
-          examName: cName || 'Certification Exam',
-          certificationName: cName || 'Certification Exam',
-          certificationCode: cCode,
-          certificationId: cId,
-          level: lvlName,
-          examLevel: lvlName,
-          certificationLevel: lvlName,
-          score: resResults.score,
-          maxScore: resResults.maxScore,
-          percentage: resResults.percentage,
-          passed: true,
-          completed: true,
-          examStatus: 'COMPLETED',
-          certificateNo: resResults.certificate?.certificateNo || null,
-          scheduledDateFormatted: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-        };
-        const prevComp = JSON.parse(localStorage.getItem('aicqb_my_completed') || '[]');
-        const filteredComp = Array.isArray(prevComp)
-          ? prevComp.filter((c: any) => !(c && (c.examId === scopedExamId || (c.certificationId === cId && normalizeLevelKey(c.level || c.examLevel || c.certificationLevel) === lvlKey))))
-          : [];
-        localStorage.setItem('aicqb_my_completed', JSON.stringify([completedItem, ...filteredComp]));
-
-        const filterNotThisLevelExam = (item: any) => {
-          if (!item) return false;
-          if (typeof item === 'string') return item !== scopedExamId && item !== scopedExamCode;
-          if (item.id && sid && (item.id === sid || item.scheduleId === sid)) return false;
-          if (item.examId && item.examId === scopedExamId) return false;
-          const iCode = (item.certificationCode || '').replace(/®/g, '').trim().toLowerCase();
-          const sameCert = (cId && item.certificationId === cId) || (normCodeVal && iCode === normCodeVal);
-          if (!sameCert) return true;
-          return normalizeLevelKey(item.level || item.examLevel || item.certificationLevel) !== lvlKey;
-        };
-        ['aicqb_my_upcoming', 'aicqb_my_schedules', 'aicqb_enrolled_cert_ids'].forEach((key) => {
-          try {
-            const existing = JSON.parse(localStorage.getItem(key) || '[]');
-            if (Array.isArray(existing)) {
-              localStorage.setItem(key, JSON.stringify(existing.filter(filterNotThisLevelExam)));
-            }
-          } catch (_) {}
-        });
-
-        const rawEe = JSON.parse(localStorage.getItem('aicqb_exam_enrollments') || '[]');
-        if (Array.isArray(rawEe)) {
-          const updatedEe = rawEe.map((ee: any) => {
-            if (!ee) return ee;
-            const sameLevel =
-              ee.examId === scopedExamId ||
-              (ee.certificationId === cId && normalizeLevelKey(ee.examLevel || ee.certificationLevel) === lvlKey);
-            if (!sameLevel) return ee;
-            return {
-              ...ee,
-              examStatus: 'COMPLETED',
-              completedAt: new Date().toISOString(),
-              result: resResults,
-            };
-          });
-          localStorage.setItem('aicqb_exam_enrollments', JSON.stringify(updatedEe));
-        }
-
         if (resResults.certificate) {
-          const currentCerts = JSON.parse(localStorage.getItem('aicqb_my_certs') || '[]');
-          const exists = Array.isArray(currentCerts) && currentCerts.some((c: any) => c.certificateNo === resResults.certificate.certificateNo);
-          if (!exists) {
-            localStorage.setItem('aicqb_my_certs', JSON.stringify([resResults.certificate, ...(Array.isArray(currentCerts) ? currentCerts : [])]));
-          }
-          syncCertificateToClientFirestore(resResults.certificate).catch(() => {});
           window.dispatchEvent(new CustomEvent('aicqb:certificate-earned', { detail: resResults.certificate }));
         }
 

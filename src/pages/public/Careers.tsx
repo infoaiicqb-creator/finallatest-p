@@ -58,7 +58,7 @@ export const Careers: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-12">
       <div className="text-center max-w-2xl mx-auto space-y-2">
         <span className="text-xs font-bold text-[#F47716] uppercase tracking-wider">Join Our Mission</span>
-        <h1 className="text-3xl font-extrabold text-[#10264B]">Careers at AICQB</h1>
+        <h1 className="text-3xl font-extrabold text-[#10264B]">Careers at AIICQB</h1>
         <p className="text-xs sm:text-sm text-gray-500">
           Help build an independent, accessible, and transparent global certification ecosystem.
         </p>
