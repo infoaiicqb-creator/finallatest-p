@@ -836,6 +836,7 @@ export const CandidateCertifications: React.FC = () => {
                 levelName: displayLevelName,
                 examCode: displayExamCode,
                 feeINR: displayInrFee,
+                feeUSD: displayUsdFee,
                 durationMinutes,
                 passingPercentage: displayPassingPct,
                 totalQuestions: displayTotalQuestions,
