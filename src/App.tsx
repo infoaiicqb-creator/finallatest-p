@@ -63,6 +63,8 @@ const CandidateDashboard = lazyRetry(() => import('./pages/candidate/CandidateDa
 const CandidateProfile = lazyRetry(() => import('./pages/candidate/CandidateProfile').then(m => ({ default: m.CandidateProfile })));
 const CandidateCertifications = lazyRetry(() => import('./pages/candidate/CandidateCertifications').then(m => ({ default: m.CandidateCertifications })));
 const CandidateExams = lazyRetry(() => import('./pages/candidate/CandidateExams').then(m => ({ default: m.CandidateExams })));
+const ExamFeedbackPage = lazyRetry(() => import('./pages/candidate/ExamFeedbackPage').then(m => ({ default: m.ExamFeedbackPage })));
+const ExamResultPage = lazyRetry(() => import('./pages/candidate/ExamResultPage').then(m => ({ default: m.ExamResultPage })));
 const CandidateCertificates = lazyRetry(() => import('./pages/candidate/CandidateCertificates').then(m => ({ default: m.CandidateCertificates })));
 const CandidateVerify = lazyRetry(() => import('./pages/candidate/CandidateVerify').then(m => ({ default: m.CandidateVerify })));
 const CandidatePayments = lazyRetry(() => import('./pages/candidate/CandidatePayments').then(m => ({ default: m.CandidatePayments })));
@@ -343,6 +345,24 @@ export const App: React.FC = () => {
           <Route path="/dashboard" element={<Navigate to="/portal/dashboard" replace />} />
           <Route path="/certificate" element={<Navigate to="/verify" replace />} />
           <Route path="/exam" element={<Navigate to="/exams" replace />} />
+
+          {/* Post-Exam Feedback & Score Gate Pages (Full-width branded layout) */}
+          <Route
+            path="/portal/exams/:attemptId/feedback"
+            element={
+              <ProtectedCandidateRoute>
+                <ExamFeedbackPage />
+              </ProtectedCandidateRoute>
+            }
+          />
+          <Route
+            path="/portal/exams/:attemptId/result"
+            element={
+              <ProtectedCandidateRoute>
+                <ExamResultPage />
+              </ProtectedCandidateRoute>
+            }
+          />
 
           {/* 10 Candidate Portal Pages */}
           <Route

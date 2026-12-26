@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { CertificateModal } from './CertificateModal';
@@ -60,6 +61,7 @@ interface ExamEngineModalProps {
 }
 
 export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, examLevel, level, certificationId, onClose, onExamCompleted }) => {
+  const navigate = useNavigate();
   const { user, candidate } = useAuth();
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -524,6 +526,33 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     } catch (_) {}
   };
 
+  const redirectPostSubmission = (
+    targetAttemptId: string,
+    feedbackRequired: boolean,
+    isAutoMode: boolean,
+    examMeta?: any
+  ) => {
+    hasSubmittedRef.current = true;
+    try { localStorage.removeItem(pendingExamStorageKey); } catch (_) {}
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    stopProctoringMedia();
+    onExamCompleted();
+    onClose();
+    const safeAttemptId = encodeURIComponent(String(targetAttemptId));
+    if (feedbackRequired) {
+      navigate(`/portal/exams/${safeAttemptId}/feedback?submitted=1${isAutoMode ? '&auto=1' : ''}`, {
+        replace: true,
+        state: {
+          justSubmitted: true,
+          autoSubmitted: isAutoMode,
+          examMeta: examMeta || null,
+        },
+      });
+    } else {
+      navigate(`/portal/exams/${safeAttemptId}/result`, { replace: true });
+    }
+  };
+
   const loadSession = async () => {
     const reqId = ++sessionRequestIdRef.current;
     let pendingLocal: any = null;
@@ -559,21 +588,26 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         setAnswers(mergedSavedAnswers);
         answersRef.current = mergedSavedAnswers;
 
-        // Case A: Server already auto-submitted because official time expired while candidate was refreshing / away
-        if ((res.autoSubmitted || res.alreadySubmitted) && res.results) {
+        // Case A: Server already auto-submitted or attempt was already submitted — never reopen exam; redirect to Feedback or Result
+        if (res.autoSubmitted || res.alreadySubmitted || res.submitted) {
+          const targetAttemptId = res.attemptId || res.examMeta?.attemptId;
+          if (res.results) {
+            applyPostSubmissionSideEffects(res, res.results, scheduleId);
+          }
+          if (targetAttemptId) {
+            redirectPostSubmission(
+              targetAttemptId,
+              res.feedbackRequired !== false && !res.feedbackSubmitted,
+              Boolean(res.autoSubmitted),
+              res.examMeta
+            );
+            return;
+          }
           try { localStorage.removeItem(pendingExamStorageKey); } catch (_) {}
           hasSubmittedRef.current = true;
           setIsTimeExpiredLocked(true);
           isTimeExpiredLockedRef.current = true;
-          setAutoSubmittedSummary({
-            submitTime: res.results.submitTime,
-            answeredCount: Number(res.results.answeredCount ?? 0),
-            unansweredCount: Number(res.results.unansweredCount ?? 0),
-            totalQuestions: Number(res.results.totalQuestions ?? res.questions?.length ?? 0),
-          });
-          setAutoSubmittedNotice(true);
           setResult(res.results);
-          applyPostSubmissionSideEffects(res, res.results, scheduleId);
           onExamCompleted();
           return;
         }
@@ -603,6 +637,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     } catch (err: any) {
       if (reqId !== sessionRequestIdRef.current) return;
       console.error('Failed to load exam session:', err);
+      const errData = err?.data || err;
+      if (errData?.alreadySubmitted && errData?.attemptId && errData?.feedbackRequired) {
+        redirectPostSubmission(errData.attemptId, true, false);
+        return;
+      }
       // If we have a locked pending submission from a time expiry offline state, retry instead of showing Access Restricted
       if (pendingLocal?.status === 'pending_submit' && pendingLocal?.attemptId) {
         triggerTimeExpiredAutoSubmit(pendingLocal.answers || {}, pendingLocal.lockedAt, pendingLocal);
@@ -958,26 +997,26 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         lockedAt: effectiveLockedAt,
       });
 
-      if (res && res.success && res.results) {
-        hasSubmittedRef.current = true;
-        try { localStorage.removeItem(pendingExamStorageKey); } catch (_) {}
-        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
-        stopProctoringMedia();
-
+      if (res && res.success && (res.results || res.feedbackRequired || res.submitted)) {
+        const resolvedAttemptId = String(res.attemptId || attemptId);
         const isAutoMode = mode === 'auto_timer_expired' || Boolean(res.autoSubmitted || res.results?.autoSubmitted);
-        if (isAutoMode) {
-          setAutoSubmittedSummary({
-            submitTime: res.results.submitTime || new Date().toISOString(),
-            answeredCount: Number(res.results.answeredCount ?? Object.keys(finalAnswers).length),
-            unansweredCount: Number(res.results.unansweredCount ?? 0),
-            totalQuestions: Number(res.results.totalQuestions ?? activeSess?.questions?.length ?? 0),
-          });
-          setAutoSubmittedNotice(true);
+        if (res.results) {
+          applyPostSubmissionSideEffects(res, res.results, scheduleId);
         }
-
-        setResult(res.results);
-        applyPostSubmissionSideEffects(res, res.results, scheduleId);
-        onExamCompleted();
+        redirectPostSubmission(
+          resolvedAttemptId,
+          res.feedbackRequired !== false && !res.feedbackSubmitted,
+          isAutoMode,
+          res.examMeta || {
+            attemptId: resolvedAttemptId,
+            candidateName: activeSess?.candidateName || user?.fullName,
+            candidateId: activeSess?.candidateId || user?.candidateId,
+            examName: activeSess?.examName || activeSess?.certificationName,
+            certificationName: activeSess?.certificationName,
+            certificationLevel: targetLvl,
+            submitTime: new Date().toISOString(),
+          }
+        );
       } else {
         throw new Error(res?.message || 'Submission failed');
       }

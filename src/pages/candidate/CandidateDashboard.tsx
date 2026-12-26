@@ -1294,26 +1294,40 @@ export const CandidateDashboard: React.FC = () => {
                 </div>
                 <div className="space-y-3 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white">
+                    <span className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      completedExams[0]?.feedbackPending ? 'bg-amber-600 text-white' : 'bg-emerald-600 text-white'
+                    }`}>
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>Done • Exam Completed</span>
+                      <span>{completedExams[0]?.feedbackPending ? 'Submitted • Feedback Pending' : 'Done • Exam Completed'}</span>
                     </span>
-                    <span className="text-xs font-bold text-emerald-700">
-                      Score: {completedExams[0]?.percentage ?? completedExams[0]?.score ?? 100}%
-                    </span>
+                    {!completedExams[0]?.feedbackPending && (
+                      <span className="text-xs font-bold text-emerald-700">
+                        Score: {completedExams[0]?.percentage ?? completedExams[0]?.score ?? 100}%
+                      </span>
+                    )}
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-[#10264B]">{completedExams[0]?.examName}</h4>
                     <p className="text-xs text-gray-500 font-mono">({completedExams[0]?.certificationCode})</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <Link
-                      to="/portal/exams"
-                      className="inline-flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-all"
-                    >
-                      <span>View Completed Exams</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </Link>
+                    {completedExams[0]?.feedbackPending && completedExams[0]?.attemptId ? (
+                      <Link
+                        to={`/portal/exams/${encodeURIComponent(completedExams[0].attemptId)}/feedback`}
+                        className="inline-flex items-center space-x-1.5 px-4 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-lg shadow-sm transition-all"
+                      >
+                        <span>Submit Feedback to View Result</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/portal/exams"
+                        className="inline-flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-all"
+                      >
+                        <span>View Completed Exams</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Link>
+                    )}
                     <Link
                       to="/portal/certificates"
                       className="inline-flex items-center space-x-1.5 px-4 py-2 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-lg shadow-sm transition-all"

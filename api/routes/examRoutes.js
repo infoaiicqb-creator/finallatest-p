@@ -7,6 +7,9 @@ import {
   beginExamSession,
   submitExam,
   saveAnswers,
+  getExamFeedbackContext,
+  submitExamFeedback,
+  getExamAttemptResult,
   logProctoringEvent,
   saveIdentityVerification,
   exitExamSession,
@@ -41,6 +44,9 @@ router.get('/session/:scheduleId', authenticate, startExam);
 router.post('/begin', authenticate, beginExamSession);
 router.post('/submit', authenticate, submitExam);
 router.post('/save-answers', authenticate, saveAnswers);
+router.get('/feedback-context/:attemptId', authenticate, getExamFeedbackContext);
+router.post('/feedback', authenticate, submitExamFeedback);
+router.get('/result/:attemptId', authenticate, getExamAttemptResult);
 router.post('/proctoring/log-event', authenticate, logProctoringEvent);
 router.post('/proctoring/identity-verification', authenticate, saveIdentityVerification);
 router.post('/exit', authenticate, exitExamSession);

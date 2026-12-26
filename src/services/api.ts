@@ -453,6 +453,50 @@ export const api = {
   },
   saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any>; answerValues?: Record<string, string>; remainingSeconds?: number }) =>
     request('/exams/save-answers', { method: 'POST', body: JSON.stringify(body) }),
+  getExamFeedbackContext: async (attemptId: string) => {
+    let fbHeader: Record<string, string> = {};
+    try {
+      const { auth } = await import('../config/firebase');
+      if (auth?.currentUser) {
+        const idTok = await auth.currentUser.getIdToken();
+        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+      }
+    } catch (_) {}
+    return request(`/exams/feedback-context/${encodeURIComponent(attemptId)}`, {
+      headers: fbHeader,
+    });
+  },
+  submitExamFeedback: async (body: {
+    attemptId: string;
+    overallExperience: number;
+    questionDifficulty: 'Easy' | 'Moderate' | 'Difficult';
+    interfaceExperience: 'Excellent' | 'Good' | 'Average' | 'Poor';
+    syllabusRelevant: 'Yes' | 'No';
+    suggestions?: string;
+  }) => {
+    let fbHeader: Record<string, string> = {};
+    try {
+      const { auth } = await import('../config/firebase');
+      if (auth?.currentUser) {
+        const idTok = await auth.currentUser.getIdToken();
+        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+      }
+    } catch (_) {}
+    return request('/exams/feedback', { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
+  },
+  getExamAttemptResult: async (attemptId: string) => {
+    let fbHeader: Record<string, string> = {};
+    try {
+      const { auth } = await import('../config/firebase');
+      if (auth?.currentUser) {
+        const idTok = await auth.currentUser.getIdToken();
+        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+      }
+    } catch (_) {}
+    return request(`/exams/result/${encodeURIComponent(attemptId)}`, {
+      headers: fbHeader,
+    });
+  },
   logProctoringEvent: (body: {
     attemptId?: string;
     scheduleId?: string;

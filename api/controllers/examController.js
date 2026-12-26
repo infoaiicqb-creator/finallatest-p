@@ -81,89 +81,205 @@ function resolveQuestionCorrectMeta(q) {
   };
 }
 
-function buildExistingSubmissionPayload(attempt, reqUser = null) {
-  const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attempt.attemptId);
+function formatCertificationLevelShort(levelStr = '') {
+  const clean = canonicalLevelName(levelStr || 'Professional Level');
+  return clean.replace(/\s+Level$/i, '').trim() || 'Professional';
+}
+
+function getFeedbackDocForAttempt(attemptId) {
+  if (!attemptId) return null;
+  return db.findOne('examFeedback', f => f.attemptId === attemptId || f.id === `fb_${attemptId}`);
+}
+
+function hasFeedbackForAttempt(attempt, existingResult = null) {
+  if (!attempt && !existingResult) return false;
+  const attId = attempt?.id || attempt?.attemptId || existingResult?.attemptId;
+  if (attempt?.feedbackSubmitted === true || existingResult?.feedbackSubmitted === true) return true;
+  if (attId && getFeedbackDocForAttempt(attId)) return true;
+  return false;
+}
+
+function isFeedbackPendingForAttempt(attempt, existingResult = null) {
+  if (!attempt) return false;
+  const attSubmitted = attempt.submitted === true || attempt.status === 'completed';
+  if (!attSubmitted) return false;
+  // Require feedback for all exams where feedbackRequired is active (all new submissions & gated attempts)
+  const gateEnabled = attempt.feedbackRequired === true || existingResult?.feedbackRequired === true;
+  if (!gateEnabled) return false;
+  return !hasFeedbackForAttempt(attempt, existingResult);
+}
+
+async function hydrateAttemptContextFromFirestore(attemptId, uid = '', candidateId = '', email = '') {
+  await db.hydrateCollections([
+    'examAttempts',
+    'results',
+    'examFeedback',
+    'certificates',
+    'examSchedules',
+    'examEnrollments',
+    'certifications',
+    'examLevels',
+  ]);
+  if (uid || email || candidateId) {
+    await hydrateCandidateStateFromFirestore(uid, candidateId, email).catch(() => false);
+  }
+  const fsDb = getFirestore();
+  if (fsDb && attemptId) {
+    const [attSnap, fbSnap, fbQuerySnap, resQuerySnap] = await Promise.all([
+      fsDb.collection('examAttempts').doc(String(attemptId)).get().catch(() => null),
+      fsDb.collection('examFeedback').doc(`fb_${String(attemptId)}`).get().catch(() => null),
+      fsDb.collection('examFeedback').where('attemptId', '==', String(attemptId)).limit(1).get().catch(() => null),
+      fsDb.collection('results').where('attemptId', '==', String(attemptId)).limit(1).get().catch(() => null),
+    ]);
+    if (attSnap?.exists) {
+      db.hydrateDoc('examAttempts', attSnap.id, { id: attSnap.id, ...attSnap.data() });
+    }
+    if (fbSnap?.exists) {
+      db.hydrateDoc('examFeedback', fbSnap.id, { id: fbSnap.id, ...fbSnap.data() });
+    } else if (fbQuerySnap && !fbQuerySnap.empty) {
+      const d = fbQuerySnap.docs[0];
+      db.hydrateDoc('examFeedback', d.id, { id: d.id, ...d.data() });
+    }
+    if (resQuerySnap && !resQuerySnap.empty) {
+      const d = resQuerySnap.docs[0];
+      db.hydrateDoc('results', d.id, { id: d.id, ...d.data() });
+    }
+  }
+}
+
+function buildFormattedResultPayload(attempt, existingResult = null, feedbackDoc = null, reqUser = null, existingCert = null) {
   const resolvedLevel = canonicalLevelName(
-    attempt.levelName || attempt.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
+    attempt?.levelName || attempt?.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
   );
-  const existingCert = attempt.passed
-    ? db.findOne('certificates', c =>
-        (c.candidateUid === attempt.candidateUid || (reqUser?.uid && c.candidateUid === reqUser.uid)) &&
-        (c.certificationId === attempt.certificationId || c.certificationCode === attempt.certificationCode) &&
-        matchesRecordLevel(c, resolvedLevel)
-      )
-    : null;
-  const maxAttemptsAllowed = Number(attempt.allowedAttempts || 1);
+  const resolvedCert = existingCert || (
+    (attempt?.passed ?? existingResult?.passed)
+      ? db.findOne('certificates', c =>
+          (c.candidateUid === attempt?.candidateUid || (reqUser?.uid && c.candidateUid === reqUser.uid)) &&
+          (c.certificationId === attempt?.certificationId || c.certificationCode === attempt?.certificationCode) &&
+          matchesRecordLevel(c, resolvedLevel)
+        )
+      : null
+  );
+  const passed = Boolean(attempt?.passed ?? existingResult?.passed);
+  const maxAttemptsAllowed = Number(attempt?.allowedAttempts || 1);
   const completedAttempts = Math.max(
     1,
     db.find('examAttempts', a =>
-      (a.candidateUid === attempt.candidateUid) &&
-      (a.certificationId === attempt.certificationId || a.certificationCode === attempt.certificationCode) &&
+      (a.candidateUid === (attempt?.candidateUid || reqUser?.uid)) &&
+      (a.certificationId === attempt?.certificationId || a.certificationCode === attempt?.certificationCode) &&
       matchesRecordLevel(a, resolvedLevel) &&
       (a.status === 'completed' || a.submitted === true)
     ).length
   );
-  const remainingAfterSubmit = attempt.passed ? 0 : Math.max(0, maxAttemptsAllowed - completedAttempts);
+  const remainingAfterSubmit = passed ? 0 : Math.max(0, maxAttemptsAllowed - completedAttempts);
+  const percentage = Number(attempt?.percentage ?? existingResult?.percentage ?? 0);
+  const passingThreshold = Number(attempt?.passingPercentage ?? existingResult?.passingThreshold ?? DEFAULT_PASSING_PERCENTAGE);
   const calculatedGrade =
-    existingCert?.grade ||
-    attempt.grade ||
-    (!attempt.passed
+    resolvedCert?.grade ||
+    attempt?.grade ||
+    (!passed
       ? 'Fail'
-      : attempt.percentage >= 90
+      : percentage >= 90
         ? 'Grade A+ (Distinction)'
-        : attempt.percentage >= 80
+        : percentage >= 80
           ? 'Grade A (Merit)'
           : 'Grade B (Pass)');
+  const isAuto = Boolean(attempt?.autoSubmitted || attempt?.submissionType === 'auto_timer_expired');
+  const submitTime = attempt?.submitTime || existingResult?.publishedAt || attempt?.updatedAt || new Date().toISOString();
+
+  return {
+    attemptId: attempt?.id || existingResult?.attemptId,
+    scheduleId: attempt?.scheduleId || existingResult?.scheduleId || null,
+    resultId: existingResult?.id || null,
+    candidateName: reqUser?.fullName || attempt?.candidateName || existingResult?.candidateName || 'Candidate',
+    candidateId: reqUser?.candidateId || attempt?.candidateId || existingResult?.candidateId || '',
+    examName: attempt?.examName || attempt?.certificationName || existingResult?.certificationName || 'AIICQB Certification Examination',
+    certificationId: attempt?.certificationId || existingResult?.certificationId || null,
+    certificationName: attempt?.certificationName || existingResult?.certificationName || attempt?.examName || 'Certification Examination',
+    certificationCode: attempt?.certificationCode || existingResult?.certificationCode || '',
+    certificationLevel: resolvedLevel,
+    certificationLevelLabel: formatCertificationLevelShort(resolvedLevel),
+    examDate: submitTime,
+    submitTime,
+    totalQuestions: Number(attempt?.totalQuestions ?? existingResult?.totalQuestions ?? 0),
+    answeredCount: Number(attempt?.answeredCount ?? existingResult?.answeredCount ?? 0),
+    correctAnswers: Number(attempt?.correctCount ?? existingResult?.correctCount ?? 0),
+    correctCount: Number(attempt?.correctCount ?? existingResult?.correctCount ?? 0),
+    incorrectAnswers: Number(attempt?.wrongCount ?? existingResult?.wrongCount ?? 0),
+    wrongCount: Number(attempt?.wrongCount ?? existingResult?.wrongCount ?? 0),
+    unansweredQuestions: Number(attempt?.unansweredCount ?? existingResult?.unansweredCount ?? 0),
+    unansweredCount: Number(attempt?.unansweredCount ?? existingResult?.unansweredCount ?? 0),
+    unansweredQuestionIds: Array.isArray(attempt?.unansweredQuestionIds) ? attempt.unansweredQuestionIds : [],
+    totalMarks: Number(attempt?.maxScore ?? existingResult?.maxScore ?? 0),
+    maxScore: Number(attempt?.maxScore ?? existingResult?.maxScore ?? 0),
+    marksObtained: Number(attempt?.score ?? existingResult?.score ?? 0),
+    score: Number(attempt?.score ?? existingResult?.score ?? 0),
+    percentage,
+    passingPercentage: passingThreshold,
+    passingThreshold,
+    negativeMarkingEnabled: Boolean(attempt?.negativeMarkingEnabled),
+    negativePenaltyDeducted: Number(attempt?.negativePenaltyDeducted ?? 0),
+    grade: calculatedGrade,
+    passed,
+    finalStatus: passed ? 'PASS' : 'FAIL',
+    examStatus: passed ? 'Passed' : 'Exam Failed',
+    certificateAllowed: passed,
+    reEnrollRequired: !passed && remainingAfterSubmit === 0,
+    autoSubmitted: isAuto,
+    submissionType: attempt?.submissionType || (isAuto ? 'auto_timer_expired' : 'manual'),
+    expiresAt: attempt?.expiresAt || null,
+    startedAt: attempt?.startedAt || attempt?.startTime || null,
+    statusMessage: passed
+      ? 'You have successfully passed the exam.'
+      : 'You have not reached the passing percentage for this attempt. Please complete the re-enrollment process to retake the examination.',
+    certificate: passed ? (resolvedCert || null) : null,
+    certificateNo: passed ? (resolvedCert?.certificateNo || existingResult?.certificateNo || null) : null,
+    retakeGranted: false,
+    totalAttemptsAllowed: maxAttemptsAllowed,
+    attemptsCompleted: completedAttempts,
+    attemptsRemaining: remainingAfterSubmit,
+    retakeScheduleId: null,
+    feedbackSubmitted: true,
+    feedbackSubmittedAt: feedbackDoc?.submittedAt || attempt?.feedbackSubmittedAt || null,
+  };
+}
+
+function buildExistingSubmissionPayload(attempt, reqUser = null) {
+  const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attempt.attemptId);
+  const existingFeedback = getFeedbackDocForAttempt(attempt.id || attempt.attemptId);
+  const feedbackPending = isFeedbackPendingForAttempt(attempt, existingResult);
+  const resolvedLevel = canonicalLevelName(
+    attempt.levelName || attempt.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
+  );
   const isAuto = Boolean(attempt.autoSubmitted || attempt.submissionType === 'auto_timer_expired');
+  const submitTime = attempt.submitTime || existingResult?.publishedAt || attempt.updatedAt || new Date().toISOString();
 
   return {
     success: true,
+    submitted: true,
     alreadySubmitted: true,
     autoSubmitted: isAuto,
     submissionType: attempt.submissionType || (isAuto ? 'auto_timer_expired' : 'manual'),
-    message: attempt.passed
-      ? isAuto
-        ? 'Time Expired – Exam Automatically Submitted. Congratulations! Your certificate is available.'
-        : 'Congratulations! Your certificate is available.'
-      : isAuto
-        ? 'Time Expired – Exam Automatically Submitted. You have not passed the examination.'
-        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-    results: {
-      score: Number(attempt.score ?? existingResult?.score ?? 0),
-      maxScore: Number(attempt.maxScore ?? existingResult?.maxScore ?? 0),
-      percentage: Number(attempt.percentage ?? existingResult?.percentage ?? 0),
-      totalQuestions: Number(attempt.totalQuestions ?? 0),
-      answeredCount: Number(attempt.answeredCount ?? 0),
-      correctCount: Number(attempt.correctCount ?? 0),
-      wrongCount: Number(attempt.wrongCount ?? 0),
-      unansweredCount: Number(attempt.unansweredCount ?? 0),
-      unansweredQuestionIds: Array.isArray(attempt.unansweredQuestionIds) ? attempt.unansweredQuestionIds : [],
-      negativeMarkingEnabled: Boolean(attempt.negativeMarkingEnabled),
-      negativePenaltyDeducted: Number(attempt.negativePenaltyDeducted ?? 0),
-      grade: calculatedGrade,
-      passed: Boolean(attempt.passed),
-      examStatus: attempt.passed ? 'Passed' : 'Exam Failed',
-      certificateAllowed: Boolean(attempt.passed),
-      reEnrollRequired: !attempt.passed && remainingAfterSubmit === 0,
-      autoSubmitted: isAuto,
-      submissionType: attempt.submissionType || (isAuto ? 'auto_timer_expired' : 'manual'),
-      submitTime: attempt.submitTime || existingResult?.publishedAt || attempt.updatedAt || new Date().toISOString(),
-      expiresAt: attempt.expiresAt || null,
-      startedAt: attempt.startedAt || attempt.startTime || null,
-      statusMessage: attempt.passed
-        ? 'Congratulations! Your certificate is available.'
-        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-      passingThreshold: Number(attempt.passingPercentage ?? existingResult?.passingThreshold ?? DEFAULT_PASSING_PERCENTAGE),
-      certificationLevel: resolvedLevel,
+    attemptId: attempt.id || attempt.attemptId,
+    scheduleId: attempt.scheduleId || null,
+    feedbackRequired: feedbackPending,
+    feedbackSubmitted: !feedbackPending,
+    message: isAuto
+      ? 'Time Expired – Exam Automatically Submitted. Your examination has been submitted successfully.'
+      : 'Your examination has been submitted successfully.',
+    examMeta: {
+      attemptId: attempt.id || attempt.attemptId,
       candidateName: reqUser?.fullName || attempt.candidateName || 'Candidate',
       candidateId: reqUser?.candidateId || attempt.candidateId || '',
-      certificate: attempt.passed ? (existingCert || null) : null,
-      retakeGranted: false,
-      totalAttemptsAllowed: maxAttemptsAllowed,
-      attemptsCompleted: completedAttempts,
-      attemptsRemaining: remainingAfterSubmit,
-      retakeScheduleId: null,
+      examName: attempt.examName || attempt.certificationName || 'Certification Examination',
+      certificationName: attempt.certificationName || attempt.examName || 'Certification Examination',
+      certificationCode: attempt.certificationCode || '',
+      certificationLevel: resolvedLevel,
+      submitTime,
     },
+    results: feedbackPending
+      ? null
+      : buildFormattedResultPayload(attempt, existingResult, existingFeedback, reqUser),
   };
 }
 
@@ -210,7 +326,7 @@ export async function getCandidateSchedules(req, res) {
 
     // Hydrate small catalog collections in parallel with candidate-scoped Firestore state & pending payment check
     await Promise.all([
-      db.hydrateCollections(['certifications', 'examLevels']),
+      db.hydrateCollections(['certifications', 'examLevels', 'examFeedback']),
       reconcilePendingPaymentsForCandidate(req.user.uid, req.user.candidateId, req.user.email).catch(() => 0),
     ]);
 
@@ -466,10 +582,14 @@ export async function getCandidateSchedules(req, res) {
           (s.certificationId === r.certificationId || normCode(s.certificationCode) === normCode(r.certificationCode)) &&
           getItemLevelKey(s) === rLvl
       );
+      const matchedAttempt = attempts.find(a => a.id === r.attemptId || a.attemptId === r.attemptId) || null;
+      const attFeedbackPending = isFeedbackPendingForAttempt(matchedAttempt, r);
+      const attFeedbackDone = !attFeedbackPending;
       const lvl = canonicalLevelName(r.certificationLevel || r.examLevel || matchedCert?.credentialLevel || matchedSchedule?.certificationLevel || matchedSchedule?.level || 'Professional Level');
       const threshold = Number(r.passingThreshold || DEFAULT_PASSING_PERCENTAGE);
       pushCompletedUnique({
         id: `comp_${r.id}`,
+        attemptId: matchedAttempt?.id || r.attemptId || null,
         examId: getScopedExamId(r.certificationId, lvl),
         examCode: getLevelExamCode(r.certificationCode, lvl),
         examName: r.certificationName,
@@ -483,15 +603,18 @@ export async function getCandidateSchedules(req, res) {
           ? new Date(r.publishedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
           : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
         duration: `${matchedSchedule?.durationMinutes || 90} Mins`,
-        score: r.score,
-        maxScore: r.maxScore,
-        percentage: r.percentage,
+        score: attFeedbackDone ? r.score : null,
+        maxScore: attFeedbackDone ? r.maxScore : null,
+        percentage: attFeedbackDone ? r.percentage : null,
         passingCriteria: threshold,
-        status: `Done • Completed (${r.percentage}%)`,
+        status: attFeedbackDone ? `Done • Completed (${r.percentage}%)` : 'Submitted • Feedback Pending',
         examStatus: 'COMPLETED',
         completed: true,
-        passed: true,
-        certificateNo: matchedCert?.certificateNo || r.certificateNo,
+        passed: attFeedbackDone ? true : undefined,
+        feedbackPending: attFeedbackPending,
+        feedbackRequired: Boolean(matchedAttempt?.feedbackRequired || r.feedbackRequired),
+        feedbackSubmitted: attFeedbackDone,
+        certificateNo: attFeedbackDone ? (matchedCert?.certificateNo || r.certificateNo) : null,
       });
     });
 
@@ -669,8 +792,13 @@ export async function getCandidateSchedules(req, res) {
         ? 0
         : Math.max(0, totalAttemptsAllowed - attemptsCompleted);
       const lastAttempt = completedCertAttempts[completedCertAttempts.length - 1];
-      const previousAttemptScore = lastAttempt?.score ?? lastAttempt?.percentage ?? s.lastAttemptScore ?? s.percentage ?? null;
-      const previousAttemptResult = lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE)) ? 'Passed' : 'Exam Failed') : (s.percentage !== undefined ? (s.percentage >= Number(s.passingThreshold || DEFAULT_PASSING_PERCENTAGE) ? 'Passed' : 'Exam Failed') : null);
+      const lastAttemptPendingFeedback = lastAttempt ? isFeedbackPendingForAttempt(lastAttempt, null) : false;
+      const previousAttemptScore = lastAttemptPendingFeedback
+        ? null
+        : (lastAttempt?.score ?? lastAttempt?.percentage ?? s.lastAttemptScore ?? s.percentage ?? null);
+      const previousAttemptResult = lastAttemptPendingFeedback
+        ? null
+        : (lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE)) ? 'Passed' : 'Exam Failed') : (s.percentage !== undefined ? (s.percentage >= Number(s.passingThreshold || DEFAULT_PASSING_PERCENTAGE) ? 'Passed' : 'Exam Failed') : null));
       const isFailedCycle = isExamFailedStatus(s) || (matchedEeCycle && isExamFailedStatus(matchedEeCycle)) || attemptsRemaining === 0;
       const nextAttemptEligibility = !isFailedCycle && attemptsRemaining > 0;
       const isRetake = false;
@@ -696,6 +824,9 @@ export async function getCandidateSchedules(req, res) {
         totalAttemptsAllowed,
         attemptsCompleted,
         attemptsRemaining,
+        lastAttemptId: lastAttempt?.id || lastAttempt?.attemptId || null,
+        feedbackSubmitted: !lastAttemptPendingFeedback,
+        feedbackPending: lastAttemptPendingFeedback,
         previousAttemptScore,
         previousAttemptResult,
         nextAttemptEligibility,
@@ -1298,12 +1429,20 @@ export async function startExam(req, res) {
       isExamFailedStatus(accessState.enrollment) ||
       isExamFailedStatus(schedule)
     ) {
+      const latestCompleted = completedAttemptsForCert[completedAttemptsForCert.length - 1] || null;
+      const latestFeedbackPending = latestCompleted ? isFeedbackPendingForAttempt(latestCompleted, null) : false;
       return res.status(403).json({
         success: false,
         code: 'RE_ENROLLMENT_REQUIRED',
         examStatus: 'Exam Failed',
         reEnrollRequired: true,
-        message: 'Your previous examination attempt failed. Please complete the re-enrollment payment to unlock your next exam attempt.',
+        alreadySubmitted: Boolean(latestCompleted),
+        attemptId: latestCompleted?.id || latestCompleted?.attemptId || null,
+        feedbackRequired: latestFeedbackPending,
+        feedbackSubmitted: latestCompleted ? !latestFeedbackPending : false,
+        message: latestFeedbackPending
+          ? 'This examination has already been submitted. Please submit your feedback to view your result.'
+          : 'Your previous examination attempt failed. Please complete the re-enrollment payment to unlock your next exam attempt.',
       });
     }
 
@@ -2050,8 +2189,10 @@ async function executeFinalizeAttemptSubmission({
   const percentage = calculateExamPercentage(totalScore, maxScore);
   const passed = maxScore > 0 && percentage >= effectivePassingPct;
   const submitTime = new Date(nowMs).toISOString();
+  const existingFeedbackForAttempt = getFeedbackDocForAttempt(attempt.id);
+  const isFeedbackAlreadyDone = Boolean(existingFeedbackForAttempt || attempt.feedbackSubmitted === true);
 
-  // Update attempt with full answer & unanswered tracking, score breakdown, and submission metadata
+  // Update attempt with full answer & unanswered tracking, score breakdown, feedback gate, and submission metadata
   db.updateDoc('examAttempts', attempt.id, {
     status: 'completed',
     submitted: true,
@@ -2074,6 +2215,9 @@ async function executeFinalizeAttemptSubmission({
     passed,
     remainingSeconds: isAutoSubmitted ? 0 : Math.max(0, expiresAtMs ? Math.floor((expiresAtMs - nowMs) / 1000) : 0),
     submitTime,
+    feedbackRequired: true,
+    feedbackSubmitted: isFeedbackAlreadyDone,
+    feedbackId: existingFeedbackForAttempt?.id || attempt.feedbackId || null,
   });
 
   // Update schedule only if passed; if failed, mark failed / re-enroll required
@@ -2102,9 +2246,9 @@ async function executeFinalizeAttemptSubmission({
   const scopedSubmitExamId = getScopedExamId(attempt.certificationId || attempt.certificationCode, resolvedCredentialLevel);
   const scopedSubmitExamCode = getLevelExamCode(attempt.certificationCode, resolvedCredentialLevel);
 
-  // Result record (scoped to exact level)
-  const resultRecord = {
-    id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+  // Result record (scoped to exact level — prevent multiple result records for the same attemptId)
+  const existingResultDoc = db.findOne('results', r => r.attemptId === attempt.id || (attempt.attemptId && r.attemptId === attempt.attemptId));
+  const resultPayload = {
     attemptId: attempt.id,
     scheduleId: attempt.scheduleId,
     candidateUid: uid,
@@ -2134,9 +2278,22 @@ async function executeFinalizeAttemptSubmission({
     issueCertificateEligible: passed,
     submissionType: resolvedSubmissionType,
     autoSubmitted: isAutoSubmitted,
-    publishedAt: submitTime,
+    feedbackRequired: true,
+    feedbackSubmitted: isFeedbackAlreadyDone,
+    feedbackId: existingFeedbackForAttempt?.id || attempt.feedbackId || null,
+    publishedAt: existingResultDoc?.publishedAt || submitTime,
   };
-  db.addDoc('results', resultRecord);
+  let resultRecord;
+  if (existingResultDoc) {
+    db.updateDoc('results', existingResultDoc.id, resultPayload);
+    resultRecord = db.findOne('results', r => r.id === existingResultDoc.id) || { ...existingResultDoc, ...resultPayload };
+  } else {
+    resultRecord = {
+      id: `res_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+      ...resultPayload,
+    };
+    db.addDoc('results', resultRecord);
+  }
 
   let certificate = null;
   const candidateName = req.user?.fullName || attempt.candidateName || 'Candidate';
@@ -2406,56 +2563,39 @@ async function executeFinalizeAttemptSubmission({
   );
 
   const remainingAfterSubmit = passed ? 0 : Math.max(0, maxAttemptsAllowed - completedCountAll);
-  const reEnrollRequiredAfterSubmit = !passed && remainingAfterSubmit === 0;
+  const formattedUnlockedResult = buildFormattedResultPayload(
+    latestAttemptDoc || { ...attempt, passed, score: totalScore, maxScore, percentage, totalQuestions: totalQuestionsCount, answeredCount, correctCount, wrongCount, unansweredCount, unansweredQuestionIds, passingPercentage: effectivePassingPct, allowedAttempts: maxAttemptsAllowed, levelName: resolvedCredentialLevel, submitTime, autoSubmitted: isAutoSubmitted, submissionType: resolvedSubmissionType },
+    resultRecord,
+    existingFeedbackForAttempt,
+    req.user,
+    certificate
+  );
 
   return {
     success: true,
+    submitted: true,
     alreadySubmitted: false,
     autoSubmitted: isAutoSubmitted,
     submissionType: resolvedSubmissionType,
-    message: passed
-      ? isAutoSubmitted
-        ? 'Time Expired – Exam Automatically Submitted. Congratulations! Your certificate is available.'
-        : 'Congratulations! Your certificate is available.'
-      : isAutoSubmitted
-        ? 'Time Expired – Exam Automatically Submitted. You have not passed the examination.'
-        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-    results: {
-      score: totalScore,
-      maxScore,
-      percentage,
-      totalQuestions: totalQuestionsCount,
-      answeredCount,
-      correctCount,
-      wrongCount,
-      unansweredCount,
-      unansweredQuestionIds,
-      negativeMarkingEnabled: negEnabled,
-      negativePenaltyDeducted,
-      grade: calculatedGrade,
-      passed,
-      examStatus: passed ? 'Passed' : 'Exam Failed',
-      certificateAllowed: passed,
-      reEnrollRequired: reEnrollRequiredAfterSubmit,
-      autoSubmitted: isAutoSubmitted,
-      submissionType: resolvedSubmissionType,
-      submitTime,
-      expiresAt: attempt.expiresAt || null,
-      startedAt: attempt.startedAt || attempt.startTime || null,
-      statusMessage: passed
-        ? 'Congratulations! Your certificate is available.'
-        : 'You have not passed the examination. Your certificate cannot be generated. Please complete the re-enrollment payment to unlock another exam attempt.',
-      passingThreshold: effectivePassingPct,
-      certificationLevel: resolvedCredentialLevel,
+    attemptId: attempt.id,
+    scheduleId: attempt.scheduleId || null,
+    feedbackRequired: !isFeedbackAlreadyDone,
+    feedbackSubmitted: isFeedbackAlreadyDone,
+    message: isAutoSubmitted
+      ? 'Time Expired – Exam Automatically Submitted. Your examination has been submitted successfully.'
+      : 'Your examination has been submitted successfully.',
+    examMeta: {
+      attemptId: attempt.id,
       candidateName,
       candidateId: effectiveCandidateId,
-      certificate: passed ? (certificate || null) : null,
-      retakeGranted: false,
-      totalAttemptsAllowed: maxAttemptsAllowed,
-      attemptsCompleted: completedCountAll,
-      attemptsRemaining: remainingAfterSubmit,
-      retakeScheduleId: null,
+      examName: attempt.examName || attempt.certificationName,
+      certificationName: attempt.certificationName,
+      certificationCode: attempt.certificationCode,
+      certificationLevel: resolvedCredentialLevel,
+      submitTime,
     },
+    // Strictly do not expose scores/results before feedback submission
+    results: isFeedbackAlreadyDone ? formattedUnlockedResult : null,
   };
 }
 
@@ -3794,6 +3934,365 @@ export async function getExamRegistrationsAdmin(req, res) {
     return res.json({ success: true, count: list.length, registrations: list });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch admin registrations' });
+  }
+}
+
+export async function getExamFeedbackContext(req, res) {
+  try {
+    const attemptId = String(req.params?.attemptId || '').trim();
+    if (!attemptId) {
+      return res.status(400).json({ success: false, message: 'Attempt ID is required.' });
+    }
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const email = (req.user?.email || '').toLowerCase().trim();
+    if (!uid) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    await hydrateAttemptContextFromFirestore(attemptId, uid, candidateId, email);
+
+    const attempt = db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId);
+    if (!attempt) {
+      return res.status(404).json({ success: false, message: 'Examination attempt not found.' });
+    }
+
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'superadmin';
+    if (!isAdmin && !matchesCandidateEnrollment(attempt, uid, candidateId, email)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this examination attempt.' });
+    }
+
+    if (attempt.submitted !== true && attempt.status !== 'completed') {
+      return res.status(400).json({
+        success: false,
+        notSubmitted: true,
+        message: 'Examination has not been submitted yet.',
+      });
+    }
+
+    const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attemptId);
+    const existingFeedback = getFeedbackDocForAttempt(attempt.id);
+    const feedbackDone = hasFeedbackForAttempt(attempt, existingResult);
+    const resolvedLevel = canonicalLevelName(
+      attempt.levelName || attempt.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
+    );
+
+    return res.json({
+      success: true,
+      attemptId: attempt.id,
+      scheduleId: attempt.scheduleId || null,
+      candidateName: req.user?.fullName || attempt.candidateName || 'Candidate',
+      candidateId: req.user?.candidateId || attempt.candidateId || '',
+      examName: attempt.examName || attempt.certificationName || 'AIICQB Certification Examination',
+      certificationName: attempt.certificationName || attempt.examName || 'Certification Examination',
+      certificationCode: attempt.certificationCode || '',
+      certificationLevel: resolvedLevel,
+      certificationLevelLabel: formatCertificationLevelShort(resolvedLevel),
+      submitTime: attempt.submitTime || existingResult?.publishedAt || attempt.updatedAt || new Date().toISOString(),
+      autoSubmitted: Boolean(attempt.autoSubmitted || attempt.submissionType === 'auto_timer_expired'),
+      feedbackRequired: !feedbackDone,
+      feedbackSubmitted: feedbackDone,
+      feedback: existingFeedback || null,
+    });
+  } catch (err) {
+    console.error('[Exam Feedback Context Error]:', err?.message || err);
+    return res.status(500).json({ success: false, message: 'Failed to load exam feedback details.' });
+  }
+}
+
+export async function submitExamFeedback(req, res) {
+  try {
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const email = (req.user?.email || '').toLowerCase().trim();
+    if (!uid) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    const {
+      attemptId: rawAttemptId,
+      overallExperience,
+      questionDifficulty,
+      interfaceExperience,
+      syllabusRelevant,
+      suggestions = '',
+    } = req.body || {};
+
+    const attemptId = String(rawAttemptId || '').trim();
+    if (!attemptId) {
+      return res.status(400).json({ success: false, message: 'Attempt ID is required.' });
+    }
+
+    const rating = Number(overallExperience);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ success: false, message: 'Overall exam experience rating (1 to 5 stars) is required.' });
+    }
+
+    const diffMap = { easy: 'Easy', moderate: 'Moderate', difficult: 'Difficult' };
+    const normalizedDifficulty = diffMap[String(questionDifficulty || '').trim().toLowerCase()];
+    if (!normalizedDifficulty) {
+      return res.status(400).json({ success: false, message: 'Question difficulty must be Easy, Moderate, or Difficult.' });
+    }
+
+    const ifaceMap = { excellent: 'Excellent', good: 'Good', average: 'Average', poor: 'Poor' };
+    const normalizedInterface = ifaceMap[String(interfaceExperience || '').trim().toLowerCase()];
+    if (!normalizedInterface) {
+      return res.status(400).json({ success: false, message: 'Exam interface experience must be Excellent, Good, Average, or Poor.' });
+    }
+
+    let normalizedSyllabus = null;
+    if (syllabusRelevant === true || String(syllabusRelevant || '').trim().toLowerCase() === 'yes') {
+      normalizedSyllabus = 'Yes';
+    } else if (syllabusRelevant === false || String(syllabusRelevant || '').trim().toLowerCase() === 'no') {
+      normalizedSyllabus = 'No';
+    }
+    if (!normalizedSyllabus) {
+      return res.status(400).json({ success: false, message: 'Please indicate whether the exam syllabus was relevant (Yes or No).' });
+    }
+
+    const cleanSuggestions = String(suggestions || '').trim().slice(0, 2000);
+
+    await hydrateAttemptContextFromFirestore(attemptId, uid, candidateId, email);
+
+    const attempt = db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId);
+    if (!attempt) {
+      return res.status(404).json({ success: false, message: 'Examination attempt not found.' });
+    }
+
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'superadmin';
+    if (!isAdmin && !matchesCandidateEnrollment(attempt, uid, candidateId, email)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this examination attempt.' });
+    }
+
+    if (attempt.submitted !== true && attempt.status !== 'completed') {
+      return res.status(400).json({
+        success: false,
+        notSubmitted: true,
+        message: 'Cannot submit feedback before submitting the examination.',
+      });
+    }
+
+    const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attemptId);
+    if (hasFeedbackForAttempt(attempt, existingResult)) {
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        feedbackSubmitted: true,
+        attemptId: attempt.id,
+        message: 'Feedback has already been submitted for this examination attempt.',
+      });
+    }
+
+    const resolvedLevel = canonicalLevelName(
+      attempt.levelName || attempt.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
+    );
+    const feedbackDocId = `fb_${attempt.id}`;
+    const submittedAt = new Date().toISOString();
+    const feedbackDoc = {
+      id: feedbackDocId,
+      feedbackId: feedbackDocId,
+      attemptId: attempt.id,
+      scheduleId: attempt.scheduleId || null,
+      examId: getScopedExamId(attempt.certificationId || attempt.certificationCode, resolvedLevel),
+      examCode: getLevelExamCode(attempt.certificationCode, resolvedLevel),
+      examName: attempt.examName || attempt.certificationName || 'AIICQB Certification Examination',
+      examLevel: resolvedLevel,
+      certificationId: attempt.certificationId || null,
+      certificationCode: attempt.certificationCode || '',
+      certificationName: attempt.certificationName || attempt.examName || '',
+      candidateUid: attempt.candidateUid || uid,
+      candidateId: req.user?.candidateId || attempt.candidateId || candidateId,
+      candidateName: req.user?.fullName || attempt.candidateName || 'Candidate',
+      candidateEmail: req.user?.email || attempt.candidateEmail || email,
+      overallExperience: rating,
+      questionDifficulty: normalizedDifficulty,
+      interfaceExperience: normalizedInterface,
+      syllabusRelevant: normalizedSyllabus,
+      suggestions: cleanSuggestions,
+      submittedAt,
+      createdAt: submittedAt,
+    };
+
+    const fsDb = getFirestore();
+    if (fsDb) {
+      try {
+        await fsDb.collection('examFeedback').doc(feedbackDocId).create(feedbackDoc);
+      } catch (createErr) {
+        const msg = String(createErr?.message || '');
+        if (createErr?.code === 6 || msg.includes('ALREADY_EXISTS')) {
+          const snap = await fsDb.collection('examFeedback').doc(feedbackDocId).get().catch(() => null);
+          if (snap?.exists) {
+            db.hydrateDoc('examFeedback', snap.id, { id: snap.id, ...snap.data() });
+          }
+          db.updateDoc('examAttempts', attempt.id, { feedbackSubmitted: true, feedbackId: feedbackDocId });
+          if (existingResult) {
+            db.updateDoc('results', existingResult.id, { feedbackSubmitted: true, feedbackId: feedbackDocId });
+          }
+          return res.status(409).json({
+            success: false,
+            duplicate: true,
+            feedbackSubmitted: true,
+            attemptId: attempt.id,
+            message: 'Feedback has already been submitted for this examination attempt.',
+          });
+        }
+        throw createErr;
+      }
+    }
+
+    db.hydrateDoc('examFeedback', feedbackDocId, feedbackDoc);
+
+    db.updateDoc('examAttempts', attempt.id, {
+      feedbackRequired: true,
+      feedbackSubmitted: true,
+      feedbackId: feedbackDocId,
+      feedbackSubmittedAt: submittedAt,
+    });
+
+    if (existingResult) {
+      db.updateDoc('results', existingResult.id, {
+        feedbackRequired: true,
+        feedbackSubmitted: true,
+        feedbackId: feedbackDocId,
+        feedbackSubmittedAt: submittedAt,
+      });
+    }
+
+    const updatedAttempt = db.findOne('examAttempts', a => a.id === attempt.id) || { ...attempt, feedbackSubmitted: true };
+    const updatedResult = db.findOne('results', r => r.attemptId === attempt.id) || existingResult;
+
+    let certificate = null;
+    if (updatedAttempt.passed === true) {
+      certificate = db.findOne('certificates', c =>
+        (c.candidateUid === updatedAttempt.candidateUid || c.candidateUid === uid) &&
+        (c.certificationId === updatedAttempt.certificationId || c.certificationCode === updatedAttempt.certificationCode) &&
+        matchesRecordLevel(c, resolvedLevel)
+      );
+      if (!certificate) {
+        certificate = await generateCertificate({
+          candidateUid: updatedAttempt.candidateUid || uid,
+          candidateName: req.user?.fullName || updatedAttempt.candidateName || 'Candidate',
+          candidateId: req.user?.candidateId || updatedAttempt.candidateId || candidateId,
+          candidateEmail: req.user?.email || updatedAttempt.candidateEmail || email,
+          certificationId: updatedAttempt.certificationId,
+          certificationName: updatedAttempt.certificationName,
+          certificationCode: updatedAttempt.certificationCode,
+          credentialLevel: resolvedLevel,
+          domainCode: (updatedAttempt.certificationCode || 'TECH').split('-')[1] || 'TECH',
+          percentage: Number(updatedAttempt.percentage || 0),
+          passingThreshold: Number(updatedAttempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE),
+        });
+      }
+    }
+
+    await Promise.allSettled([
+      syncDocToFirestore('examFeedback', feedbackDocId, feedbackDoc),
+      syncDocToFirestore('examAttempts', attempt.id, updatedAttempt),
+      updatedResult ? syncDocToFirestore('results', updatedResult.id, updatedResult) : Promise.resolve(),
+    ]);
+    await db.flushFirestoreWrites();
+    invalidateCandidateHydration(uid, candidateId || attempt.candidateId, email || attempt.candidateEmail);
+
+    logAudit(
+      req,
+      'EXAM_FEEDBACK_SUBMITTED',
+      'Examination Management',
+      `Candidate submitted feedback for ${updatedAttempt.certificationName} (${resolvedLevel}) — Rating: ${rating}/5, Difficulty: ${normalizedDifficulty}`
+    );
+
+    return res.json({
+      success: true,
+      message: 'Thank you! Your feedback has been submitted successfully.',
+      attemptId: attempt.id,
+      feedback: feedbackDoc,
+      result: buildFormattedResultPayload(updatedAttempt, updatedResult, feedbackDoc, req.user, certificate),
+    });
+  } catch (err) {
+    console.error('[Submit Exam Feedback Error]:', err?.message || err);
+    return res.status(500).json({ success: false, message: 'Failed to submit examination feedback. Please try again.' });
+  }
+}
+
+export async function getExamAttemptResult(req, res) {
+  try {
+    const attemptId = String(req.params?.attemptId || '').trim();
+    if (!attemptId) {
+      return res.status(400).json({ success: false, message: 'Attempt ID is required.' });
+    }
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const email = (req.user?.email || '').toLowerCase().trim();
+    if (!uid) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    await hydrateAttemptContextFromFirestore(attemptId, uid, candidateId, email);
+
+    const attempt = db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId);
+    if (!attempt) {
+      return res.status(404).json({ success: false, message: 'Examination result not found.' });
+    }
+
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'superadmin';
+    if (!isAdmin && !matchesCandidateEnrollment(attempt, uid, candidateId, email)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this examination result.' });
+    }
+
+    if (attempt.submitted !== true && attempt.status !== 'completed') {
+      return res.status(400).json({
+        success: false,
+        notSubmitted: true,
+        message: 'Examination has not been submitted yet.',
+      });
+    }
+
+    const existingResult = db.findOne('results', r => r.attemptId === attempt.id || r.attemptId === attemptId);
+    if (isFeedbackPendingForAttempt(attempt, existingResult)) {
+      return res.status(403).json({
+        success: false,
+        feedbackRequired: true,
+        attemptId: attempt.id,
+        message: 'Please submit your feedback before you can view your result.',
+      });
+    }
+
+    const feedbackDoc = getFeedbackDocForAttempt(attempt.id);
+    const resolvedLevel = canonicalLevelName(
+      attempt.levelName || attempt.certificationLevel || existingResult?.certificationLevel || 'Professional Level'
+    );
+
+    let certificate = null;
+    if (attempt.passed === true) {
+      certificate = db.findOne('certificates', c =>
+        (c.candidateUid === attempt.candidateUid || c.candidateUid === uid) &&
+        (c.certificationId === attempt.certificationId || c.certificationCode === attempt.certificationCode) &&
+        matchesRecordLevel(c, resolvedLevel)
+      );
+      if (!certificate) {
+        certificate = await generateCertificate({
+          candidateUid: attempt.candidateUid || uid,
+          candidateName: req.user?.fullName || attempt.candidateName || 'Candidate',
+          candidateId: req.user?.candidateId || attempt.candidateId || candidateId,
+          candidateEmail: req.user?.email || attempt.candidateEmail || email,
+          certificationId: attempt.certificationId,
+          certificationName: attempt.certificationName,
+          certificationCode: attempt.certificationCode,
+          credentialLevel: resolvedLevel,
+          domainCode: (attempt.certificationCode || 'TECH').split('-')[1] || 'TECH',
+          percentage: Number(attempt.percentage || 0),
+          passingThreshold: Number(attempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE),
+        });
+      }
+    }
+
+    return res.json({
+      success: true,
+      attemptId: attempt.id,
+      result: buildFormattedResultPayload(attempt, existingResult, feedbackDoc, req.user, certificate),
+    });
+  } catch (err) {
+    console.error('[Get Exam Result Error]:', err?.message || err);
+    return res.status(500).json({ success: false, message: 'Failed to load examination result.' });
   }
 }
 

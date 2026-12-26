@@ -140,6 +140,16 @@ export const CandidateExams: React.FC = () => {
   const [reEnrollLoadingId, setReEnrollLoadingId] = useState<string | null>(null);
   const [systemCheckPassed, setSystemCheckPassed] = useState(false);
 
+  const handleViewResultOrFeedback = (item: any) => {
+    const targetAttemptId = String(item?.attemptId || item?.lastAttemptId || '').trim();
+    if (targetAttemptId) {
+      const isPendingFb = Boolean(item?.feedbackPending || (item?.feedbackRequired && !item?.feedbackSubmitted));
+      navigate(`/portal/exams/${encodeURIComponent(targetAttemptId)}/${isPendingFb ? 'feedback' : 'result'}`);
+      return;
+    }
+    setShowScoreModal(item);
+  };
+
   const handleOpenReEnrollPayment = async (examItem: any) => {
     const key = String(examItem?.id || examItem?.certificationId || 'reenroll');
     try {
@@ -794,7 +804,17 @@ export const CandidateExams: React.FC = () => {
                     {/* Glossy Action Button + Guidelines */}
                     <div className="space-y-1.5">
                       {(exam.attemptsRemaining === 0 || exam.reEnrollRequired) ? (
-                        <div className="w-full flex justify-center pt-1">
+                        <div className="w-full space-y-2 pt-1">
+                          {exam.lastAttemptId && (
+                            <button
+                              type="button"
+                              onClick={() => handleViewResultOrFeedback(exam)}
+                              className="w-full py-2 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-[#10264B] text-[12px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
+                              <span>{exam.feedbackPending ? 'Submit Feedback & View Result' : 'View Result'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll')}
@@ -872,12 +892,14 @@ export const CandidateExams: React.FC = () => {
 
             {displayCompleted.length > 0 ? (
               displayCompleted.map((comp) => {
+                const isCompFeedbackPending = Boolean(comp.feedbackPending || (comp.feedbackRequired && !comp.feedbackSubmitted));
                 const compThreshold = Number(comp.passingCriteria ?? comp.passingThreshold ?? 50);
-                const isCompPassed =
-                  typeof comp.passed === 'boolean'
-                    ? comp.passed
-                    : ((comp.percentage !== undefined && Number(comp.percentage) >= compThreshold) ||
-                      (comp.score !== undefined && Number(comp.score) >= compThreshold));
+                const isCompPassed = isCompFeedbackPending
+                  ? false
+                  : (typeof comp.passed === 'boolean'
+                      ? comp.passed
+                      : ((comp.percentage !== undefined && Number(comp.percentage) >= compThreshold) ||
+                        (comp.score !== undefined && Number(comp.score) >= compThreshold)));
 
                 return (
                   <div
@@ -908,26 +930,35 @@ export const CandidateExams: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1">
-                          {isCompPassed && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 font-extrabold text-[10px] rounded-full bg-emerald-600 text-white">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                              <span>Done • Completed</span>
+                          {isCompFeedbackPending ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 font-extrabold text-[10px] rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                              <Clock className="w-2.5 h-2.5" />
+                              <span>Submitted • Feedback Pending</span>
                             </span>
+                          ) : (
+                            <>
+                              {isCompPassed && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 font-extrabold text-[10px] rounded-full bg-emerald-600 text-white">
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  <span>Done • Completed</span>
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 font-bold text-[10px] rounded-full border ${
+                                  isCompPassed
+                                    ? 'bg-green-50 text-green-700 border-green-200'
+                                    : 'bg-red-50 text-red-700 border-red-200'
+                                }`}
+                              >
+                                {isCompPassed
+                                  ? `Passed (${comp.percentage ?? comp.score}%)`
+                                  : `Failed (${comp.percentage ?? comp.score}%)`}
+                              </span>
+                            </>
                           )}
-                          <span
-                            className={`px-2 py-0.5 font-bold text-[10px] rounded-full border ${
-                              isCompPassed
-                                ? 'bg-green-50 text-green-700 border-green-200'
-                                : 'bg-red-50 text-red-700 border-red-200'
-                            }`}
-                          >
-                            {isCompPassed
-                              ? `Passed (${comp.percentage ?? comp.score}%)`
-                              : `Failed (${comp.percentage ?? comp.score}%)`}
-                          </span>
                         </div>
 
-                        {isCompPassed && comp.certificateNo ? (
+                        {!isCompFeedbackPending && isCompPassed && comp.certificateNo ? (
                           <p className="font-mono text-[10.5px] text-slate-600 font-bold truncate">
                             Cert #: {comp.certificateNo}
                           </p>
@@ -940,14 +971,14 @@ export const CandidateExams: React.FC = () => {
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
                       <button
-                        onClick={() => setShowScoreModal(comp)}
+                        onClick={() => handleViewResultOrFeedback(comp)}
                         className="py-2 px-3 border border-slate-300 text-[#10264B] text-[11.5px] font-extrabold rounded-full flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
-                        <span>View Result</span>
+                        <span>{isCompFeedbackPending ? 'Submit Feedback' : 'View Result'}</span>
                       </button>
 
-                      {isCompPassed && comp.certificateNo ? (
+                      {!isCompFeedbackPending && isCompPassed && comp.certificateNo ? (
                         <button
                           onClick={() =>
                             setShowCertificateModal({
@@ -1159,20 +1190,32 @@ export const CandidateExams: React.FC = () => {
                     Exam Guidelines
                   </button>
                   {(exam.attemptsRemaining === 0 || exam.reEnrollRequired) ? (
-                    <button
-                      type="button"
-                      disabled={reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll')}
-                      onClick={() => handleOpenReEnrollPayment(exam)}
-                      className="w-full sm:w-auto min-h-[42px] px-6 py-2.5 bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 text-white text-xs sm:text-[13px] font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-65"
-                      title="Previous attempt failed — complete re-enrollment payment to unlock your next exam attempt"
-                    >
-                      {reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll') ? (
-                        <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
-                      ) : (
-                        <CreditCard className="w-4 h-4 flex-shrink-0" />
+                    <>
+                      {exam.lastAttemptId && (
+                        <button
+                          type="button"
+                          onClick={() => handleViewResultOrFeedback(exam)}
+                          className="w-full sm:w-auto min-h-[40px] px-4 py-2 border border-slate-300 hover:bg-slate-50 text-[#10264B] text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
+                          <span>{exam.feedbackPending ? 'Submit Feedback' : 'View Result'}</span>
+                        </button>
                       )}
-                      <span>Re-Enroll / Retake Exam</span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll')}
+                        onClick={() => handleOpenReEnrollPayment(exam)}
+                        className="w-full sm:w-auto min-h-[42px] px-6 py-2.5 bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] hover:brightness-105 text-white text-xs sm:text-[13px] font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-65"
+                        title="Previous attempt failed — complete re-enrollment payment to unlock your next exam attempt"
+                      >
+                        {reEnrollLoadingId === String(exam.id || exam.certificationId || 'reenroll') ? (
+                          <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+                        ) : (
+                          <CreditCard className="w-4 h-4 flex-shrink-0" />
+                        )}
+                        <span>Re-Enroll / Retake Exam</span>
+                      </button>
+                    </>
                   ) : (
                     <button
                       onClick={() => {
@@ -1247,32 +1290,41 @@ export const CandidateExams: React.FC = () => {
                     </div>
                     <div className="space-y-1.5 sm:space-y-2 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        {isCompPassed && (
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 font-extrabold text-[10px] rounded-full bg-emerald-600 text-white shadow-2xs">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Done • Completed</span>
+                        {Boolean(comp.feedbackPending || (comp.feedbackRequired && !comp.feedbackSubmitted)) ? (
+                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 font-extrabold text-[10px] rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                            <Clock className="w-3 h-3" />
+                            <span>Submitted • Feedback Pending</span>
                           </span>
-                        )}
-                        {renderLevelBadge(comp.level || comp.examLevel || comp.certificationLevel || comp.credentialLevel)}
-                        <span
-                          className={`px-2.5 py-0.5 font-bold text-[10px] rounded-full border ${isCompPassed
-                            ? 'bg-green-50 text-green-700 border-green-200'
-                            : 'bg-red-50 text-red-700 border-red-200'
-                            }`}
-                        >
-                          {isCompPassed
-                            ? `Passed (${comp.percentage ?? comp.score}%)`
-                            : `Failed (${comp.percentage ?? comp.score}%)`}
-                        </span>
-                        {isCompPassed && comp.certificateNo && (
-                          <span className="font-mono text-xs text-slate-500 font-semibold">
-                            Cert #: {comp.certificateNo}
-                          </span>
-                        )}
-                        {!isCompPassed && (
-                          <span className="px-2 py-0.5 bg-amber-50 text-amber-800 text-[10px] font-bold rounded-full border border-amber-200">
-                            No Certificate Issued (&lt; {compThreshold}%)
-                          </span>
+                        ) : (
+                          <>
+                            {isCompPassed && (
+                              <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 font-extrabold text-[10px] rounded-full bg-emerald-600 text-white shadow-2xs">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Done • Completed</span>
+                              </span>
+                            )}
+                            {renderLevelBadge(comp.level || comp.examLevel || comp.certificationLevel || comp.credentialLevel)}
+                            <span
+                              className={`px-2.5 py-0.5 font-bold text-[10px] rounded-full border ${isCompPassed
+                                ? 'bg-green-50 text-green-700 border-green-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                                }`}
+                            >
+                              {isCompPassed
+                                ? `Passed (${comp.percentage ?? comp.score}%)`
+                                : `Failed (${comp.percentage ?? comp.score}%)`}
+                            </span>
+                            {isCompPassed && comp.certificateNo && (
+                              <span className="font-mono text-xs text-slate-500 font-semibold">
+                                Cert #: {comp.certificateNo}
+                              </span>
+                            )}
+                            {!isCompPassed && (
+                              <span className="px-2 py-0.5 bg-amber-50 text-amber-800 text-[10px] font-bold rounded-full border border-amber-200">
+                                No Certificate Issued (&lt; {compThreshold}%)
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                       <h3 className="text-sm sm:text-base font-bold text-[#10264B] leading-tight">
@@ -1280,9 +1332,11 @@ export const CandidateExams: React.FC = () => {
                       </h3>
                       <p className="text-xs text-gray-500 leading-snug">
                         Completed: {comp.scheduledDateFormatted || comp.scheduledDate || 'Recent'} •{' '}
-                        {isCompPassed
-                          ? 'Verified Status: Active Credential'
-                          : `Passing Standard: ${compThreshold}% Required (Failed – No Certificate)`}
+                        {Boolean(comp.feedbackPending || (comp.feedbackRequired && !comp.feedbackSubmitted))
+                          ? 'Submit exam feedback to unlock your score and result summary'
+                          : isCompPassed
+                            ? 'Verified Status: Active Credential'
+                            : `Passing Standard: ${compThreshold}% Required (Failed – No Certificate)`}
                       </p>
                     </div>
                   </div>
@@ -1290,15 +1344,19 @@ export const CandidateExams: React.FC = () => {
                   {/* Responsive Action Buttons */}
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3 md:pt-0 border-t md:border-t-0 border-gray-100 flex-shrink-0 w-full md:w-auto">
                     <button
-                      onClick={() => setShowScoreModal(comp)}
+                      onClick={() => handleViewResultOrFeedback(comp)}
                       className="w-full sm:w-auto min-h-[40px] px-4 py-2 border border-slate-300 hover:bg-slate-50 text-[#10264B] text-xs font-bold rounded-xl transition-colors flex items-center justify-center space-x-1.5 cursor-pointer text-center whitespace-nowrap"
                     >
                       <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
-                      <span>View Result</span>
+                      <span>
+                        {Boolean(comp.feedbackPending || (comp.feedbackRequired && !comp.feedbackSubmitted))
+                          ? 'Submit Feedback & View Result'
+                          : 'View Result'}
+                      </span>
                     </button>
 
-                    {/* ONLY DISPLAY CERTIFICATE BUTTON IF EXAM WAS PASSED (>= 70%) */}
-                    {isCompPassed && comp.certificateNo ? (
+                    {/* ONLY DISPLAY CERTIFICATE BUTTON IF EXAM WAS PASSED AND FEEDBACK SUBMITTED */}
+                    {!Boolean(comp.feedbackPending || (comp.feedbackRequired && !comp.feedbackSubmitted)) && isCompPassed && comp.certificateNo ? (
                       <button
                         onClick={() =>
                           setShowCertificateModal({
@@ -1382,8 +1440,10 @@ export const CandidateExams: React.FC = () => {
               <div className="bg-white rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden shadow-2xs">
                 {attemptHistory.map((att: any) => {
                   const isPass = Boolean(att.passed);
+                  const attId = String(att.id || att.attemptId || '').trim();
+                  const attPendingFb = Boolean(att.feedbackRequired && !att.feedbackSubmitted);
                   return (
-                    <div key={att.id || att.attemptId} className="p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div key={attId} className="p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
                         <p className="font-bold text-[#10264B] truncate">
                           {att.certificationName} ({att.levelName || att.examLevel || 'Standard'})
@@ -1393,15 +1453,38 @@ export const CandidateExams: React.FC = () => {
                           {att.submittedAt ? new Date(att.submittedAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Submitted'}
                         </p>
                       </div>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
-                          isPass
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
-                        }`}
-                      >
-                        {isPass ? `Passed (${att.percentage ?? att.score ?? 0}%)` : `Failed (${att.percentage ?? att.score ?? 0}%)`}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {attPendingFb ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/portal/exams/${encodeURIComponent(attId)}/feedback`)}
+                            className="px-3 py-1 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                          >
+                            Submit Feedback
+                          </button>
+                        ) : (
+                          <>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                                isPass
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              {isPass ? `Passed (${att.percentage ?? att.score ?? 0}%)` : `Failed (${att.percentage ?? att.score ?? 0}%)`}
+                            </span>
+                            {attId && (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/portal/exams/${encodeURIComponent(attId)}/result`)}
+                                className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-100 hover:bg-slate-200 text-[#10264B] cursor-pointer"
+                              >
+                                View Result
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
