@@ -203,9 +203,9 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       mode: 'Online Proctored',
       durationMinutes: examDuration || 90,
       status: 'scheduled',
-      totalAttemptsAllowed: 1,
+      totalAttemptsAllowed: 3,
       attemptsCompleted: 0,
-      attemptsRemaining: 1,
+      attemptsRemaining: 3,
       isRetake: false,
     };
 
@@ -261,7 +261,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             country,
             currency: effectiveCurrency,
           })
-          .catch((err: any) => ({ success: false, message: err?.message })),
+          .catch((err: any) => ({ success: false, ...(err?.data || {}), message: err?.message })),
         BYPASS_RAZORPAY ? Promise.resolve(true) : loadRazorpayScript(),
         BYPASS_RAZORPAY ? Promise.resolve('') : loadRazorpayLogoUrl(),
       ]);

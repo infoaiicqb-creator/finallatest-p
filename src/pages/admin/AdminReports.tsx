@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   BarChart3,
   Users,
@@ -20,14 +21,15 @@ import {
 } from 'lucide-react';
 
 export const AdminReports: React.FC = () => {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const initialReports = getAdminCache<any>('admin_reports_analytics');
+  const [data, setData] = useState<any>(() => initialReports);
+  const [loading, setLoading] = useState(() => !initialReports);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [hoveredBar, setHoveredBar] = useState<any | null>(null);
 
   useEffect(() => {
-    loadReportsData();
+    loadReportsData(Boolean(initialReports));
   }, []);
 
   useFirestoreRealtimeSync(
@@ -36,13 +38,15 @@ export const AdminReports: React.FC = () => {
   );
 
   const loadReportsData = async (silent = false) => {
+    const existingCached = getAdminCache<any>('admin_reports_analytics');
     try {
-      if (!silent && !data) setLoading(true);
+      if (!silent && !data && !existingCached) setLoading(true);
       else setRefreshing(true);
 
       const res = await api.getReportsAnalytics();
       if (res && res.success && res.data) {
         setData(res.data);
+        setAdminCache('admin_reports_analytics', res.data);
         setLastUpdated(new Date());
       }
     } catch (err) {

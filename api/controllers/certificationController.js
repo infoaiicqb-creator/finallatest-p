@@ -386,7 +386,10 @@ export async function getCandidateCertificationStatus(req, res) {
         return true;
       });
 
-      const totalAttemptsAllowed = 1;
+      const totalAttemptsAllowed = Math.max(
+        3,
+        Number(enr.totalAttemptsAllowed || matchedEe?.totalAttemptsAllowed || matchedSched?.totalAttemptsAllowed || 3)
+      );
       const attemptsCompleted = Math.min(totalAttemptsAllowed, completedAtts.length);
       const attemptsRemaining = Math.max(0, totalAttemptsAllowed - attemptsCompleted);
       const isCompleted =
@@ -422,8 +425,8 @@ export async function getCandidateCertificationStatus(req, res) {
         totalAttemptsAllowed,
         attemptsCompleted,
         attemptsRemaining,
-        isRetake: false,
-        retakeEligible: false,
+        isRetake: !isExhausted && !isCompleted && attemptsCompleted > 0 && attemptsRemaining > 0,
+        retakeEligible: !isExhausted && !isCompleted && attemptsRemaining > 0,
         isExhausted,
         reEnrollRequired: isExhausted,
       };
@@ -889,7 +892,7 @@ export async function createCertification(req, res) {
           totalMarks: (Number(examPatternConfig?.totalQuestions) || 50) * (Number(examPatternConfig?.questionMarks) || 2),
           passingPercentage: Number(lvl.passingThreshold) || 50,
           passingThreshold: Number(lvl.passingThreshold) || 50,
-          allowedAttempts: 1,
+          allowedAttempts: 3,
           questionBankId: `qb_${lvlId.replace('lvl_', '')}_${certDocId}`,
           levelStatus: 'Active',
           createdAt: new Date().toISOString(),
@@ -1084,7 +1087,7 @@ export async function updateCertification(req, res) {
           totalMarks: (Number(updates.examPatternConfig?.totalQuestions || existingExamLevel?.totalQuestions) || 50) * (Number(updates.examPatternConfig?.questionMarks) || 2),
           passingPercentage: lvlPassing,
           passingThreshold: lvlPassing,
-          allowedAttempts: Number(existingExamLevel?.allowedAttempts || 1),
+          allowedAttempts: Math.max(3, Number(existingExamLevel?.allowedAttempts || 3)),
           questionBankId: existingExamLevel?.questionBankId || `qb_${lvlId.replace('lvl_', '')}_${cert.id}`,
           levelStatus: lvl.levelStatus || existingExamLevel?.levelStatus || 'Active',
           createdAt: existingExamLevel?.createdAt || new Date().toISOString(),

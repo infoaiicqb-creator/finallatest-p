@@ -6,6 +6,15 @@ import { useAuth } from '../context/AuthContext';
 import { CertificateModal } from './CertificateModal';
 import { RazorpayModal } from './RazorpayModal';
 import { IdentityVerificationModal } from './ExamProctoring/IdentityVerificationModal';
+import {
+  analyzeFrameForProctoring,
+  compareFaceDescriptors,
+  initProctoringModels,
+} from '../services/aiProctoringService';
+import {
+  DisplayEnvironmentSnapshot,
+  inspectDisplayEnvironment,
+} from '../services/displayMonitorService';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
 import { syncCertificateToClientFirestore } from '../utils/firestoreEnrollmentSync';
 import {
@@ -48,6 +57,7 @@ import {
   Monitor,
   Video,
   GraduationCap,
+  Calendar,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -89,6 +99,8 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const [reEnrollLoading, setReEnrollLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+  const [showFinalConfirmPopup, setShowFinalConfirmPopup] = useState(false);
+  const [savingAndExiting, setSavingAndExiting] = useState(false);
 
   const [showIdentityVerification, setShowIdentityVerification] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
@@ -97,8 +109,44 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const [candidatePhoto, setCandidatePhoto] = useState<string>('');
   const [idCardPhoto, setIdCardPhoto] = useState<string>('');
   const [matchScore, setMatchScore] = useState<number>(0);
-  const [proctorAlert, setProctorAlert] = useState<{ message: string; type: string; timestamp: string } | null>(null);
+  const [proctorAlert, setProctorAlert] = useState<{
+    message: string;
+    type: string;
+    details?: string;
+    recoverableAction?: 'reverify_identity' | 'resume_screen_share' | 'enter_fullscreen' | 'recheck_displays' | null;
+    timestamp: string;
+  } | null>(null);
   const [proctorEvents, setProctorEvents] = useState<any[]>([]);
+  const [showReverificationModal, setShowReverificationModal] = useState(false);
+  const [proctorTelemetry, setProctorTelemetry] = useState<{
+    aiModelStatus: 'loading' | 'active' | 'face_only' | 'unavailable';
+    peopleDetectedCount: number;
+    faceVisibilityStatus: 'visible' | 'not_visible' | 'left_camera_view' | 'multiple_faces' | 'unknown';
+    identityMatchScore: number | null;
+    connectedDisplaysCount: number;
+    displayConfiguration: string;
+    osAgentConnected: boolean;
+    osAgentPlatform: string | null;
+    hdmiOutputs: string[];
+    screenShareActive: boolean;
+    offlineQueueCount: number;
+  }>({
+    aiModelStatus: 'loading',
+    peopleDetectedCount: 0,
+    faceVisibilityStatus: 'unknown',
+    identityMatchScore: null,
+    connectedDisplaysCount: 1,
+    displayConfiguration: 'single',
+    osAgentConnected: false,
+    osAgentPlatform: null,
+    hdmiOutputs: [],
+    screenShareActive: false,
+    offlineQueueCount: 0,
+  });
+
+  const baselineDescriptorRef = useRef<number[] | null>(null);
+  const proctorTelemetryRef = useRef(proctorTelemetry);
+  const lastDisplaySnapshotRef = useRef<DisplayEnvironmentSnapshot | null>(null);
 
   const hasEnteredFullscreen = useRef(false);
   const sessionRequestIdRef = useRef(0);
@@ -143,6 +191,10 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   }, [screenStream]);
 
   useEffect(() => {
+    proctorTelemetryRef.current = proctorTelemetry;
+  }, [proctorTelemetry]);
+
+  useEffect(() => {
     loadSession();
   }, [scheduleId]);
 
@@ -169,70 +221,146 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     };
   }, []);
 
-  // Broadcast Proctoring Alert & Log Event to Backend
-  const triggerProctorAlert = (eventType: string, details: string = '') => {
-    const timestamp = new Date().toLocaleTimeString();
-    const alertObj = { message: eventType, type: eventType, timestamp };
-    setProctorAlert(alertObj);
-    setProctorEvents(prev => [...prev.slice(-30), alertObj]);
+  const offlineProctorQueueKey = `aicqb_offline_proctor_queue_${scheduleId}`;
 
-    // Clear alert popup banner after 4.5 seconds
-    setTimeout(() => {
-      setProctorAlert(curr => (curr?.timestamp === timestamp ? null : curr));
-    }, 4500);
+  const flushOfflineProctorQueue = async () => {
+    try {
+      const raw = localStorage.getItem(offlineProctorQueueKey);
+      if (!raw) return;
+      const queue = JSON.parse(raw);
+      if (!Array.isArray(queue) || queue.length === 0) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
-    // Send to backend proctoring log
-    const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
-    api.logProctoringEvent({
-      attemptId,
-      scheduleId,
-      candidateId: user?.candidateId || candidate?.candidateId || '',
-      candidateName: user?.fullName || 'Candidate',
-      eventType,
-      details,
-      timestamp: new Date().toISOString(),
-    }).catch(() => { });
+      const res = await api.logProctoringEvent({
+        attemptId: sessionData?.attemptId,
+        scheduleId,
+        events: queue.map((evt: any) => ({ ...evt, syncedFromOfflineQueue: true })),
+      });
+      if (res?.success) {
+        localStorage.removeItem(offlineProctorQueueKey);
+        setProctorTelemetry((prev) => ({ ...prev, offlineQueueCount: 0 }));
+      }
+    } catch (_) {}
   };
 
-  // Monitor screen & browser security during active exam
+  // Broadcast Proctoring Alert, Log Event to Firestore Backend, or Queue Offline
+  const triggerProctorAlert = (
+    eventType: string,
+    details: string = '',
+    extra?: {
+      snapshot?: string | null;
+      recoverableAction?: 'reverify_identity' | 'resume_screen_share' | 'enter_fullscreen' | 'recheck_displays' | null;
+      displayMessage?: string;
+      peopleCount?: number | null;
+      faceVisible?: boolean | null;
+      identityMatchScore?: number | null;
+      displayCount?: number | null;
+      displayConfiguration?: string | null;
+      osAgentDetected?: boolean;
+      hdmiOutputs?: string[];
+      displays?: any[];
+    }
+  ) => {
+    const timestamp = new Date().toLocaleTimeString();
+    const alertObj = {
+      message: extra?.displayMessage || eventType,
+      type: eventType,
+      details,
+      recoverableAction: extra?.recoverableAction || null,
+      timestamp,
+    };
+    setProctorAlert(alertObj);
+    setProctorEvents(prev => [...prev.slice(-40), alertObj]);
+
+    if (!extra?.recoverableAction) {
+      setTimeout(() => {
+        setProctorAlert(curr => (curr?.timestamp === timestamp ? null : curr));
+      }, 5500);
+    }
+
+    const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
+    const clientEventId = `proc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const telemetrySnap = proctorTelemetryRef.current;
+    const payload = {
+      clientEventId,
+      attemptId,
+      scheduleId,
+      examinationId: sessionData?.examId || sessionData?.schedule?.examId || certificationId || certCode,
+      certificationId: certificationId || sessionData?.certificationId || sessionData?.schedule?.certificationId,
+      certificationCode: certCode || sessionData?.certificationCode,
+      certificationName: certName || sessionData?.certificationName,
+      candidateId: user?.candidateId || candidate?.candidateId || '',
+      candidateName: user?.fullName || 'Candidate',
+      violationType: eventType,
+      eventType,
+      details,
+      snapshot: extra?.snapshot || null,
+      evidenceRef: extra?.snapshot || null,
+      peopleCount: extra?.peopleCount !== undefined ? extra.peopleCount : telemetrySnap.peopleDetectedCount,
+      faceVisible: extra?.faceVisible !== undefined ? extra.faceVisible : telemetrySnap.faceVisibilityStatus === 'visible',
+      identityMatchScore: extra?.identityMatchScore !== undefined ? extra.identityMatchScore : telemetrySnap.identityMatchScore,
+      displayCount: extra?.displayCount !== undefined ? extra.displayCount : telemetrySnap.connectedDisplaysCount,
+      displayConfiguration: extra?.displayConfiguration || telemetrySnap.displayConfiguration,
+      osAgentDetected: extra?.osAgentDetected !== undefined ? extra.osAgentDetected : telemetrySnap.osAgentConnected,
+      hdmiOutputs: extra?.hdmiOutputs || telemetrySnap.hdmiOutputs,
+      displays: extra?.displays || [],
+      timestamp: new Date().toISOString(),
+    };
+
+    const enqueueOffline = () => {
+      try {
+        const existingRaw = localStorage.getItem(offlineProctorQueueKey);
+        const queue = existingRaw ? JSON.parse(existingRaw) : [];
+        const nextQueue = [...(Array.isArray(queue) ? queue : []).slice(-99), payload];
+        localStorage.setItem(offlineProctorQueueKey, JSON.stringify(nextQueue));
+        setProctorTelemetry((prev) => ({ ...prev, offlineQueueCount: nextQueue.length }));
+      } catch (_) {}
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      enqueueOffline();
+      return;
+    }
+
+    api.logProctoringEvent(payload).catch(() => {
+      enqueueOffline();
+    });
+  };
+
+  // Monitor screen, fullscreen, tab switching, window focus, screen share interruption & offline flush
   useEffect(() => {
     if (!isExamStarted || result) return;
 
-    // 1. Fullscreen monitor: alert when candidate exits fullscreen
     const handleFsChange = () => {
       const inFs = !!document.fullscreenElement;
       setIsFullscreen(inFs);
       if (inFs) {
         hasEnteredFullscreen.current = true;
       } else {
-        triggerProctorAlert('Fullscreen Exited', 'Candidate exited full-screen examination mode.');
+        triggerProctorAlert('Fullscreen Exited', 'Candidate exited full-screen examination mode.', {
+          recoverableAction: 'enter_fullscreen',
+        });
       }
     };
 
-    // 2. Tab switching & window blur
     const handleVisibility = () => {
       if (document.hidden) {
-        triggerProctorAlert('Tab Switching Detected', 'Candidate switched away from examination browser tab.');
+        triggerProctorAlert('Browser Tab Switched', 'Candidate switched away from examination browser tab.');
       }
     };
 
     const handleWindowBlur = () => {
-      triggerProctorAlert('Candidate Left Camera View', 'Browser window lost focus or background application opened.');
+      triggerProctorAlert('Candidate Left Camera View', 'Examination window lost focus or background application came to foreground.');
     };
 
-    // 3. Right-click context menu prevention
     const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault();
-      triggerProctorAlert('Security Alert: Right-Click Attempted', 'Context menu access is strictly disabled.');
     };
 
-    // 4. Copy / Paste / Cut prevention
     const handleCopyPaste = (e: ClipboardEvent) => {
       e.preventDefault();
-      triggerProctorAlert('Security Alert: Clipboard Action Blocked', 'Copying and pasting are prohibited.');
     };
 
-    // 5. Developer tools keyboard shortcuts
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === 'F12' ||
@@ -240,8 +368,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         (e.ctrlKey && ['u', 'U'].includes(e.key))
       ) {
         e.preventDefault();
-        triggerProctorAlert('Developer Tools Detected', 'Inspect element and source viewing keys blocked.');
       }
+    };
+
+    const handleOnline = () => {
+      flushOfflineProctorQueue();
     };
 
     document.addEventListener('fullscreenchange', handleFsChange);
@@ -252,6 +383,20 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     document.addEventListener('cut', handleCopyPaste);
     document.addEventListener('paste', handleCopyPaste);
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('online', handleOnline);
+
+    // Track screen sharing interruption cleanly if candidate clicks Stop Sharing
+    const scrTrack = screenStream?.getVideoTracks()?.[0];
+    const handleScreenEnded = () => {
+      setProctorTelemetry((prev) => ({ ...prev, screenShareActive: false }));
+      triggerProctorAlert('Screen Sharing Interrupted', 'Examination screen sharing permission was stopped by the candidate.', {
+        recoverableAction: 'resume_screen_share',
+      });
+    };
+    if (scrTrack) {
+      setProctorTelemetry((prev) => ({ ...prev, screenShareActive: scrTrack.readyState === 'live' }));
+      scrTrack.addEventListener('ended', handleScreenEnded);
+    }
 
     return () => {
       document.removeEventListener('fullscreenchange', handleFsChange);
@@ -262,113 +407,280 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       document.removeEventListener('cut', handleCopyPaste);
       document.removeEventListener('paste', handleCopyPaste);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('online', handleOnline);
+      if (scrTrack) {
+        scrTrack.removeEventListener('ended', handleScreenEnded);
+      }
     };
-  }, [isExamStarted, result]);
+  }, [isExamStarted, result, screenStream]);
 
-  // Real-time AI Webcam Analysis Loop & Periodic Snapshot
+  // Real AI Room Monitoring (Face Count, Multi-Person, Identity Mismatch), External Display Polling & Session Heartbeat
   useEffect(() => {
     if (!isExamStarted || result || !mediaStream) return;
 
-    // Attach stream to live video element
     if (proctorVideoRef.current && proctorVideoRef.current.srcObject !== mediaStream) {
       proctorVideoRef.current.srcObject = mediaStream;
     }
 
-    // A. Real-time gaze and face movement tracking loop (every 2.5s)
-    let faceMissingCount = 0;
-    let lookAwayCount = 0;
+    let cancelled = false;
+    initProctoringModels().then((m) => {
+      if (cancelled) return;
+      setProctorTelemetry((prev) => ({
+        ...prev,
+        aiModelStatus: m.faceModelReady ? (m.personModelReady ? 'active' : 'face_only') : 'unavailable',
+      }));
+    });
 
-    const analysisInterval = setInterval(() => {
+    let missingFaceStreak = 0;
+    let mismatchStreak = 0;
+    let lastIdentityCheckAt = 0;
+    let lastMultiPersonAlertAt = 0;
+    let scanBusy = false;
+
+    const captureTinyEvidence = (video: HTMLVideoElement, canvas: HTMLCanvasElement) => {
+      try {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        canvas.width = 320;
+        canvas.height = 240;
+        ctx.drawImage(video, 0, 0, 320, 240);
+        return canvas.toDataURL('image/jpeg', 0.6);
+      } catch {
+        return null;
+      }
+    };
+
+    const runAiRoomAndIdentityScan = async () => {
+      if (cancelled || scanBusy || hasSubmittedRef.current) return;
       const video = proctorVideoRef.current;
       const canvas = proctorCanvasRef.current;
-      if (!video || !canvas || video.readyState < 2) return;
+      if (!video || !canvas || video.readyState < 2 || video.videoWidth <= 0) return;
 
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      canvas.width = 160;
-      canvas.height = 120;
-      ctx.drawImage(video, 0, 0, 160, 120);
-
+      scanBusy = true;
       try {
-        const frame = ctx.getImageData(0, 0, 160, 120);
-        const data = frame.data;
-        let totalBrightness = 0;
-        let leftBrightness = 0;
-        let rightBrightness = 0;
+        const analysis = await analyzeFrameForProctoring(video);
+        if (cancelled) return;
 
-        for (let i = 0; i < data.length; i += 16) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          const brightness = (r + g + b) / 3;
-          totalBrightness += brightness;
+        const now = Date.now();
+        const nextFaceVis: 'visible' | 'not_visible' | 'left_camera_view' | 'multiple_faces' =
+          analysis.multiplePersonsDetected
+            ? 'multiple_faces'
+            : analysis.faceCount === 0
+              ? 'not_visible'
+              : 'visible';
 
-          const pixelIndex = i / 4;
-          const x = pixelIndex % 160;
-          if (x < 80) leftBrightness += brightness;
-          else rightBrightness += brightness;
+        setProctorTelemetry((prev) => ({
+          ...prev,
+          peopleDetectedCount: analysis.effectivePeopleCount,
+          faceVisibilityStatus: nextFaceVis,
+        }));
+
+        // 1. Multiple Person Detection (Exact warning text per specification)
+        if (analysis.multiplePersonsDetected && now - lastMultiPersonAlertAt > 12000) {
+          lastMultiPersonAlertAt = now;
+          const snap = captureTinyEvidence(video, canvas);
+          triggerProctorAlert(
+            'Multiple Person Detected',
+            `AI camera analysis detected ${analysis.effectivePeopleCount} people / ${analysis.faceCount} faces in frame.`,
+            {
+              displayMessage: 'Multiple Persons Detected. Please ensure that you are alone during the examination.',
+              snapshot: snap,
+              peopleCount: analysis.effectivePeopleCount,
+              faceVisible: analysis.faceCount > 0,
+            }
+          );
         }
 
-        const avgBrightness = totalBrightness / (data.length / 16);
-
-        // Check if camera covered or pitch black
-        if (avgBrightness < 12) {
-          faceMissingCount++;
-          if (faceMissingCount >= 2) {
-            triggerProctorAlert('Camera Disconnected', 'No video signal or camera feed is blocked.');
-            faceMissingCount = 0;
-          }
-        } else {
-          faceMissingCount = 0;
-        }
-
-        // Check left/right asymmetry for repeated head turning or looking away
-        const asymmetry = Math.abs(leftBrightness - rightBrightness) / (totalBrightness || 1);
-        if (asymmetry > 0.45) {
-          lookAwayCount++;
-          if (lookAwayCount >= 3) {
+        // 2. Candidate Face Not Visible / Left Camera View
+        if (analysis.faceCount === 0 && analysis.aiModelLabel !== 'Unavailable') {
+          missingFaceStreak++;
+          if (missingFaceStreak === 2) {
+            const snap = captureTinyEvidence(video, canvas);
             triggerProctorAlert(
-              leftBrightness > rightBrightness ? 'Looking Away' : 'Eye Movement Detected',
-              'Significant gaze deviation or head turning detected away from screen.'
+              'Candidate Face Not Visible',
+              'Candidate face is missing or obscured from camera view during active examination.',
+              { snapshot: snap, faceVisible: false, peopleCount: analysis.effectivePeopleCount }
             );
-            lookAwayCount = 0;
+          } else if (missingFaceStreak >= 5) {
+            missingFaceStreak = 0;
+            const snap = captureTinyEvidence(video, canvas);
+            triggerProctorAlert(
+              'Candidate Left Camera View',
+              'Candidate remained outside webcam frame for extended duration.',
+              { snapshot: snap, faceVisible: false, peopleCount: 0 }
+            );
           }
         } else {
-          lookAwayCount = Math.max(0, lookAwayCount - 1);
+          missingFaceStreak = 0;
         }
-      } catch (err) { }
-    }, 2500);
 
-    // B. Periodic verification snapshot (every 60s)
+        // 3. Periodic Continuous Identity Verification (every ~20 seconds when single face & baseline exist)
+        if (
+          analysis.faceCount === 1 &&
+          analysis.descriptors[0] &&
+          baselineDescriptorRef.current &&
+          now - lastIdentityCheckAt >= 20000
+        ) {
+          lastIdentityCheckAt = now;
+          const cmp = compareFaceDescriptors(baselineDescriptorRef.current, analysis.descriptors[0], 0.62);
+          setMatchScore(cmp.similarityPercent);
+          setProctorTelemetry((prev) => ({
+            ...prev,
+            identityMatchScore: cmp.similarityPercent,
+          }));
+
+          if (!cmp.matched) {
+            mismatchStreak++;
+            if (mismatchStreak >= 2) {
+              mismatchStreak = 0;
+              const snap = captureTinyEvidence(video, canvas);
+              triggerProctorAlert(
+                'Candidate Identity Mismatch',
+                `Periodic face comparison differed from verified candidate baseline (Similarity: ${cmp.similarityPercent}%, Distance: ${cmp.distance}).`,
+                {
+                  snapshot: snap,
+                  identityMatchScore: cmp.similarityPercent,
+                  recoverableAction: 'reverify_identity',
+                }
+              );
+            }
+          } else {
+            mismatchStreak = 0;
+          }
+        }
+      } finally {
+        scanBusy = false;
+      }
+    };
+
+    // Room & identity loop every 3.5s
+    const aiInterval = setInterval(runAiRoomAndIdentityScan, 3500);
+
+    // Display topology + OS HDMI agent monitor every 10s
+    let screenDetailsInstance: any = null;
+    const runDisplayCheck = async () => {
+      if (cancelled || hasSubmittedRef.current) return;
+      try {
+        const { snapshot, screenDetailsObj } = await inspectDisplayEnvironment({ requestPermission: false });
+        if (cancelled) return;
+        if (screenDetailsObj && !screenDetailsInstance) {
+          screenDetailsInstance = screenDetailsObj;
+          screenDetailsInstance.onscreenschange = () => {
+            runDisplayCheck();
+          };
+        }
+
+        const prevSnap = lastDisplaySnapshotRef.current;
+        lastDisplaySnapshotRef.current = snapshot;
+
+        setProctorTelemetry((prev) => ({
+          ...prev,
+          connectedDisplaysCount: snapshot.connectedDisplaysCount,
+          displayConfiguration: snapshot.displayConfiguration,
+          osAgentConnected: snapshot.osAgentConnected,
+          osAgentPlatform: snapshot.osAgentPlatform,
+          hdmiOutputs: snapshot.hdmiOutputs,
+        }));
+
+        if (snapshot.externalMonitorDetected && (!prevSnap || !prevSnap.externalMonitorDetected || prevSnap.connectedDisplaysCount < snapshot.connectedDisplaysCount)) {
+          triggerProctorAlert(
+            'Unauthorized External Monitor',
+            `Active displays: ${snapshot.connectedDisplaysCount} (${snapshot.displayConfiguration})${snapshot.hdmiOutputs.length ? ` • Outputs: ${snapshot.hdmiOutputs.join(', ')}` : ''}`,
+            {
+              displayMessage: `External display detected (${snapshot.connectedDisplaysCount} screens / ${snapshot.displayConfiguration}). Please disconnect external monitors.`,
+              recoverableAction: 'recheck_displays',
+              displayCount: snapshot.connectedDisplaysCount,
+              displayConfiguration: snapshot.displayConfiguration,
+              osAgentDetected: snapshot.osAgentConnected,
+              hdmiOutputs: snapshot.hdmiOutputs,
+              displays: snapshot.displays,
+            }
+          );
+        } else if (
+          prevSnap &&
+          (prevSnap.connectedDisplaysCount !== snapshot.connectedDisplaysCount ||
+            prevSnap.displayConfiguration !== snapshot.displayConfiguration)
+        ) {
+          triggerProctorAlert(
+            'Display Configuration Changed',
+            `Display setup changed from ${prevSnap.connectedDisplaysCount} (${prevSnap.displayConfiguration}) to ${snapshot.connectedDisplaysCount} (${snapshot.displayConfiguration}).`,
+            {
+              displayCount: snapshot.connectedDisplaysCount,
+              displayConfiguration: snapshot.displayConfiguration,
+              osAgentDetected: snapshot.osAgentConnected,
+              hdmiOutputs: snapshot.hdmiOutputs,
+              displays: snapshot.displays,
+            }
+          );
+        }
+      } catch (_) {}
+    };
+    runDisplayCheck();
+    const displayInterval = setInterval(runDisplayCheck, 10000);
+
+    // Heartbeat + Offline Queue Sync every 15s
+    const heartbeatInterval = setInterval(() => {
+      if (cancelled || hasSubmittedRef.current) return;
+      flushOfflineProctorQueue();
+      const t = proctorTelemetryRef.current;
+      api.sendProctoringHeartbeat({
+        attemptId: sessionData?.attemptId,
+        scheduleId,
+        examinationId: sessionData?.examId || certificationId || certCode,
+        certificationId: certificationId || sessionData?.certificationId,
+        certificationName: certName || sessionData?.certificationName,
+        certificationCode: certCode || sessionData?.certificationCode,
+        peopleDetectedCount: t.peopleDetectedCount,
+        faceVisibilityStatus: t.faceVisibilityStatus,
+        identityVerificationStatus: identityVerified ? 'Identity Verified' : 'Pending Verification',
+        lastIdentityMatchScore: t.identityMatchScore,
+        connectedDisplaysCount: t.connectedDisplaysCount,
+        displayConfiguration: t.displayConfiguration,
+        osAgentConnected: t.osAgentConnected,
+        osAgentPlatform: t.osAgentPlatform,
+        hdmiOutputs: t.hdmiOutputs,
+        screenShareActive: Boolean(screenStreamRef.current?.getVideoTracks()?.[0]?.readyState === 'live'),
+        fullscreenActive: Boolean(document.fullscreenElement),
+        aiModelStatus: t.aiModelStatus,
+        liveStatus: 'active',
+      }).catch(() => {});
+    }, 15000);
+
+    // Routine verification snapshot every 60s
     const snapshotInterval = setInterval(() => {
       const video = proctorVideoRef.current;
       const canvas = proctorCanvasRef.current;
       if (!video || !canvas || video.readyState < 2) return;
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      canvas.width = 320;
-      canvas.height = 240;
-      ctx.drawImage(video, 0, 0, 320, 240);
-      const snapshot = canvas.toDataURL('image/jpeg', 0.6);
-
-      const attemptId = sessionData?.attemptId || `att_${Date.now()}`;
-      api.logProctoringEvent({
-        attemptId,
+      const snapshot = captureTinyEvidence(video, canvas);
+      if (!snapshot) return;
+      const t = proctorTelemetryRef.current;
+      api.sendProctoringHeartbeat({
+        attemptId: sessionData?.attemptId,
         scheduleId,
-        candidateId: user?.candidateId || candidate?.candidateId || '',
-        candidateName: user?.fullName || 'Candidate',
-        eventType: 'Periodic Verification Snapshot',
-        details: 'Routine AI proctoring verification snapshot captured during exam.',
-        snapshot,
-        timestamp: new Date().toISOString(),
-      }).catch(() => { });
+        examinationId: sessionData?.examId || certificationId || certCode,
+        peopleDetectedCount: t.peopleDetectedCount,
+        faceVisibilityStatus: t.faceVisibilityStatus,
+        identityVerificationStatus: identityVerified ? 'Identity Verified' : 'Pending Verification',
+        lastIdentityMatchScore: t.identityMatchScore,
+        connectedDisplaysCount: t.connectedDisplaysCount,
+        displayConfiguration: t.displayConfiguration,
+        osAgentConnected: t.osAgentConnected,
+        hdmiOutputs: t.hdmiOutputs,
+        screenShareActive: Boolean(screenStreamRef.current?.getVideoTracks()?.[0]?.readyState === 'live'),
+        fullscreenActive: Boolean(document.fullscreenElement),
+        aiModelStatus: t.aiModelStatus,
+      }).catch(() => {});
     }, 60000);
 
     return () => {
-      clearInterval(analysisInterval);
+      cancelled = true;
+      clearInterval(aiInterval);
+      clearInterval(displayInterval);
+      clearInterval(heartbeatInterval);
       clearInterval(snapshotInterval);
+      if (screenDetailsInstance) {
+        screenDetailsInstance.onscreenschange = null;
+      }
     };
   }, [isExamStarted, result, mediaStream]);
 
@@ -683,12 +995,41 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     candidatePhoto: string;
     idCardPhoto: string;
     matchScore: number;
+    faceDistance?: number | null;
+    registeredPhotoCompared?: boolean;
+    aiModelUsed?: string;
+    baselineDescriptor?: number[] | null;
+    displaySnapshot?: DisplayEnvironmentSnapshot | null;
     stream: MediaStream;
     screenStream?: MediaStream;
   }) => {
     setCandidatePhoto(data.candidatePhoto);
     setIdCardPhoto(data.idCardPhoto);
     setMatchScore(data.matchScore);
+    if (Array.isArray(data.baselineDescriptor) && data.baselineDescriptor.length > 0) {
+      baselineDescriptorRef.current = data.baselineDescriptor;
+    }
+    if (data.displaySnapshot) {
+      lastDisplaySnapshotRef.current = data.displaySnapshot;
+    }
+    setProctorTelemetry((prev) => ({
+      ...prev,
+      aiModelStatus: data.aiModelUsed?.includes('COCO-SSD')
+        ? 'active'
+        : data.aiModelUsed?.includes('FaceRecognition')
+          ? 'face_only'
+          : prev.aiModelStatus,
+      peopleDetectedCount: 1,
+      faceVisibilityStatus: 'visible',
+      identityMatchScore: data.matchScore,
+      connectedDisplaysCount: data.displaySnapshot?.connectedDisplaysCount ?? prev.connectedDisplaysCount,
+      displayConfiguration: data.displaySnapshot?.displayConfiguration ?? prev.displayConfiguration,
+      osAgentConnected: Boolean(data.displaySnapshot?.osAgentConnected),
+      osAgentPlatform: data.displaySnapshot?.osAgentPlatform || null,
+      hdmiOutputs: data.displaySnapshot?.hdmiOutputs || [],
+      screenShareActive: Boolean(data.screenStream?.getVideoTracks()?.[0]?.readyState === 'live'),
+    }));
+
     setMediaStream(data.stream);
     if (data.screenStream) {
       setScreenStream(data.screenStream);
@@ -731,12 +1072,19 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
     // Send verification data to backend
     api.saveIdentityVerification({
+      attemptId: sessionData?.attemptId,
       scheduleId,
+      examinationId: sessionData?.examId || certificationId || certCode,
       candidatePhoto: data.candidatePhoto,
       idCardPhoto: data.idCardPhoto,
+      registeredPhotoCompared: Boolean(data.registeredPhotoCompared),
       matchScore: data.matchScore,
+      faceDistance: data.faceDistance ?? null,
+      aiModelUsed: data.aiModelUsed || 'TinyFaceDetector + 128D FaceRecognition',
+      peopleDetected: 1,
+      isReverification: false,
       verificationStatus: 'Identity Verified',
-    }).catch(() => { });
+    }).catch(() => {});
 
     // Request fullscreen for proctored examination
     if (!document.fullscreenElement) {
@@ -1253,32 +1601,162 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
             </span>
           </div>
 
-          <div className="flex items-center space-x-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-            <span className="text-[11px] font-bold text-emerald-400 font-mono">
-              AI PROCTOR: ACTIVE • HD STREAM
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <span className={`w-2 h-2 rounded-full ${proctorTelemetry.aiModelStatus === 'unavailable' ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'}`}></span>
+            <span className={`text-[11px] font-bold font-mono ${proctorTelemetry.aiModelStatus === 'unavailable' ? 'text-amber-300' : 'text-emerald-400'}`}>
+              {proctorTelemetry.aiModelStatus === 'active'
+                ? 'AI PROCTOR: FACE + PERSON ACTIVE'
+                : proctorTelemetry.aiModelStatus === 'face_only'
+                  ? 'AI PROCTOR: FACE AI ACTIVE'
+                  : proctorTelemetry.aiModelStatus === 'loading'
+                    ? 'AI PROCTOR: INITIALIZING MODELS...'
+                    : 'AI PROCTOR: MODEL UNAVAILABLE'}
             </span>
+            <span className="text-slate-500 hidden sm:inline">|</span>
+            <span className={`text-[11px] font-mono font-semibold ${proctorTelemetry.connectedDisplaysCount > 1 ? 'text-rose-400' : 'text-slate-300'}`}>
+              Displays: {proctorTelemetry.connectedDisplaysCount} ({proctorTelemetry.displayConfiguration})
+              {proctorTelemetry.osAgentConnected ? ' • OS Agent' : ''}
+            </span>
+            {proctorTelemetry.offlineQueueCount > 0 && (
+              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-mono">
+                Queued Offline Events: {proctorTelemetry.offlineQueueCount}
+              </span>
+            )}
           </div>
         </div>
       )}
 
-      {/* Real-Time Proctoring Alert Toast Overlay */}
+      {/* Real-Time Proctoring Alert & Recoverable Warning Overlay */}
       {proctorAlert && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[1000000] w-full max-w-lg px-4 pointer-events-none animate-in slide-in-from-top-4 duration-200">
-          <div className="bg-red-600/95 text-white border-2 border-red-400/80 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex items-center space-x-3 pointer-events-auto">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[1000000] w-full max-w-xl px-4 pointer-events-none animate-in slide-in-from-top-4 duration-200">
+          <div className="bg-red-600/95 text-white border-2 border-red-400/80 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex items-start space-x-3 pointer-events-auto">
             <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
-              <AlertTriangle className="w-6 h-6 text-white animate-bounce" />
+              <AlertTriangle className="w-6 h-6 text-white" />
             </div>
-            <div className="flex-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black uppercase tracking-wider text-red-100">AI Proctoring Alert</span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black uppercase tracking-wider text-red-100">AI Proctoring Warning</span>
                 <span className="text-[10px] font-mono text-red-200">{proctorAlert.timestamp}</span>
               </div>
               <p className="text-sm font-extrabold text-white leading-tight mt-0.5">{proctorAlert.message}</p>
-              <p className="text-[11px] text-red-100 mt-0.5">Please maintain eye contact with the screen and stay within full camera view.</p>
+              {proctorAlert.details && (
+                <p className="text-[11px] text-red-100 mt-0.5">{proctorAlert.details}</p>
+              )}
+              {proctorAlert.recoverableAction && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {proctorAlert.recoverableAction === 'reverify_identity' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowReverificationModal(true)}
+                      className="px-3 py-1.5 rounded-lg bg-white text-red-700 text-xs font-extrabold shadow-sm hover:bg-red-50 cursor-pointer"
+                    >
+                      Reverify Identity Now
+                    </button>
+                  )}
+                  {proctorAlert.recoverableAction === 'resume_screen_share' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const scr = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'monitor' }, audio: false });
+                          setScreenStream(scr);
+                          setProctorTelemetry((prev) => ({ ...prev, screenShareActive: true }));
+                          setProctorAlert(null);
+                        } catch (_) {}
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white text-red-700 text-xs font-extrabold shadow-sm hover:bg-red-50 cursor-pointer"
+                    >
+                      Resume Screen Sharing
+                    </button>
+                  )}
+                  {proctorAlert.recoverableAction === 'enter_fullscreen' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document.documentElement.requestFullscreen().then(() => {
+                          setIsFullscreen(true);
+                          setProctorAlert(null);
+                        }).catch(() => {});
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white text-red-700 text-xs font-extrabold shadow-sm hover:bg-red-50 cursor-pointer"
+                    >
+                      Re-Enter Fullscreen
+                    </button>
+                  )}
+                  {proctorAlert.recoverableAction === 'recheck_displays' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const { snapshot } = await inspectDisplayEnvironment({ requestPermission: true }).catch(() => ({ snapshot: null }));
+                        if (snapshot) {
+                          lastDisplaySnapshotRef.current = snapshot;
+                          setProctorTelemetry((prev) => ({
+                            ...prev,
+                            connectedDisplaysCount: snapshot.connectedDisplaysCount,
+                            displayConfiguration: snapshot.displayConfiguration,
+                            hdmiOutputs: snapshot.hdmiOutputs,
+                          }));
+                          if (!snapshot.externalMonitorDetected) {
+                            setProctorAlert(null);
+                          }
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white text-red-700 text-xs font-extrabold shadow-sm hover:bg-red-50 cursor-pointer"
+                    >
+                      Re-Check Displays
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setProctorAlert(null)}
+                    className="px-2.5 py-1.5 rounded-lg bg-red-800/70 text-red-100 text-[11px] font-bold hover:bg-red-800 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
+      )}
+
+      {/* Mid-Exam Recoverable Identity Reverification Modal */}
+      {showReverificationModal && (
+        <IdentityVerificationModal
+          candidateName={candidateName}
+          candidateId={candidateId}
+          examName={certName}
+          isReverification={true}
+          onVerified={(reverifyData) => {
+            if (Array.isArray(reverifyData.baselineDescriptor) && reverifyData.baselineDescriptor.length > 0) {
+              baselineDescriptorRef.current = reverifyData.baselineDescriptor;
+            }
+            setMatchScore(reverifyData.matchScore);
+            setProctorTelemetry((prev) => ({
+              ...prev,
+              identityMatchScore: reverifyData.matchScore,
+              faceVisibilityStatus: 'visible',
+              peopleDetectedCount: 1,
+            }));
+            setShowReverificationModal(false);
+            setProctorAlert(null);
+            api.saveIdentityVerification({
+              attemptId: sessionData?.attemptId,
+              scheduleId,
+              examinationId: sessionData?.examId || certificationId || certCode,
+              candidatePhoto: reverifyData.candidatePhoto,
+              idCardPhoto: idCardPhoto || reverifyData.idCardPhoto,
+              registeredPhotoCompared: Boolean(reverifyData.registeredPhotoCompared),
+              matchScore: reverifyData.matchScore,
+              faceDistance: reverifyData.faceDistance ?? null,
+              aiModelUsed: reverifyData.aiModelUsed || 'TinyFaceDetector + 128D FaceRecognition',
+              peopleDetected: 1,
+              isReverification: true,
+              verificationStatus: 'Identity Verified',
+            }).catch(() => {});
+          }}
+          onCancel={() => setShowReverificationModal(false)}
+        />
       )}
 
       {/* Pre-Exam Identity Verification Modal */}
@@ -2182,23 +2660,37 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                     <div className="w-20 h-28 rounded-[50%] border-2 border-dashed border-emerald-400/60 opacity-70"></div>
                   </div>
-                  {/* Status Overlay */}
-                  <div className="absolute top-2 left-2 flex items-center space-x-1.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-xs text-[10px] font-mono font-bold text-white border border-white/10">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                    <span>AI PROCTOR LIVE</span>
+                  {/* Live Status Overlay (Real AI Model State — Never Hardcoded) */}
+                  <div className="absolute top-2 left-2 flex items-center space-x-1.5 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-xs text-[10px] font-mono font-bold text-white border border-white/10">
+                    <span className={`w-1.5 h-1.5 rounded-full ${mediaStream ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></span>
+                    <span>
+                      {mediaStream
+                        ? `PEOPLE: ${proctorTelemetry.peopleDetectedCount || 1}`
+                        : 'CAMERA INACTIVE'}
+                    </span>
                   </div>
-                  {/* Gaze Status */}
-                  <div className="absolute bottom-2 right-2 flex items-center space-x-1 px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-mono text-emerald-300">
+                  {/* Face Visibility Status */}
+                  <div className="absolute bottom-2 right-2 flex items-center space-x-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-emerald-300">
                     <Eye className="w-2.5 h-2.5" />
-                    <span>GAZE: CENTER</span>
+                    <span>
+                      FACE: {proctorTelemetry.faceVisibilityStatus === 'visible'
+                        ? 'VISIBLE'
+                        : proctorTelemetry.faceVisibilityStatus.toUpperCase()}
+                    </span>
                   </div>
                 </div>
                 <div className="px-3 py-1.5 bg-[#0D1E3A] flex items-center justify-between text-[10px] text-slate-300 border-t border-slate-800">
                   <span className="flex items-center space-x-1">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="font-semibold">Identity Verified</span>
+                    <span className="font-semibold">
+                      {identityVerified ? 'Identity Verified' : 'Pending Verification'}
+                    </span>
                   </span>
-                  <span className="font-mono text-slate-400 text-[9px]">Match: {matchScore || 96.5}%</span>
+                  <span className="font-mono text-slate-400 text-[9px]">
+                    {proctorTelemetry.identityMatchScore != null
+                      ? `Match: ${proctorTelemetry.identityMatchScore}%`
+                      : 'Baseline Active'}
+                  </span>
                 </div>
               </div>
 
@@ -2293,258 +2785,425 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         </div>
       )}
 
-      {/* AICQB Premium Final Exam Submit Confirmation Dialog */}
-      {showSubmitConfirm && (
-        <div className="fixed inset-0 z-[1000000] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-[0_25px_60px_-15px_rgba(0,0,0,0.4)] border border-slate-200 overflow-hidden transform transition-all scale-100 animate-in zoom-in-95 duration-200">
-            {/* Executive Header Banner */}
-            <div className="bg-gradient-to-r from-[#071326] via-[#10264B] to-[#163668] px-6 sm:px-8 py-5 text-white flex items-center justify-between border-b border-slate-800/80 relative overflow-hidden">
-              {/* Subtle background glow */}
-              <div className="absolute right-0 top-0 bottom-0 w-80 bg-gradient-to-l from-orange-500/15 to-transparent pointer-events-none"></div>
+      {/* AICQB Proctored Examination Final Submission Dashboard */}
+      {showSubmitConfirm && (() => {
+        const computedTotalMarks = Number(sessionData?.totalMarks) > 0
+          ? Number(sessionData.totalMarks)
+          : questions.reduce((sum: number, q: any) => sum + Number(q?.points ?? 2), 0);
+        const computedPassingPct = Number(
+          sessionData?.passingPercentage ?? sessionData?.schedule?.passingPercentage ?? 50
+        );
+        const computedPassingMarks = Math.round((computedTotalMarks * computedPassingPct) / 100);
+        const completionPct = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
+        const displayExamHeadingCode = examCode || certCode || 'AIICQB-ST-CP®';
+        const displayDurationMins = durationMinutes || 90;
 
-              <div className="flex items-center space-x-3.5 relative z-10">
-                <div className="bg-white px-3 py-1.5 rounded-xl shadow-md flex items-center flex-shrink-0">
-                  <img src="/aicqb-logo.png" alt="AIICQB Logo" className="h-8 sm:h-9 w-auto object-contain" />
-                </div>
-                <div>
-                  <div className="flex items-center space-x-2">
-                    <span className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-[#F47716] to-[#E35D00] text-white shadow-xs">
-                      <Check className="w-3 h-3 stroke-[3]" />
-                      <span>FINAL SUBMISSION</span>
-                    </span>
-                    <span className="text-[12px] text-slate-300 font-mono hidden sm:inline">{examCode}</span>
-                  </div>
-                  <h3 className="text-base sm:text-lg font-black text-white leading-tight mt-1">
-                    Submit Proctored Examination
-                  </h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSubmitConfirm(false)}
-                disabled={submitting}
-                className="w-9 h-9 rounded-xl text-[#F47716] hover:bg-orange-500/20 flex items-center justify-center transition-colors cursor-pointer border border-transparent hover:border-orange-400/30 relative z-10"
-                title="Return to Exam"
-              >
-                <X className="w-5 h-5 text-[#F47716] stroke-[3]" />
-              </button>
-            </div>
-
-            {/* Candidate & Proctoring Identity Ribbon */}
-            <div className="bg-slate-50 border-b border-slate-200 px-6 sm:px-8 py-2.5 flex items-center justify-between text-xs text-slate-600">
-              <div className="flex items-center space-x-2">
-                <User className="w-4 h-4 text-slate-500" />
-                <span className="font-semibold text-slate-700">Candidate:</span>
-                <span className="font-bold text-[#10264B]">{candidateName}</span>
-                <span className="text-slate-300">|</span>
-                <span className="font-mono text-slate-600 bg-white px-2.5 py-0.5 rounded-md border border-slate-200 text-[11px] font-bold">
-                  {candidateId}
-                </span>
-              </div>
-              <div className="flex items-center space-x-1.5 bg-orange-100/70 border border-orange-200/80 text-orange-950 px-3 py-1 rounded-full font-mono text-[11px] font-bold">
-                <Clock className="w-3.5 h-3.5 text-[#F47716]" />
-                <span>{formatTime(timeLeft)} remaining</span>
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 sm:p-8 space-y-6 max-h-[calc(85vh-160px)] overflow-y-auto">
-              {/* Progress Summary Metric Bar */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-black text-slate-800 uppercase tracking-wider">Overall Assessment Progress</span>
-                  <span className="font-extrabold font-mono text-[#10264B] text-sm">
-                    {answeredCount} of {questions.length} Answered ({Math.round((answeredCount / questions.length) * 100)}%)
-                  </span>
-                </div>
-                <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200 p-0.5">
-                  <div
-                    className="h-full bg-gradient-to-r from-emerald-500 via-sky-500 to-[#F47716] transition-all duration-300 rounded-full"
-                    style={{ width: `${Math.min(100, Math.round((answeredCount / questions.length) * 100))}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Status Breakdown Grid (3 Modern Cards matching Image 3) */}
-              <div className="grid grid-cols-3 gap-3 sm:gap-4">
-                {/* Answered */}
-                <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 sm:p-5 text-center relative overflow-hidden transition-all hover:shadow-xs">
-                  <ClipboardCheck className="w-16 h-16 text-emerald-800 opacity-10 absolute -right-2 -bottom-2 pointer-events-none" />
-                  <div className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto mb-2 shadow-xs">
-                    <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
-                  </div>
-                  <div className="text-2xl sm:text-3xl font-black text-emerald-800 font-mono leading-none">
-                    {answeredCount}
-                  </div>
-                  <div className="text-[11px] font-black text-emerald-800 uppercase tracking-wider mt-1.5">
-                    ANSWERED
-                  </div>
-                  <div className="text-[10px] text-emerald-700 font-medium mt-0.5">
-                    {Math.round((answeredCount / questions.length) * 100)}% Completed
-                  </div>
-                </div>
-
-                {/* Unanswered */}
+        return (
+          <div className="fixed inset-0 z-[1000000] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto animate-in fade-in duration-200">
+            <div className="bg-white rounded-2xl sm:rounded-3xl max-w-3xl w-full shadow-[0_25px_60px_-15px_rgba(0,0,0,0.45)] border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[94dvh]">
+              {/* 1. Navy Blue Gradient Header with Orange Highlight */}
+              <div className="bg-gradient-to-r from-[#071A38] via-[#0E2B5C] to-[#153E7E] px-4 sm:px-7 py-4 sm:py-5 text-white relative overflow-hidden flex-shrink-0">
+                {/* Orange corner accent curve matching approved UI */}
                 <div
-                  className={`border rounded-2xl p-4 sm:p-5 text-center relative overflow-hidden transition-all hover:shadow-xs ${unansweredCount > 0
-                    ? 'bg-amber-50/70 border-amber-200 text-amber-900'
-                    : 'bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                >
-                  <ClipboardList className="w-16 h-16 text-slate-800 opacity-10 absolute -right-2 -bottom-2 pointer-events-none" />
-                  <div
-                    className={`w-9 h-9 rounded-full flex items-center justify-center mx-auto mb-2 shadow-xs ${unansweredCount > 0 ? 'bg-amber-500 text-white' : 'bg-slate-300 text-slate-700'
-                      }`}
-                  >
-                    <AlertCircle className="w-5 h-5 stroke-[2.5]" />
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -left-8 -bottom-10 w-40 h-20 bg-[#F47716] rounded-tr-[60px] rotate-[-10deg] opacity-95"
+                />
+
+                <div className="relative z-10 flex items-start sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-4 min-w-0">
+                    <div className="bg-white px-2.5 sm:px-3.5 py-1.5 rounded-xl shadow-md flex items-center flex-shrink-0">
+                      <img src="/aicqb-logo.png" alt="AIICQB Logo" className="h-8 sm:h-10 w-auto object-contain" />
+                    </div>
+
+                    <div className="hidden sm:block h-11 w-px bg-white/20 flex-shrink-0" />
+
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-[#F47716] text-white shadow-xs">
+                          <Check className="w-3 h-3 stroke-[3]" />
+                          <span>FINAL SUBMISSION</span>
+                        </span>
+                        <span className="hidden sm:inline text-white/30">|</span>
+                        <div className="leading-tight min-w-0">
+                          <span className="block text-xs sm:text-[13px] font-extrabold text-white truncate">
+                            {displayExamHeadingCode}
+                          </span>
+                          <span className="block text-[10.5px] text-blue-100/85 truncate max-w-[240px]">
+                            {certName || 'Certification Examination'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 mt-1.5">
+                        <ClipboardCheck className="w-5 h-5 text-[#F47716] flex-shrink-0" />
+                        <h3 className="text-base sm:text-xl font-black italic tracking-tight text-white leading-tight">
+                          Submit Proctored Examination
+                        </h3>
+                      </div>
+                    </div>
                   </div>
-                  <div
-                    className={`text-2xl sm:text-3xl font-black font-mono leading-none ${unansweredCount > 0 ? 'text-amber-800' : 'text-slate-800'
-                      }`}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFinalConfirmPopup(false);
+                      setShowSubmitConfirm(false);
+                    }}
+                    disabled={submitting || savingAndExiting}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl text-white/90 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
+                    title="Return to Exam"
+                    aria-label="Close final submission dashboard"
                   >
-                    {unansweredCount}
+                    <X className="w-5 h-5 stroke-[2.75]" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Candidate Identity & Countdown Ribbon */}
+              <div className="bg-white border-b border-slate-200 px-4 sm:px-7 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 flex-shrink-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <User className="w-4 h-4 text-slate-500 flex-shrink-0" />
+                    <span className="font-semibold text-slate-500">Candidate:</span>
+                    <span className="font-extrabold text-[#10264B]">{candidateName}</span>
                   </div>
-                  <div
-                    className={`text-[11px] font-black uppercase tracking-wider mt-1.5 ${unansweredCount > 0 ? 'text-amber-800' : 'text-slate-700'
-                      }`}
-                  >
-                    UNANSWERED
-                  </div>
-                  <div className="text-[10px] font-medium mt-0.5 text-slate-500">
-                    {unansweredCount === 0 ? 'All Completed 🎉' : 'Needs attention'}
+                  <span className="hidden sm:inline text-slate-300">|</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-500">Candidate ID:</span>
+                    <span className="font-mono font-extrabold text-[#10264B]">{candidateId || '—'}</span>
                   </div>
                 </div>
 
-                {/* Flagged */}
-                <div className="bg-sky-50/60 border border-sky-200 rounded-2xl p-4 sm:p-5 text-center relative overflow-hidden transition-all hover:shadow-xs">
-                  <Bookmark className="w-16 h-16 text-sky-800 opacity-10 absolute -right-2 -bottom-2 pointer-events-none" />
-                  <div className="w-9 h-9 rounded-full bg-[#10264B] text-[#F47716] flex items-center justify-center mx-auto mb-2 shadow-xs">
-                    <Flag className="w-4 h-4 fill-[#F47716]" />
+                <div
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-xs font-extrabold border ${
+                    timeLeft < 300
+                      ? 'bg-rose-100 border-rose-300 text-rose-700 animate-pulse'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5 text-rose-600 flex-shrink-0" />
+                  <span>{formatTime(timeLeft)} Remaining</span>
+                </div>
+              </div>
+
+              {/* Main Scrollable Dashboard Body */}
+              <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1 min-h-0 bg-white">
+                {/* 2. Examination Summary Strip */}
+                <div className="rounded-2xl bg-[#F7FAFE] border border-slate-200/90 px-4 py-3 sm:px-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 items-center">
+                  <div className="col-span-2 sm:col-span-1 flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-orange-100 border border-orange-200 text-[#F47716] flex items-center justify-center flex-shrink-0">
+                      <Award className="w-5 h-5" />
+                    </div>
+                    <div className="leading-tight font-extrabold text-sm text-[#10264B]">
+                      <span className="block">Exam</span>
+                      <span className="block">Summary</span>
+                    </div>
                   </div>
-                  <div className="text-2xl sm:text-3xl font-black text-[#10264B] font-mono leading-none">
-                    {flaggedCount}
+
+                  <div className="text-left sm:text-center border-l-0 sm:border-l border-slate-200/80 sm:pl-3">
+                    <span className="block text-[11px] font-semibold text-slate-500">Total Questions</span>
+                    <span className="block text-base sm:text-lg font-black text-[#10264B] mt-0.5">
+                      {questions.length}
+                    </span>
                   </div>
-                  <div className="text-[11px] font-black text-[#10264B] uppercase tracking-wider mt-1.5">
-                    FLAGGED
+
+                  <div className="text-left sm:text-center border-l-0 sm:border-l border-slate-200/80 sm:pl-3">
+                    <span className="block text-[11px] font-semibold text-slate-500">Total Marks</span>
+                    <span className="block text-base sm:text-lg font-black text-[#10264B] mt-0.5">
+                      {computedTotalMarks}
+                    </span>
                   </div>
-                  <div className="text-[10px] text-sky-800 font-medium mt-0.5">
-                    Bookmarked for review
+
+                  <div className="text-left sm:text-center border-l-0 lg:border-l border-slate-200/80 lg:pl-3">
+                    <span className="flex items-center sm:justify-center gap-1 text-[11px] font-semibold text-slate-500">
+                      <Target className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                      <span>Passing Marks</span>
+                    </span>
+                    <span className="block text-sm sm:text-base font-black text-[#15803D] mt-0.5">
+                      {computedPassingMarks} ({computedPassingPct}%)
+                    </span>
+                  </div>
+
+                  <div className="text-left sm:text-center border-l-0 sm:border-l border-slate-200/80 sm:pl-3">
+                    <span className="flex items-center sm:justify-center gap-1 text-[11px] font-semibold text-slate-500">
+                      <Calendar className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
+                      <span>Duration</span>
+                    </span>
+                    <span className="block text-sm sm:text-base font-black text-[#10264B] mt-0.5">
+                      {displayDurationMins} Minutes
+                    </span>
+                  </div>
+                </div>
+
+                {/* 3. Overall Assessment Progress Bar */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px]">
+                    <span className="font-black text-[#10264B] uppercase tracking-wider">
+                      OVERALL ASSESSMENT PROGRESS
+                    </span>
+                    <span className="font-extrabold text-[#10264B]">
+                      {answeredCount} of {questions.length} Answered ({completionPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-4 bg-slate-200/80 rounded-full overflow-hidden p-0.5">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#16A34A] via-[#0EA5E9] to-[#F47716] transition-all duration-300 rounded-full flex items-center justify-end pr-2"
+                      style={{ width: `${Math.max(completionPct > 0 ? 7 : 0, Math.min(100, completionPct))}%` }}
+                    >
+                      {completionPct > 0 && (
+                        <span className="text-[10px] font-black text-white leading-none">{completionPct}%</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Three Clean Status Cards — NO Decorative Watermark Logos */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                  {/* Answered Card */}
+                  <div className="rounded-2xl bg-[#ECFDF3] border border-[#BBF7D0] p-4 sm:p-5 text-center transition-shadow hover:shadow-sm">
+                    <div className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center mx-auto mb-2 shadow-xs">
+                      <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-black text-[#15803D] leading-none">
+                      {answeredCount}
+                    </div>
+                    <div className="text-xs font-black text-[#15803D] uppercase tracking-wider mt-1.5">
+                      ANSWERED
+                    </div>
+                    <div className="text-[11px] font-semibold text-emerald-800/85 mt-0.5">
+                      {completionPct}% of Questions
+                    </div>
+                  </div>
+
+                  {/* Unanswered Card */}
+                  <div className="rounded-2xl bg-[#FEF9EB] border border-[#FDE68A] p-4 sm:p-5 text-center transition-shadow hover:shadow-sm">
+                    <div className="w-9 h-9 rounded-full bg-[#F97316] text-white flex items-center justify-center mx-auto mb-2 shadow-xs">
+                      <AlertCircle className="w-5 h-5 stroke-[2.5]" />
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-black text-[#DC2626] leading-none">
+                      {unansweredCount}
+                    </div>
+                    <div className="text-xs font-black text-[#DC2626] uppercase tracking-wider mt-1.5">
+                      UNANSWERED
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                      {unansweredCount === 0 ? 'All Completed' : 'Needs Attention'}
+                    </div>
+                  </div>
+
+                  {/* Flagged Card */}
+                  <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] p-4 sm:p-5 text-center transition-shadow hover:shadow-sm">
+                    <div className="w-9 h-9 rounded-full bg-[#10264B] text-[#F47716] flex items-center justify-center mx-auto mb-2 shadow-xs">
+                      <Flag className="w-4 h-4 fill-[#F47716]" />
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-black text-[#10264B] leading-none">
+                      {flaggedCount}
+                    </div>
+                    <div className="text-xs font-black text-[#10264B] uppercase tracking-wider mt-1.5">
+                      FLAGGED
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                      Bookmarked for Review
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Question Quick Review Grid (Dynamic across all questions) */}
+                <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-extrabold text-[#10264B] text-sm">Question Item Quick Review</span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1D4ED8]">
+                      <Info className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>Click any question number to jump to that question</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2">
+                    {questions.map((q: any, idx: number) => {
+                      const isAns = answers[q.id] !== undefined && answers[q.id] !== null && String(answers[q.id]).trim() !== '';
+                      const isFlg = Boolean(flagged[q.id]);
+                      const isCurrent = idx === currentIndex;
+
+                      const btnStyle = isAns
+                        ? 'bg-[#15803D] text-white border-[#15803D]'
+                        : isFlg
+                          ? 'bg-[#F47716] text-white border-[#F47716]'
+                          : 'bg-white text-slate-800 border-slate-300 hover:border-[#10264B]';
+
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => {
+                            setCurrentIndex(idx);
+                            setShowFinalConfirmPopup(false);
+                            setShowSubmitConfirm(false);
+                          }}
+                          className={`relative h-9 rounded-full border text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1 shadow-2xs hover:scale-105 ${btnStyle} ${
+                            isCurrent ? 'ring-2 ring-[#10264B] ring-offset-1' : ''
+                          }`}
+                          title={`Question ${idx + 1}: ${isAns ? 'Answered' : 'Unanswered'}${isFlg ? ' • Flagged' : ''}`}
+                        >
+                          <span>{idx + 1}</span>
+                          {isAns && (
+                            <span className="w-3.5 h-3.5 rounded-full bg-white text-[#15803D] flex items-center justify-center flex-shrink-0">
+                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            </span>
+                          )}
+                          {!isAns && isFlg && (
+                            <Flag className="w-3 h-3 fill-white text-white flex-shrink-0" />
+                          )}
+                          {isAns && isFlg && (
+                            <span
+                              title="Answered & Flagged"
+                              className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#F47716] border border-white flex items-center justify-center shadow-xs"
+                            >
+                              <Flag className="w-2 h-2 fill-white text-white" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
 
-              {/* Interactive Quick Question Palette Preview */}
-              <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-extrabold text-slate-800">Question Item Quick Review:</span>
-                  <span className="text-[11px] text-purple-700 flex items-center space-x-1 font-medium">
-                    <Info className="w-3.5 h-3.5" />
-                    <span>Click any number to jump to that question</span>
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {questions.map((q: any, idx: number) => {
-                    const isAns = answers[q.id] !== undefined && answers[q.id] !== '';
-                    const isFlg = flagged[q.id];
+              {/* 6. Bottom Action Buttons */}
+              <div className="bg-slate-50/90 px-4 sm:px-7 py-3.5 sm:py-4 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFinalConfirmPopup(false);
+                    setShowSubmitConfirm(false);
+                  }}
+                  disabled={submitting || savingAndExiting}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 hover:border-slate-400 text-[#10264B] bg-white font-bold text-xs sm:text-sm hover:bg-slate-50 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <ArrowLeft className="w-4 h-4 flex-shrink-0" />
+                  <span>Return to Review</span>
+                </button>
 
-                    return (
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submitting || savingAndExiting || isTimeExpiredLocked}
+                    onClick={async () => {
+                      try {
+                        setSavingAndExiting(true);
+                        await handleExitExamDirect();
+                      } finally {
+                        setSavingAndExiting(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 hover:border-[#10264B] text-[#10264B] bg-white font-bold text-xs sm:text-sm hover:bg-slate-50 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {savingAndExiting ? (
+                      <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+                    ) : (
+                      <Bookmark className="w-4 h-4 flex-shrink-0" />
+                    )}
+                    <span>Save &amp; Exit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowFinalConfirmPopup(true)}
+                    disabled={submitting || savingAndExiting || isTimeExpiredLocked}
+                    className="inline-flex items-center justify-center gap-2 px-7 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm transition-all bg-gradient-to-r from-[#FF8C1A] to-[#F47716] hover:from-[#F47716] hover:to-[#E0640A] text-white shadow-[0_6px_18px_rgba(244,119,22,0.35)] cursor-pointer disabled:opacity-50"
+                    title="Confirm & Submit Final Exam"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        <span>Submitting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4 flex-shrink-0" />
+                        <span>Confirm &amp; Submit Final Exam</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Confirmation Popup Before Final Submission */}
+            {showFinalConfirmPopup && (
+              <div className="fixed inset-0 z-[1000005] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+                <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
+                  <div className="bg-gradient-to-r from-[#071A38] to-[#153E7E] px-5 py-4 text-white flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-[#F47716] flex items-center justify-center flex-shrink-0">
+                      <AlertTriangle className="w-5 h-5 text-white" />
+                    </div>
+                    <div>
+                      <h4 className="font-black text-sm sm:text-base">Confirm Final Examination Submission</h4>
+                      <p className="text-[11px] text-blue-100">Once submitted, answers are locked permanently.</p>
+                    </div>
+                  </div>
+
+                  <div className="p-5 space-y-4">
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-xl bg-[#ECFDF3] border border-[#BBF7D0] p-2.5">
+                        <span className="block text-lg font-black text-[#15803D]">{answeredCount}</span>
+                        <span className="block text-[10px] font-bold uppercase text-[#15803D]">Answered</span>
+                      </div>
+                      <div className="rounded-xl bg-[#FEF9EB] border border-[#FDE68A] p-2.5">
+                        <span className="block text-lg font-black text-[#DC2626]">{unansweredCount}</span>
+                        <span className="block text-[10px] font-bold uppercase text-[#DC2626]">Unanswered</span>
+                      </div>
+                      <div className="rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] p-2.5">
+                        <span className="block text-lg font-black text-[#10264B]">{flaggedCount}</span>
+                        <span className="block text-[10px] font-bold uppercase text-[#10264B]">Flagged</span>
+                      </div>
+                    </div>
+
+                    <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                      Are you sure you want to finalize and submit your examination? You have{' '}
+                      <strong>{answeredCount}</strong> answered and{' '}
+                      <strong>{unansweredCount}</strong> unanswered question{unansweredCount === 1 ? '' : 's'}.
+                      You will be redirected to the mandatory Exam Feedback page immediately after submission.
+                    </p>
+
+                    <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
                       <button
-                        key={q.id}
                         type="button"
-                        onClick={() => {
-                          setCurrentIndex(idx);
-                          setShowSubmitConfirm(false);
-                        }}
-                        className={`h-9 px-3.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-xs hover:scale-105 ${isAns
-                          ? 'bg-emerald-600 text-white'
-                          : isFlg
-                            ? 'bg-[#F47716] text-white'
-                            : 'bg-white text-slate-700 border border-slate-300 hover:border-[#10264B]'
-                          }`}
-                        title={`Question ${idx + 1}: ${isAns ? 'Answered' : 'Unanswered'}${isFlg ? ' (Flagged)' : ''}`}
+                        disabled={submitting}
+                        onClick={() => setShowFinalConfirmPopup(false)}
+                        className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-bold cursor-pointer"
                       >
-                        <span>{idx + 1}</span>
-                        {isAns && (
-                          <div className="w-3.5 h-3.5 rounded-full bg-white text-emerald-600 flex items-center justify-center">
-                            <Check className="w-2.5 h-2.5 stroke-[3]" />
-                          </div>
+                        Cancel &amp; Review
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting || isTimeExpiredLocked}
+                        onClick={async () => {
+                          setShowFinalConfirmPopup(false);
+                          setShowSubmitConfirm(false);
+                          await handleSubmitExam(true, 'manual');
+                        }}
+                        className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF8C1A] to-[#F47716] hover:from-[#F47716] hover:to-[#E0640A] text-white text-xs sm:text-sm font-extrabold shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        {submitting ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Submitting...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Send className="w-4 h-4" />
+                            <span>Yes, Submit Exam</span>
+                          </>
                         )}
                       </button>
-                    );
-                  })}
+                    </div>
+                  </div>
                 </div>
               </div>
-
-              {/* Policy Guidance Alert Callout */}
-              {isAllAnswered ? (
-                <div className="bg-emerald-50/70 border border-emerald-200 p-4 rounded-2xl text-xs flex items-start space-x-3.5 shadow-xs">
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center flex-shrink-0">
-                    <Award className="w-7 h-7" />
-                  </div>
-                  <div className="flex-1">
-                    <h5 className="font-black text-emerald-950 text-sm sm:text-base">
-                      All {questions.length} Questions Answered!
-                    </h5>
-                    <p className="text-emerald-900 mt-1 leading-relaxed">
-                      Outstanding! You have completed every assessment question. Submitting now will lock your answers, evaluate results immediately, and issue your official <strong className="font-bold text-emerald-950">AIICQB Verified Certificate</strong>.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-amber-50/90 border border-amber-300 p-4 rounded-2xl text-xs flex items-start space-x-3.5 shadow-xs">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
-                    <AlertTriangle className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1">
-                    <h5 className="font-bold text-amber-950 text-sm">
-                      {unansweredCount} Question{unansweredCount > 1 ? 's' : ''} Remaining Unanswered
-                    </h5>
-                    <p className="text-amber-900 mt-1 leading-relaxed">
-                      You have answered <strong className="font-bold">{answeredCount} of {questions.length}</strong> questions. You can return to review or submit now. Any unanswered questions will receive 0 marks.
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Footer Action Buttons matching Image 3 */}
-            <div className="bg-slate-50/90 px-6 sm:px-8 py-4 sm:py-5 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setShowSubmitConfirm(false)}
-                disabled={submitting}
-                className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 px-5 py-3 rounded-xl border border-slate-300 hover:border-slate-400 text-slate-700 bg-white font-bold text-xs sm:text-sm hover:bg-slate-50 transition-all cursor-pointer disabled:opacity-50 shadow-xs"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Return to Review</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  setShowSubmitConfirm(false);
-                  await handleSubmitExam(true, 'manual');
-                }}
-                disabled={submitting || isTimeExpiredLocked}
-                className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 px-7 py-3 rounded-xl font-extrabold text-xs sm:text-sm transition-all border bg-gradient-to-r from-[#F47716] to-[#E35D00] hover:from-[#E35D00] hover:to-[#C94E00] text-white shadow-xl hover:shadow-orange-500/30 cursor-pointer border-orange-400"
-                title="Confirm & Submit Final Exam"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-white" />
-                    <span>Grading Assessment...</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-4 h-4" />
-                    <span>Confirm & Submit Final Exam</span>
-                  </>
-                )}
-              </button>
-            </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Certificate Modal Viewer — Strictly Allowed ONLY When Passed */}
       {showCertificate && result?.passed && result?.certificate && (

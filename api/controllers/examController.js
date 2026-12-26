@@ -161,13 +161,15 @@ function buildFormattedResultPayload(attempt, existingResult = null, feedbackDoc
       : null
   );
   const passed = Boolean(attempt?.passed ?? existingResult?.passed);
-  const maxAttemptsAllowed = Number(attempt?.allowedAttempts || 1);
+  const maxAttemptsAllowed = Math.max(3, Number(attempt?.allowedAttempts || 3));
+  const activeAttemptCycle = Number(attempt?.attemptCycle || 1);
   const completedAttempts = Math.max(
     1,
     db.find('examAttempts', a =>
       (a.candidateUid === (attempt?.candidateUid || reqUser?.uid)) &&
       (a.certificationId === attempt?.certificationId || a.certificationCode === attempt?.certificationCode) &&
       matchesRecordLevel(a, resolvedLevel) &&
+      Number(a.attemptCycle || 1) === activeAttemptCycle &&
       (a.status === 'completed' || a.submitted === true)
     ).length
   );
@@ -231,10 +233,12 @@ function buildFormattedResultPayload(attempt, existingResult = null, feedbackDoc
     startedAt: attempt?.startedAt || attempt?.startTime || null,
     statusMessage: passed
       ? 'You have successfully passed the exam.'
-      : 'You have not reached the passing percentage for this attempt. Please complete the re-enrollment process to retake the examination.',
+      : remainingAfterSubmit > 0
+        ? `You have not reached the passing percentage for this attempt. No additional payment is needed — you have ${remainingAfterSubmit} retake attempt${remainingAfterSubmit > 1 ? 's' : ''} remaining.`
+        : 'You have not reached the passing percentage after all allowed attempts. Please complete the re-enrollment process to retake the examination.',
     certificate: passed ? (resolvedCert || null) : null,
     certificateNo: passed ? (resolvedCert?.certificateNo || existingResult?.certificateNo || null) : null,
-    retakeGranted: false,
+    retakeGranted: !passed && remainingAfterSubmit > 0,
     totalAttemptsAllowed: maxAttemptsAllowed,
     attemptsCompleted: completedAttempts,
     attemptsRemaining: remainingAfterSubmit,
@@ -749,8 +753,16 @@ export async function getCandidateSchedules(req, res) {
     });
 
     // STRICT RULE: Completed / passed level exams NEVER stay in Upcoming Exams; keep other unpaid/active/exhausted levels independent.
+    // Prefer highest-cycle / non-failed schedule first when deduplicating schedules for a cert+level
+    const sortedSchedulesForUpcoming = [...schedules].sort((a, b) => {
+      const cycDiff = Number(b.attemptCycle || 1) - Number(a.attemptCycle || 1);
+      if (cycDiff !== 0) return cycDiff;
+      const aFailed = isExamFailedStatus(a) ? 1 : 0;
+      const bFailed = isExamFailedStatus(b) ? 1 : 0;
+      return aFailed - bFailed;
+    });
     const seenUpcomingKeys = new Set();
-    const pendingUpcoming = schedules.filter(s => {
+    const pendingUpcoming = sortedSchedulesForUpcoming.filter(s => {
       const normSCode = normCode(s.certificationCode);
       const isPassed = s.passed === true || s.status === 'completed' || isLevelPassed(s);
       if (isPassed) return false;
@@ -771,9 +783,21 @@ export async function getCandidateSchedules(req, res) {
             (s.certificationCode && normCode(ee.certificationCode || ee.examCode) === normSCode)) &&
             matchesRecordLevel(ee, sLvlKey))
       );
+      const sCycle = Number(s.attemptCycle || 1);
+      const eeCycle = Number(matchedEeCycle?.attemptCycle || 1);
+      const eeIsFreshPaidCycle = Boolean(
+        matchedEeCycle &&
+        isVerifiedPaidEnrollmentRecord(matchedEeCycle) &&
+        !isExamFailedStatus(matchedEeCycle) &&
+        !matchedEeCycle.reEnrollRequired &&
+        (eeCycle > sCycle || String(matchedEeCycle.enrollmentStatus || '').toUpperCase() === 'RE-ENROLLED' || String(matchedEeCycle.examStatus || '').toUpperCase() === 'RE-ENROLLED')
+      );
+      const effectiveCycle = Math.max(sCycle, eeCycle);
       const activeCycleRef = {
-        attemptCycle: Number(s.attemptCycle || matchedEeCycle?.attemptCycle || 1),
-        cycleStartedAt: s.cycleStartedAt || matchedEeCycle?.cycleStartedAt || null,
+        attemptCycle: effectiveCycle,
+        cycleStartedAt: eeIsFreshPaidCycle
+          ? (matchedEeCycle.cycleStartedAt || matchedEeCycle.purchasedAt || s.cycleStartedAt || null)
+          : (s.cycleStartedAt || matchedEeCycle?.cycleStartedAt || null),
       };
       const certAttempts = attempts.filter(a =>
         isAttemptInActiveCycle(a, activeCycleRef) &&
@@ -786,22 +810,27 @@ export async function getCandidateSchedules(req, res) {
       const completedCertAttempts = certAttempts.filter(a =>
         a.status === 'completed' || a.submitted === true || (a.percentage !== undefined && a.percentage !== null)
       );
-      const totalAttemptsAllowed = 1;
+      const totalAttemptsAllowed = Math.max(
+        3,
+        Number(s.totalAttemptsAllowed || s.allowedAttempts || matchedEeCycle?.totalAttemptsAllowed || 3)
+      );
       const attemptsCompleted = Math.min(totalAttemptsAllowed, completedCertAttempts.length);
-      const attemptsRemaining = isExamFailedStatus(s) || (matchedEeCycle && isExamFailedStatus(matchedEeCycle))
+      const eeExplicitFailed = Boolean(matchedEeCycle && (isExamFailedStatus(matchedEeCycle) || matchedEeCycle.reEnrollRequired));
+      const sExplicitFailed = !eeIsFreshPaidCycle && isExamFailedStatus(s);
+      const attemptsRemaining = (sExplicitFailed || eeExplicitFailed)
         ? 0
         : Math.max(0, totalAttemptsAllowed - attemptsCompleted);
       const lastAttempt = completedCertAttempts[completedCertAttempts.length - 1];
       const lastAttemptPendingFeedback = lastAttempt ? isFeedbackPendingForAttempt(lastAttempt, null) : false;
       const previousAttemptScore = lastAttemptPendingFeedback
         ? null
-        : (lastAttempt?.score ?? lastAttempt?.percentage ?? s.lastAttemptScore ?? s.percentage ?? null);
+        : (lastAttempt?.score ?? lastAttempt?.percentage ?? (eeIsFreshPaidCycle ? null : (s.lastAttemptScore ?? s.percentage ?? null)));
       const previousAttemptResult = lastAttemptPendingFeedback
         ? null
-        : (lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE)) ? 'Passed' : 'Exam Failed') : (s.percentage !== undefined ? (s.percentage >= Number(s.passingThreshold || DEFAULT_PASSING_PERCENTAGE) ? 'Passed' : 'Exam Failed') : null));
-      const isFailedCycle = isExamFailedStatus(s) || (matchedEeCycle && isExamFailedStatus(matchedEeCycle)) || attemptsRemaining === 0;
+        : (lastAttempt ? (lastAttempt.passed || (lastAttempt.percentage >= Number(lastAttempt.passingPercentage || DEFAULT_PASSING_PERCENTAGE)) ? 'Passed' : 'Exam Failed') : (eeIsFreshPaidCycle ? null : (s.percentage !== undefined ? (s.percentage >= Number(s.passingThreshold || DEFAULT_PASSING_PERCENTAGE) ? 'Passed' : 'Exam Failed') : null)));
+      const isFailedCycle = sExplicitFailed || eeExplicitFailed || attemptsRemaining === 0;
       const nextAttemptEligibility = !isFailedCycle && attemptsRemaining > 0;
-      const isRetake = false;
+      const isRetake = !isFailedCycle && completedCertAttempts.length > 0 && attemptsRemaining > 0;
       let scheduledTime = s.scheduledTime;
       if (!scheduledTime || scheduledTime.includes('Retake Window Open')) {
         scheduledTime = '10:00 AM – 11:30 AM (IST)';
@@ -908,8 +937,8 @@ export async function getCandidateSchedules(req, res) {
       const day = String(examDate.getDate()).padStart(2, '0');
       const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       const monthYear = `${monthNames[examDate.getMonth()]} ${examDate.getFullYear()}`;
-      const eeMaxAtt = 1;
-      const eeCompletedAtt = isFailedEe ? 1 : Number(ee.attemptsCompleted || 0);
+      const eeMaxAtt = Math.max(3, Number(ee.totalAttemptsAllowed || 3));
+      const eeCompletedAtt = isFailedEe ? eeMaxAtt : Number(ee.attemptsCompleted || 0);
       const eeRemainingAtt = isFailedEe ? 0 : Math.max(0, eeMaxAtt - eeCompletedAtt);
       const isReEnrEe = Boolean(ee.isReEnrollment || String(ee.enrollmentStatus || '').toUpperCase() === 'RE-ENROLLED');
       const synthSched = {
@@ -1289,13 +1318,14 @@ export async function startExam(req, res) {
         (p.payment_status === 'successful' || p.paymentStatus === 'success')
       );
 
-      const enrollment = db.findOne('enrollments', e =>
+      const candidateEnrollments = db.find('enrollments', e =>
         !e.supersededByEnrollmentId &&
         isVerifiedPaidEnrollmentRecord(e) &&
         matchesCandidate(e) &&
         (e.certificationId === certId || (cert && e.certificationId === cert.id) || (certCode && e.certificationCode === certCode)) &&
         matchesRecordLevel(e, scheduleLevelHint)
-      );
+      ).sort((a, b) => Number(b.attemptCycle || 1) - Number(a.attemptCycle || 1));
+      const enrollment = candidateEnrollments[0] || null;
 
       const examEnrollmentRecord = db.findOne('examEnrollments', e =>
         matchesCandidate(e) &&
@@ -1396,8 +1426,8 @@ export async function startExam(req, res) {
 
     const durationMinutes = Number(levelConfig?.examDuration || enrollment?.examDuration || schedule.durationMinutes || (cert?.duration ? parseInt(cert.duration) : 90));
     const passingPercentage = Number(levelConfig?.passingPercentage || enrollment?.passingPercentage || cert?.passingCriteria || DEFAULT_PASSING_PERCENTAGE);
-    // Strict re-enrollment policy: 1 exam attempt per verified payment/re-enrollment cycle
-    const allowedAttempts = 1;
+    // Every exam grants 3 attempts per verified payment / re-enrollment cycle
+    const allowedAttempts = Math.max(3, Number(levelConfig?.allowedAttempts || 3));
     const configuredQuestionCount = Number(levelConfig?.totalQuestions || 0);
     const totalMarks = Number(levelConfig?.totalMarks || 0);
     const easyPct = Number(levelConfig?.easyPercentage ?? (targetExamLevelCode === 'FOUNDATION' ? 60 : targetExamLevelCode === 'EXPERT' ? 10 : 30));
@@ -1407,10 +1437,22 @@ export async function startExam(req, res) {
     const negativeMarkingValue = Number(levelConfig?.negativeMarkingValue || 0);
 
     // Check attempt eligibility against configured maximum attempts for this exam level within active enrollment cycle (atomic concurrency safe)
-    const activeCycleNumber = Number(schedule?.attemptCycle || enrollment?.attemptCycle || 1);
+    const eeCycleNum = Number(accessState.examEnrollmentRecord?.attemptCycle || 1);
+    const enrCycleNum = Number(enrollment?.attemptCycle || 1);
+    const schedCycleNum = Number(schedule?.attemptCycle || 1);
+    const activeCycleNumber = Math.max(eeCycleNum, enrCycleNum, schedCycleNum);
+    const eeHasFreshRetakeCycle = Boolean(
+      accessState.examEnrollmentRecord &&
+      isVerifiedPaidEnrollmentRecord(accessState.examEnrollmentRecord) &&
+      !isExamFailedStatus(accessState.examEnrollmentRecord) &&
+      !accessState.examEnrollmentRecord.reEnrollRequired &&
+      (eeCycleNum > schedCycleNum || String(accessState.examEnrollmentRecord.enrollmentStatus || '').toUpperCase() === 'RE-ENROLLED')
+    );
     const activeCycleRef = {
       attemptCycle: activeCycleNumber,
-      cycleStartedAt: schedule?.cycleStartedAt || enrollment?.cycleStartedAt || null,
+      cycleStartedAt: eeHasFreshRetakeCycle
+        ? (accessState.examEnrollmentRecord.cycleStartedAt || accessState.examEnrollmentRecord.purchasedAt || schedule?.cycleStartedAt || enrollment?.cycleStartedAt || null)
+        : (enrollment?.cycleStartedAt || schedule?.cycleStartedAt || accessState.examEnrollmentRecord?.cycleStartedAt || null),
     };
     const attemptLockKey = `${uid || candidateId || candidateEmail}__${cert?.id || certId || certCode || 'cert'}__${targetExamLevelCode}_c${activeCycleNumber}`.replace(/[^a-zA-Z0-9_-]/g, '_');
     const allAttemptsForCert = db.find('examAttempts', a =>
@@ -1423,11 +1465,12 @@ export async function startExam(req, res) {
     const inProgressAttemptsForCert = allAttemptsForCert.filter(a => a.status !== 'completed' && a.submitted !== true);
     const forceNewAttempt = req.query?.forceNewAttempt === 'true' || req.query?.forceNewAttempt === '1' || Boolean(req.body?.forceNewAttempt);
 
+    const scheduleFailedInCurrentCycle = !eeHasFreshRetakeCycle && isExamFailedStatus(schedule);
     if (
       completedAttemptsForCert.length >= allowedAttempts ||
       isExamFailedStatus(accessState.examEnrollmentRecord) ||
-      isExamFailedStatus(accessState.enrollment) ||
-      isExamFailedStatus(schedule)
+      (!eeHasFreshRetakeCycle && isExamFailedStatus(accessState.enrollment)) ||
+      scheduleFailedInCurrentCycle
     ) {
       const latestCompleted = completedAttemptsForCert[completedAttemptsForCert.length - 1] || null;
       const latestFeedbackPending = latestCompleted ? isFeedbackPendingForAttempt(latestCompleted, null) : false;
@@ -2185,7 +2228,7 @@ async function executeFinalizeAttemptSubmission({
       l.levelName?.toLowerCase() === attempt.levelName.toLowerCase()
   );
   const effectivePassingPct = Number(submitLevelCfg?.passingPercentage ?? attempt.passingPercentage ?? DEFAULT_PASSING_PERCENTAGE);
-  const maxAttemptsAllowed = 1;
+  const maxAttemptsAllowed = Math.max(3, Number(attempt?.allowedAttempts || submitLevelCfg?.allowedAttempts || 3));
   const percentage = calculateExamPercentage(totalScore, maxScore);
   const passed = maxScore > 0 && percentage >= effectivePassingPct;
   const submitTime = new Date(nowMs).toISOString();
@@ -2420,6 +2463,8 @@ async function executeFinalizeAttemptSubmission({
         (a.status === 'completed' || a.submitted === true)
     );
     const attemptCount = Math.max(1, completedPriorAttempts.length);
+    const remainingAttemptsAfterFail = Math.max(0, maxAttemptsAllowed - attemptCount);
+    const allAttemptsExhausted = remainingAttemptsAfterFail === 0;
     const failResultObj = {
       score: totalScore,
       maxScore,
@@ -2428,39 +2473,53 @@ async function executeFinalizeAttemptSubmission({
       grade: 'Fail',
       attemptNumber: attemptCount,
       attemptCycle: activeSubmitCycleRef.attemptCycle,
-      examStatus: 'Exam Failed',
+      examStatus: allAttemptsExhausted ? 'Exam Failed' : 'Retake Available',
       autoSubmitted: isAutoSubmitted,
       submitTime,
     };
 
-    if (schedule) {
-      db.updateDoc('examSchedules', schedule.id, {
+    const normCodeExh = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
+    const matchingFailedSchedules = db.find(
+      'examSchedules',
+      s =>
+        (schedule && s.id === schedule.id) ||
+        ((s.candidateUid === uid || s.candidateId === attempt.candidateId || s.candidateId === effectiveCandidateId) &&
+          (s.certificationId === attempt.certificationId ||
+            (attempt.certificationCode && normCodeExh(s.certificationCode) === normCodeExh(attempt.certificationCode))) &&
+          matchesRecordLevel(s, resolvedCredentialLevel) &&
+          s.status !== 'completed')
+    );
+    matchingFailedSchedules.forEach((sched) => {
+      db.updateDoc('examSchedules', sched.id, {
         candidateUid: uid,
         candidateId: effectiveCandidateId,
         candidateName,
-        status: 'failed',
+        status: allAttemptsExhausted ? 'failed' : 'scheduled',
         paymentStatus: 'Paid',
-        enrollmentStatus: 'Exam Failed',
-        examStatus: 'Exam Failed',
-        reEnrollRequired: true,
+        enrollmentStatus: allAttemptsExhausted ? 'Exam Failed' : 'Paid',
+        examStatus: allAttemptsExhausted ? 'Exam Failed' : 'In Progress',
+        reEnrollRequired: allAttemptsExhausted,
         passed: false,
         percentage,
         score: totalScore,
         certificateNo: null,
-        retakeGranted: false,
-        isRetake: false,
+        retakeGranted: !allAttemptsExhausted,
+        isRetake: !allAttemptsExhausted,
         totalAttemptsAllowed: maxAttemptsAllowed,
         allowedAttempts: maxAttemptsAllowed,
         attemptsCompleted: attemptCount,
-        attemptsRemaining: 0,
-        nextAttemptEligibility: false,
+        attemptsRemaining: remainingAttemptsAfterFail,
+        nextAttemptEligibility: !allAttemptsExhausted,
+        lastAttemptId: attempt.id,
+        feedbackRequired: true,
+        feedbackSubmitted: isFeedbackAlreadyDone,
         autoSubmitted: isAutoSubmitted,
         submissionType: resolvedSubmissionType,
-        completedAt: submitTime,
+        completedAt: allAttemptsExhausted ? submitTime : null,
+        updatedAt: submitTime,
       });
-    }
+    });
 
-    const normCodeExh = (v) => (v || '').replace(/®/g, '').trim().toLowerCase();
     const matchingEnrsExh = db.find(
       'enrollments',
       e =>
@@ -2468,18 +2527,18 @@ async function executeFinalizeAttemptSubmission({
         (e.candidateUid === uid || e.candidateId === attempt.candidateId || e.candidateId === effectiveCandidateId) &&
         (e.certificationId === attempt.certificationId ||
           (attempt.certificationCode && normCodeExh(e.certificationCode) === normCodeExh(attempt.certificationCode))) &&
-        matchesRecordLevel(e, resolvedCredentialLevel)
+          matchesRecordLevel(e, resolvedCredentialLevel)
     );
     matchingEnrsExh.forEach((enr) => {
       db.updateDoc('enrollments', enr.id, {
-        status: 'exam_failed',
+        status: allAttemptsExhausted ? 'exam_failed' : 'active',
         paymentStatus: 'Paid',
-        enrollmentStatus: 'Exam Failed',
-        examStatus: 'Exam Failed',
-        reEnrollRequired: true,
-        retakeEligible: false,
+        enrollmentStatus: allAttemptsExhausted ? 'Exam Failed' : 'Paid',
+        examStatus: allAttemptsExhausted ? 'Exam Failed' : 'Active',
+        reEnrollRequired: allAttemptsExhausted,
+        retakeEligible: !allAttemptsExhausted,
         attemptsCompleted: attemptCount,
-        attemptsRemaining: 0,
+        attemptsRemaining: remainingAttemptsAfterFail,
         totalAttemptsAllowed: maxAttemptsAllowed,
         lastAttemptPercentage: percentage,
         autoSubmitted: isAutoSubmitted,
@@ -2496,17 +2555,17 @@ async function executeFinalizeAttemptSubmission({
       certificationCode: attempt.certificationCode,
       examName: attempt.certificationName,
       examLevel: resolvedCredentialLevel,
-      examStatus: 'Exam Failed',
+      examStatus: allAttemptsExhausted ? 'Exam Failed' : 'IN_PROGRESS',
       paymentStatus: 'Paid',
-      enrollmentStatus: 'Exam Failed',
+      enrollmentStatus: allAttemptsExhausted ? 'Exam Failed' : 'Paid',
       attemptCycle: activeSubmitCycleRef.attemptCycle,
       cycleStartedAt: activeSubmitCycleRef.cycleStartedAt,
       attemptsCompleted: attemptCount,
-      attemptsRemaining: 0,
+      attemptsRemaining: remainingAttemptsAfterFail,
       totalAttemptsAllowed: maxAttemptsAllowed,
-      reEnrollRequired: true,
+      reEnrollRequired: allAttemptsExhausted,
       allowResetForRetake: true,
-      completedAt: submitTime,
+      completedAt: allAttemptsExhausted ? submitTime : null,
       result: failResultObj,
     });
   }
@@ -3282,53 +3341,434 @@ export async function saveAnswers(req, res) {
   }
 }
 
-export async function logProctoringEvent(req, res) {
+const CANONICAL_VIOLATION_TYPES = new Set([
+  'Candidate Identity Mismatch',
+  'Multiple Person Detected',
+  'Candidate Face Not Visible',
+  'Candidate Left Camera View',
+  'Unauthorized External Monitor',
+  'Display Configuration Changed',
+  'Browser Tab Switched',
+  'Fullscreen Exited',
+  'Screen Sharing Interrupted',
+]);
+
+function normalizeViolationType(rawType = '') {
+  const s = String(rawType || '').trim();
+  if (CANONICAL_VIOLATION_TYPES.has(s)) return s;
+  const low = s.toLowerCase();
+  if (low.includes('mismatch') || low.includes('different person') || low.includes('imperson')) return 'Candidate Identity Mismatch';
+  if (low.includes('multiple') || low.includes('more than one')) return 'Multiple Person Detected';
+  if (low.includes('not visible') || low.includes('face not detected') || low.includes('camera disconnected')) return 'Candidate Face Not Visible';
+  if (low.includes('left camera') || low.includes('window focus') || low.includes('lost focus') || low.includes('away')) return 'Candidate Left Camera View';
+  if (low.includes('external monitor') || low.includes('second monitor') || low.includes('multi-monitor') || low.includes('additional display') || low.includes('hdmi')) return 'Unauthorized External Monitor';
+  if (low.includes('display configuration') || low.includes('extended') || low.includes('duplicated') || low.includes('display connected') || low.includes('display disconnected')) return 'Display Configuration Changed';
+  if (low.includes('tab switch')) return 'Browser Tab Switched';
+  if (low.includes('fullscreen')) return 'Fullscreen Exited';
+  if (low.includes('screen shar')) return 'Screen Sharing Interrupted';
+  return s || 'Candidate Left Camera View';
+}
+
+function getDefaultProctoringPolicy() {
+  return {
+    autoFailOnSingleAiDetection: false,
+    maxWarningsBeforeAdminFlag: 5,
+    periodicIdentityIntervalSec: 20,
+    roomScanIntervalSec: 3,
+    requireScreenShare: true,
+    allowRecoverableReverification: true,
+  };
+}
+
+function resolveCandidatePhotoFromStores(uid, candidateId, email) {
+  const emailLow = String(email || '').trim().toLowerCase();
+  const cand = db.findOne('candidates', c =>
+    (uid && (c.uid === uid || c.id === uid)) ||
+    (candidateId && c.candidateId === candidateId) ||
+    (emailLow && c.email?.toLowerCase() === emailLow)
+  );
+  const usr = db.findOne('users', u =>
+    (uid && (u.uid === uid || u.id === uid)) ||
+    (candidateId && u.candidateId === candidateId) ||
+    (emailLow && u.email?.toLowerCase() === emailLow)
+  );
+  const idv = db.findOne('identity_verifications', v =>
+    (uid && v.candidateUid === uid) || (candidateId && v.candidateId === candidateId)
+  ) || db.findOne('identityVerifications', v =>
+    (uid && v.candidateUid === uid) || (candidateId && v.candidateId === candidateId)
+  );
+  return cand?.profilePhoto || cand?.photoURL || cand?.candidatePhoto || usr?.profilePhoto || usr?.photoURL || idv?.candidatePhoto || null;
+}
+
+async function upsertProctoringSessionState(sessionKey, patch = {}) {
+  const psId = String(sessionKey || '').startsWith('ps_') ? String(sessionKey) : `ps_${sessionKey}`;
+  const existing = db.findOne('proctoring_sessions', s => s.id === psId || (patch.attemptId && s.attemptId === patch.attemptId) || (patch.scheduleId && s.scheduleId === patch.scheduleId));
+  const nowIso = new Date().toISOString();
+  const merged = {
+    ...(existing || {}),
+    id: existing?.id || psId,
+    attemptId: patch.attemptId || existing?.attemptId || null,
+    scheduleId: patch.scheduleId || existing?.scheduleId || null,
+    examinationId: patch.examinationId || existing?.examinationId || null,
+    certificationId: patch.certificationId || existing?.certificationId || null,
+    certificationName: patch.certificationName || existing?.certificationName || 'Certification Exam',
+    certificationCode: patch.certificationCode || existing?.certificationCode || 'AIICQB',
+    candidateUid: patch.candidateUid || existing?.candidateUid || '',
+    candidateId: patch.candidateId || existing?.candidateId || '',
+    candidateName: patch.candidateName || existing?.candidateName || 'Candidate',
+    candidateEmail: patch.candidateEmail || existing?.candidateEmail || '',
+    liveStatus: patch.liveStatus || existing?.liveStatus || 'active',
+    identityVerificationStatus: patch.identityVerificationStatus || existing?.identityVerificationStatus || 'Pending Verification',
+    lastIdentityMatchScore: patch.lastIdentityMatchScore !== undefined ? patch.lastIdentityMatchScore : (existing?.lastIdentityMatchScore ?? null),
+    reverificationCount: patch.reverificationCount !== undefined ? patch.reverificationCount : Number(existing?.reverificationCount || 0),
+    peopleDetectedCount: patch.peopleDetectedCount !== undefined ? patch.peopleDetectedCount : Number(existing?.peopleDetectedCount ?? 0),
+    faceVisibilityStatus: patch.faceVisibilityStatus || existing?.faceVisibilityStatus || 'unknown',
+    connectedDisplaysCount: patch.connectedDisplaysCount !== undefined ? patch.connectedDisplaysCount : Number(existing?.connectedDisplaysCount ?? 1),
+    displayConfiguration: patch.displayConfiguration || existing?.displayConfiguration || 'single',
+    osAgentConnected: patch.osAgentConnected !== undefined ? Boolean(patch.osAgentConnected) : Boolean(existing?.osAgentConnected),
+    osAgentPlatform: patch.osAgentPlatform || existing?.osAgentPlatform || null,
+    hdmiOutputs: Array.isArray(patch.hdmiOutputs) ? patch.hdmiOutputs : (existing?.hdmiOutputs || []),
+    screenShareActive: patch.screenShareActive !== undefined ? Boolean(patch.screenShareActive) : Boolean(existing?.screenShareActive),
+    fullscreenActive: patch.fullscreenActive !== undefined ? Boolean(patch.fullscreenActive) : Boolean(existing?.fullscreenActive),
+    aiModelStatus: patch.aiModelStatus || existing?.aiModelStatus || 'initializing',
+    violationCount: patch.violationCount !== undefined ? patch.violationCount : Number(existing?.violationCount || 0),
+    lastViolationType: patch.lastViolationType !== undefined ? patch.lastViolationType : (existing?.lastViolationType || null),
+    lastViolationAt: patch.lastViolationAt !== undefined ? patch.lastViolationAt : (existing?.lastViolationAt || null),
+    violationPolicyStatus: patch.violationPolicyStatus || existing?.violationPolicyStatus || 'clean',
+    adminReviewStatus: patch.adminReviewStatus || existing?.adminReviewStatus || 'pending',
+    adminReviewNotes: patch.adminReviewNotes !== undefined ? patch.adminReviewNotes : (existing?.adminReviewNotes || ''),
+    reviewedBy: patch.reviewedBy !== undefined ? patch.reviewedBy : (existing?.reviewedBy || null),
+    reviewedAt: patch.reviewedAt !== undefined ? patch.reviewedAt : (existing?.reviewedAt || null),
+    lastHeartbeatAt: patch.lastHeartbeatAt || nowIso,
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+  if (existing) {
+    db.updateDoc('proctoring_sessions', existing.id, merged);
+  } else {
+    db.addDoc('proctoring_sessions', merged);
+  }
+  await syncDocToFirestore('proctoring_sessions', merged.id, merged).catch(() => {});
+  return merged;
+}
+
+export async function getCandidateProctoringBaseline(req, res) {
   try {
+    await db.hydrateCollections(['candidates', 'users', 'identity_verifications', 'identityVerifications', 'systemSettings']);
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const email = req.user?.email || '';
+    const registeredPhoto = resolveCandidatePhotoFromStores(uid, candidateId, email);
+    const settings = db.findOne('systemSettings', s => s.id === 'proctoring_policy') || {};
+    return res.json({
+      success: true,
+      hasRegisteredPhoto: Boolean(registeredPhoto),
+      registeredPhoto,
+      policy: {
+        ...getDefaultProctoringPolicy(),
+        ...(settings.policy || {}),
+        autoFailOnSingleAiDetection: false,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to load proctoring baseline' });
+  }
+}
+
+export async function upsertProctoringSessionHeartbeat(req, res) {
+  try {
+    const uid = req.user?.uid;
+    if (!uid) return res.status(401).json({ success: false, message: 'Authentication required' });
+    await db.hydrateCollections(['proctoring_sessions', 'examAttempts', 'examSchedules']);
     const {
       attemptId,
       scheduleId,
-      candidateId,
-      candidateName,
-      eventType,
-      details,
-      snapshot,
-      timestamp,
-    } = req.body;
+      examinationId,
+      certificationId,
+      certificationName,
+      certificationCode,
+      peopleDetectedCount,
+      faceVisibilityStatus,
+      identityVerificationStatus,
+      lastIdentityMatchScore,
+      connectedDisplaysCount,
+      displayConfiguration,
+      osAgentConnected,
+      osAgentPlatform,
+      hdmiOutputs,
+      screenShareActive,
+      fullscreenActive,
+      aiModelStatus,
+      liveStatus,
+    } = req.body || {};
 
-    const eventRecord = {
-      id: `proc_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      attemptId: attemptId || 'unknown_attempt',
-      scheduleId: scheduleId || 'unknown_schedule',
-      candidateUid: req.user?.uid || 'anonymous',
-      candidateId: candidateId || req.user?.candidateId || '',
-      candidateName: candidateName || req.user?.fullName || 'Candidate',
-      eventType: eventType || 'General Alert',
-      details: details || '',
-      snapshot: snapshot || null,
-      timestamp: timestamp || new Date().toISOString(),
+    const sessionKey = attemptId || scheduleId || `${uid}_${examinationId || certificationId || 'exam'}`;
+    const session = await upsertProctoringSessionState(sessionKey, {
+      attemptId,
+      scheduleId,
+      examinationId,
+      certificationId,
+      certificationName,
+      certificationCode,
+      candidateUid: uid,
+      candidateId: req.user?.candidateId || '',
+      candidateName: req.user?.fullName || 'Candidate',
+      candidateEmail: req.user?.email || '',
+      peopleDetectedCount,
+      faceVisibilityStatus,
+      identityVerificationStatus,
+      lastIdentityMatchScore,
+      connectedDisplaysCount,
+      displayConfiguration,
+      osAgentConnected,
+      osAgentPlatform,
+      hdmiOutputs,
+      screenShareActive,
+      fullscreenActive,
+      aiModelStatus,
+      liveStatus: liveStatus || 'active',
+    });
+
+    return res.json({ success: true, session });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to sync proctoring heartbeat' });
+  }
+}
+
+export async function reportNativeDisplayAgent(req, res) {
+  try {
+    const uid = req.user?.uid;
+    if (!uid) return res.status(401).json({ success: false, message: 'Authentication required' });
+    await db.hydrateCollections(['display_monitoring_events', 'proctoring_sessions', 'proctoring_events', 'examProctoringLogs']);
+
+    const {
+      attemptId,
+      scheduleId,
+      examinationId,
+      platform = 'Windows',
+      agentVersion = '1.0.0',
+      connectedDisplaysCount = 1,
+      displayConfiguration = 'single',
+      hdmiOutputs = [],
+      displays = [],
+      eventType = 'Agent Heartbeat',
+      timestamp = new Date().toISOString(),
+    } = req.body || {};
+
+    const evtId = `disp_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const dispRecord = {
+      id: evtId,
+      attemptId: attemptId || null,
+      scheduleId: scheduleId || null,
+      examinationId: examinationId || null,
+      candidateUid: uid,
+      candidateId: req.user?.candidateId || '',
+      candidateName: req.user?.fullName || 'Candidate',
+      source: 'native_os_agent',
+      platform,
+      agentVersion,
+      connectedDisplaysCount: Number(connectedDisplaysCount),
+      displayConfiguration,
+      hdmiOutputs: Array.isArray(hdmiOutputs) ? hdmiOutputs : [],
+      displays: Array.isArray(displays) ? displays : [],
+      eventType,
+      timestamp,
       createdAt: new Date().toISOString(),
     };
+    db.addDoc('display_monitoring_events', dispRecord);
+    await syncDocToFirestore('display_monitoring_events', evtId, dispRecord).catch(() => {});
 
-    db.addDoc('examProctoringLogs', eventRecord);
+    const sessionKey = attemptId || scheduleId || `${uid}_${examinationId || 'exam'}`;
+    await upsertProctoringSessionState(sessionKey, {
+      attemptId,
+      scheduleId,
+      examinationId,
+      candidateUid: uid,
+      candidateId: req.user?.candidateId || '',
+      candidateName: req.user?.fullName || 'Candidate',
+      candidateEmail: req.user?.email || '',
+      connectedDisplaysCount: Number(connectedDisplaysCount),
+      displayConfiguration,
+      osAgentConnected: true,
+      osAgentPlatform: platform,
+      hdmiOutputs: Array.isArray(hdmiOutputs) ? hdmiOutputs : [],
+    });
 
-    // Also append to active attempt if present
-    const attempt = db.findOne('examAttempts', a => (attemptId && (a.id === attemptId || a.attemptId === attemptId)));
-    if (attempt) {
-      const currentEvents = Array.isArray(attempt.proctoringEvents) ? attempt.proctoringEvents : [];
-      db.updateDoc('examAttempts', attempt.id, {
-        proctoringEvents: [...currentEvents.slice(-49), {
-          id: eventRecord.id,
-          eventType: eventRecord.eventType,
-          details: eventRecord.details,
-          timestamp: eventRecord.timestamp,
-        }],
-        lastAlertAt: eventRecord.timestamp,
-        totalAlertsCount: (attempt.totalAlertsCount || 0) + 1,
+    return res.json({ success: true, eventId: evtId });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to record display agent telemetry' });
+  }
+}
+
+export async function logProctoringEvent(req, res) {
+  try {
+    await db.hydrateCollections(['examAttempts', 'proctoring_sessions', 'proctoring_events', 'examProctoringLogs', 'display_monitoring_events']);
+    const incomingBatch = Array.isArray(req.body?.events) ? req.body.events : [req.body];
+    const uid = req.user?.uid || 'anonymous';
+    const loggedIds = [];
+    const policy = getDefaultProctoringPolicy();
+
+    let latestAttemptId = req.body?.attemptId || null;
+    let latestScheduleId = req.body?.scheduleId || null;
+
+    for (const item of incomingBatch) {
+      if (!item || (!item.violationType && !item.eventType)) continue;
+      const canonicalType = normalizeViolationType(item.violationType || item.eventType);
+      const evtTs = item.timestamp || new Date().toISOString();
+      const attemptId = item.attemptId || req.body?.attemptId || 'unknown_attempt';
+      const scheduleId = item.scheduleId || req.body?.scheduleId || 'unknown_schedule';
+      latestAttemptId = attemptId;
+      latestScheduleId = scheduleId;
+
+      const att = db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId);
+      const examinationId = item.examinationId || att?.examId || att?.certificationCode || att?.certificationId || scheduleId;
+      const candId = item.candidateId || req.user?.candidateId || att?.candidateId || '';
+      const candName = item.candidateName || req.user?.fullName || att?.candidateName || 'Candidate';
+      const severity = [
+        'Candidate Identity Mismatch',
+        'Multiple Person Detected',
+        'Unauthorized External Monitor',
+        'Screen Sharing Interrupted',
+      ].includes(canonicalType)
+        ? 'high'
+        : 'medium';
+
+      const evtId = item.clientEventId && String(item.clientEventId).startsWith('proc_')
+        ? String(item.clientEventId)
+        : `proc_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+
+      const existingDup = db.findOne('proctoring_events', e => e.id === evtId);
+      if (existingDup) {
+        loggedIds.push(existingDup.id);
+        continue;
+      }
+
+      const violationRecord = {
+        id: evtId,
+        attemptId,
+        scheduleId,
+        examinationId,
+        certificationId: item.certificationId || att?.certificationId || null,
+        certificationCode: item.certificationCode || att?.certificationCode || '',
+        certificationName: item.certificationName || att?.certificationName || 'Certification Exam',
+        candidateUid: uid,
+        candidateId: candId,
+        candidateName: candName,
+        candidateEmail: req.user?.email || att?.candidateEmail || '',
+        violationType: canonicalType,
+        eventType: canonicalType,
+        details: item.details || '',
+        severity,
+        violationStatus: item.violationStatus || 'open',
+        adminReviewStatus: 'pending',
+        evidenceRef: item.snapshot || item.evidenceRef || null,
+        snapshot: item.snapshot || item.evidenceRef || null,
+        peopleCount: item.peopleCount ?? null,
+        faceVisible: item.faceVisible ?? null,
+        identityMatchScore: item.identityMatchScore ?? null,
+        displayCount: item.displayCount ?? null,
+        displayConfiguration: item.displayConfiguration || null,
+        osAgentDetected: Boolean(item.osAgentDetected),
+        hdmiOutputs: Array.isArray(item.hdmiOutputs) ? item.hdmiOutputs : [],
+        syncedFromOfflineQueue: Boolean(item.syncedFromOfflineQueue),
+        date: String(evtTs).slice(0, 10),
+        timestamp: evtTs,
+        createdAt: new Date().toISOString(),
+      };
+
+      db.addDoc('proctoring_events', violationRecord);
+      db.addDoc('examProctoringLogs', violationRecord);
+
+      if (canonicalType === 'Unauthorized External Monitor' || canonicalType === 'Display Configuration Changed') {
+        const dispEvtId = `disp_${evtId}`;
+        const dispEvt = {
+          id: dispEvtId,
+          attemptId,
+          scheduleId,
+          examinationId,
+          candidateUid: uid,
+          candidateId: candId,
+          candidateName: candName,
+          source: item.osAgentDetected ? 'native_os_agent' : 'browser_display_api',
+          connectedDisplaysCount: Number(item.displayCount || 2),
+          displayConfiguration: item.displayConfiguration || 'extended',
+          hdmiOutputs: Array.isArray(item.hdmiOutputs) ? item.hdmiOutputs : [],
+          displays: Array.isArray(item.displays) ? item.displays : [],
+          eventType: canonicalType,
+          details: item.details || '',
+          timestamp: evtTs,
+          createdAt: new Date().toISOString(),
+        };
+        db.addDoc('display_monitoring_events', dispEvt);
+        syncDocToFirestore('display_monitoring_events', dispEvtId, dispEvt).catch(() => {});
+      }
+
+      if (att) {
+        const currentEvents = Array.isArray(att.proctoringEvents) ? att.proctoringEvents : [];
+        db.updateDoc('examAttempts', att.id, {
+          proctoringEvents: [...currentEvents.slice(-99), {
+            id: violationRecord.id,
+            violationType: violationRecord.violationType,
+            eventType: violationRecord.eventType,
+            details: violationRecord.details,
+            timestamp: violationRecord.timestamp,
+          }],
+          lastAlertAt: violationRecord.timestamp,
+          totalAlertsCount: (att.totalAlertsCount || 0) + 1,
+        });
+      }
+
+      const sessionEventsCount = db.find('proctoring_events', e => e.attemptId === attemptId).length;
+      const policyStatus = sessionEventsCount >= policy.maxWarningsBeforeAdminFlag ? 'policy_review_required' : 'warned';
+      await upsertProctoringSessionState(attemptId || scheduleId, {
+        attemptId,
+        scheduleId,
+        examinationId,
+        certificationId: violationRecord.certificationId,
+        certificationName: violationRecord.certificationName,
+        certificationCode: violationRecord.certificationCode,
+        candidateUid: uid,
+        candidateId: candId,
+        candidateName: candName,
+        candidateEmail: req.user?.email || att?.candidateEmail || '',
+        peopleDetectedCount: item.peopleCount ?? undefined,
+        faceVisibilityStatus: canonicalType === 'Candidate Face Not Visible'
+          ? 'not_visible'
+          : canonicalType === 'Candidate Left Camera View'
+            ? 'left_camera_view'
+            : canonicalType === 'Multiple Person Detected'
+              ? 'multiple_faces'
+              : undefined,
+        connectedDisplaysCount: item.displayCount ?? undefined,
+        displayConfiguration: item.displayConfiguration || undefined,
+        hdmiOutputs: Array.isArray(item.hdmiOutputs) ? item.hdmiOutputs : undefined,
+        violationCount: sessionEventsCount,
+        lastViolationType: canonicalType,
+        lastViolationAt: evtTs,
+        violationPolicyStatus: policyStatus,
+        liveStatus: 'warning',
       });
+
+      await Promise.allSettled([
+        syncDocToFirestore('proctoring_events', violationRecord.id, violationRecord),
+        syncDocToFirestore('examProctoringLogs', violationRecord.id, violationRecord),
+      ]);
+      loggedIds.push(violationRecord.id);
     }
 
-    return res.json({ success: true, eventId: eventRecord.id });
+    if (latestAttemptId) {
+      const attUpdated = db.findOne('examAttempts', a => a.id === latestAttemptId);
+      if (attUpdated) syncDocToFirestore('examAttempts', attUpdated.id, attUpdated).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      eventId: loggedIds[0] || null,
+      eventIds: loggedIds,
+      policy: { autoFailOnSingleAiDetection: false, maxWarningsBeforeAdminFlag: policy.maxWarningsBeforeAdminFlag },
+    });
   } catch (err) {
+    console.error('[Proctoring Log Event Error]:', err?.message || err);
     return res.status(500).json({ success: false, message: 'Failed to log proctoring event' });
   }
 }
@@ -3336,37 +3776,54 @@ export async function logProctoringEvent(req, res) {
 export async function saveIdentityVerification(req, res) {
   try {
     const {
+      attemptId,
       scheduleId,
+      examinationId,
       candidatePhoto,
       idCardPhoto,
+      registeredPhotoCompared = false,
       matchScore = null,
+      faceDistance = null,
+      aiModelUsed = 'face-api-ssd-128d',
+      peopleDetected = 1,
+      isReverification = false,
       verificationStatus = 'Identity Verified',
-    } = req.body;
+    } = req.body || {};
 
     const uid = req.user?.uid;
-    const candidateId = req.user?.candidateId;
+    const candidateId = req.user?.candidateId || '';
     const candidateName = req.user?.fullName || 'Candidate';
     const candidateEmail = req.user?.email || '';
+    const nowIso = new Date().toISOString();
 
     const verificationRecord = {
       id: `idv_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+      attemptId: attemptId || null,
       scheduleId: scheduleId || '',
+      examinationId: examinationId || null,
       candidateUid: uid,
       candidateId,
       candidateName,
+      candidateEmail,
       candidatePhoto: candidatePhoto || '',
       idCardPhoto: idCardPhoto || '',
+      registeredPhotoCompared: Boolean(registeredPhotoCompared),
       matchScore,
+      faceDistance,
+      aiModelUsed,
+      peopleDetected: Number(peopleDetected || 0),
+      isReverification: Boolean(isReverification),
       verificationStatus,
-      verifiedAt: new Date().toISOString(),
+      verifiedAt: nowIso,
+      createdAt: nowIso,
     };
 
+    db.addDoc('identity_verifications', verificationRecord);
     db.addDoc('identityVerifications', verificationRecord);
 
     // Update schedule with verified photos
     let schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId);
-
-    if (!schedule) {
+    if (!schedule && scheduleId) {
       await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail).catch(() => false);
       schedule = db.findOne('examSchedules', s => s.id === scheduleId || s.scheduleId === scheduleId);
     }
@@ -3374,16 +3831,51 @@ export async function saveIdentityVerification(req, res) {
       db.updateDoc('examSchedules', schedule.id, {
         identityVerified: verificationStatus === 'Identity Verified',
         identityVerificationStatus: verificationStatus,
-        candidatePhoto: candidatePhoto || schedule.candidatePhoto,
-        idCardPhoto: idCardPhoto || schedule.idCardPhoto,
+        verificationId: verificationRecord.id,
         verificationMatchScore: matchScore,
         verificationTimestamp: verificationRecord.verifiedAt,
       });
+      syncDocToFirestore('examSchedules', schedule.id, db.findOne('examSchedules', s => s.id === schedule.id)).catch(() => {});
     }
+
+    const sessionKey = attemptId || scheduleId || `${uid}_verify`;
+    await upsertProctoringSessionState(sessionKey, {
+      attemptId,
+      scheduleId,
+      examinationId,
+      certificationId: schedule?.certificationId || null,
+      certificationName: schedule?.certificationName || 'Certification Exam',
+      certificationCode: schedule?.certificationCode || 'AIICQB',
+      candidateUid: uid,
+      candidateId,
+      candidateName,
+      candidateEmail,
+      identityVerificationStatus: verificationStatus,
+      lastIdentityMatchScore: matchScore,
+      peopleDetectedCount: Number(peopleDetected || 1),
+      faceVisibilityStatus: verificationStatus === 'Identity Verified' ? 'visible' : 'unknown',
+      liveStatus: verificationStatus === 'Identity Verified' ? 'active' : 'reverification_required',
+      reverificationCount: isReverification ? undefined : 0,
+    });
+    if (isReverification) {
+      const ps = db.findOne('proctoring_sessions', s => s.attemptId === attemptId || s.scheduleId === scheduleId);
+      if (ps) {
+        db.updateDoc('proctoring_sessions', ps.id, {
+          reverificationCount: Number(ps.reverificationCount || 0) + 1,
+          liveStatus: verificationStatus === 'Identity Verified' ? 'active' : 'reverification_required',
+        });
+        syncDocToFirestore('proctoring_sessions', ps.id, db.findOne('proctoring_sessions', x => x.id === ps.id)).catch(() => {});
+      }
+    }
+
+    await Promise.allSettled([
+      syncDocToFirestore('identity_verifications', verificationRecord.id, verificationRecord),
+      syncDocToFirestore('identityVerifications', verificationRecord.id, verificationRecord),
+    ]);
 
     return res.json({
       success: true,
-      message: 'Identity verification recorded successfully',
+      message: isReverification ? 'Candidate reverification recorded successfully' : 'Identity verification recorded successfully',
       verification: verificationRecord,
     });
   } catch (err) {
@@ -3393,7 +3885,7 @@ export async function saveIdentityVerification(req, res) {
 
 export async function exitExamSession(req, res) {
   try {
-    await db.hydrateCollections(['examAttempts', 'examSchedules']);
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'proctoring_sessions']);
     const { attemptId, scheduleId, answers = {}, answerValues = {} } = req.body || {};
     const exitTime = new Date().toISOString();
     const nowMs = Date.now();
@@ -3424,6 +3916,12 @@ export async function exitExamSession(req, res) {
       });
     }
 
+    const ps = db.findOne('proctoring_sessions', s => (attemptId && s.attemptId === attemptId) || (scheduleId && s.scheduleId === scheduleId));
+    if (ps) {
+      db.updateDoc('proctoring_sessions', ps.id, { liveStatus: 'paused', updatedAt: exitTime });
+      syncDocToFirestore('proctoring_sessions', ps.id, db.findOne('proctoring_sessions', x => x.id === ps.id)).catch(() => {});
+    }
+
     await db.flushFirestoreWrites();
 
     return res.json({
@@ -3438,9 +3936,35 @@ export async function exitExamSession(req, res) {
 
 export async function reviewSessionAdmin(req, res) {
   try {
-    const { scheduleId, attemptId, status, notes = '' } = req.body;
+    await db.hydrateCollections(['examAttempts', 'examSchedules', 'proctoring_sessions', 'proctoring_events', 'examProctoringLogs']);
+    const { scheduleId, attemptId, eventId, status, violationStatus, notes = '' } = req.body;
     const reviewerName = req.user?.fullName || req.user?.email || 'Admin Proctor';
     const reviewedAt = new Date().toISOString();
+
+    if (eventId) {
+      const evt = db.findOne('proctoring_events', e => e.id === eventId);
+      if (evt) {
+        db.updateDoc('proctoring_events', evt.id, {
+          adminReviewStatus: status || 'resolved',
+          violationStatus: violationStatus || status || 'resolved',
+          adminReviewNotes: notes,
+          reviewedBy: reviewerName,
+          reviewedAt,
+        });
+        syncDocToFirestore('proctoring_events', evt.id, db.findOne('proctoring_events', e => e.id === evt.id)).catch(() => {});
+      }
+      const legEvt = db.findOne('examProctoringLogs', e => e.id === eventId);
+      if (legEvt) {
+        db.updateDoc('examProctoringLogs', legEvt.id, {
+          adminReviewStatus: status || 'resolved',
+          violationStatus: violationStatus || status || 'resolved',
+          reviewedBy: reviewerName,
+          reviewedAt,
+        });
+        syncDocToFirestore('examProctoringLogs', legEvt.id, db.findOne('examProctoringLogs', e => e.id === legEvt.id)).catch(() => {});
+      }
+      return res.json({ success: true, message: `Violation marked as ${status || 'resolved'}` });
+    }
 
     let attempt = db.findOne('examAttempts', a => (attemptId && (a.id === attemptId || a.attemptId === attemptId)));
     if (attempt) {
@@ -3450,6 +3974,7 @@ export async function reviewSessionAdmin(req, res) {
         reviewedBy: reviewerName,
         reviewedAt,
       });
+      syncDocToFirestore('examAttempts', attempt.id, db.findOne('examAttempts', a => a.id === attempt.id)).catch(() => {});
     }
 
     let schedule = db.findOne('examSchedules', s => (scheduleId && (s.id === scheduleId || s.scheduleId === scheduleId)));
@@ -3460,6 +3985,21 @@ export async function reviewSessionAdmin(req, res) {
         reviewedBy: reviewerName,
         reviewedAt,
       });
+      syncDocToFirestore('examSchedules', schedule.id, db.findOne('examSchedules', s => s.id === schedule.id)).catch(() => {});
+    }
+
+    const ps = db.findOne('proctoring_sessions', s =>
+      (attemptId && s.attemptId === attemptId) || (scheduleId && s.scheduleId === scheduleId)
+    );
+    if (ps) {
+      db.updateDoc('proctoring_sessions', ps.id, {
+        adminReviewStatus: status || 'approved',
+        adminReviewNotes: notes,
+        reviewedBy: reviewerName,
+        reviewedAt,
+        violationPolicyStatus: status === 'approved' || status === 'resolved' ? 'clean' : ps.violationPolicyStatus,
+      });
+      syncDocToFirestore('proctoring_sessions', ps.id, db.findOne('proctoring_sessions', x => x.id === ps.id)).catch(() => {});
     }
 
     logAudit(req, 'PROCTOR_REVIEW', 'Exam Monitoring', `Proctor review set to ${status} for schedule ${scheduleId || attemptId}`);
@@ -3475,77 +4015,242 @@ export async function reviewSessionAdmin(req, res) {
 
 export async function getExamMonitoringAdmin(req, res) {
   try {
-    await db.hydrateCollections(['examAttempts', 'examSchedules', 'identityVerifications', 'examProctoringLogs']);
-    const attempts = db.getCollection('examAttempts');
-    const schedules = db.getCollection('examSchedules');
-    const allVerifications = db.getCollection('identityVerifications') || [];
-    const allProctorLogs = db.getCollection('examProctoringLogs') || [];
+    const [
+      attempts,
+      schedules,
+      idvNew,
+      idvLegacy,
+      allProctorSessions,
+      eventsNew,
+      eventsLegacy,
+      allDisplayEvents,
+    ] = await Promise.all([
+      db.readLightCollection('examAttempts', [
+        'id', 'attemptId', 'scheduleId', 'examId', 'candidateUid', 'candidateId', 'candidateName', 'candidateEmail',
+        'certificationId', 'certificationName', 'certificationCode', 'levelName', 'startTime', 'createdAt', 'status',
+        'submitted', 'passed', 'percentage', 'score', 'proctorReviewStatus', 'proctorReviewNotes', 'reviewedBy', 'reviewedAt',
+      ]),
+      db.readLightCollection('examSchedules', [
+        'id', 'scheduleId', 'examId', 'candidateUid', 'candidateId', 'candidateName', 'candidateEmail',
+        'certificationName', 'certificationCode', 'certificationLevel', 'identityVerificationStatus',
+        'verificationMatchScore', 'proctorReviewStatus', 'proctorReviewNotes', 'reviewedBy', 'reviewedAt',
+      ]),
+      db.readLightCollection('identity_verifications', [
+        'id', 'attemptId', 'scheduleId', 'candidateUid', 'candidateId', 'verificationStatus', 'matchScore', 'verifiedAt',
+      ]),
+      db.readLightCollection('identityVerifications', [
+        'id', 'attemptId', 'scheduleId', 'candidateUid', 'candidateId', 'verificationStatus', 'matchScore', 'verifiedAt',
+      ]),
+      db.readLightCollection('proctoring_sessions'),
+      db.readLightCollection('proctoring_events', [
+        'id', 'attemptId', 'scheduleId', 'candidateId', 'violationType', 'eventType', 'details', 'severity',
+        'violationStatus', 'adminReviewStatus', 'peopleCount', 'displayCount', 'displayConfiguration', 'timestamp',
+      ]),
+      db.readLightCollection('examProctoringLogs', [
+        'id', 'attemptId', 'scheduleId', 'candidateId', 'violationType', 'eventType', 'details', 'severity',
+        'violationStatus', 'adminReviewStatus', 'peopleCount', 'displayCount', 'displayConfiguration', 'timestamp',
+      ]),
+      db.readLightCollection('display_monitoring_events', [
+        'id', 'attemptId', 'scheduleId', 'source', 'connectedDisplaysCount', 'displayConfiguration', 'hdmiOutputs', 'eventType', 'timestamp',
+      ]),
+    ]);
+    const allVerifications = [...(idvNew || []), ...(idvLegacy || [])];
+    const allProctorEvents = [...(eventsNew || []), ...(eventsLegacy || [])];
 
-    // Map each attempt/schedule with photos, alert timeline, and review state
-    const enrichedSessions = attempts.map(att => {
-      const matchedSchedule = schedules.find(s => s.id === att.scheduleId || s.scheduleId === att.scheduleId);
+    const { candidate: filterCandidate, examination: filterExam, violationType: filterViolation, date: filterDate } = req.query || {};
+
+    const dedupEventList = (list) => {
+      const seen = new Map();
+      for (const e of list) {
+        if (!e?.id) continue;
+        if (!seen.has(e.id)) seen.set(e.id, e);
+      }
+      return Array.from(seen.values()).sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    };
+
+    const enrichedSessions = (attempts || []).map(att => {
+      const matchedSchedule = (schedules || []).find(s => s.id === att.scheduleId || s.scheduleId === att.scheduleId);
+      const matchedSession = (allProctorSessions || []).find(
+        ps => (ps.attemptId && ps.attemptId === att.id) || (att.scheduleId && ps.scheduleId === att.scheduleId)
+      );
       const matchedVerification = allVerifications.find(
-        v => (v.scheduleId && (v.scheduleId === att.scheduleId || v.scheduleId === att.id)) ||
+        v => (v.attemptId && v.attemptId === att.id) ||
+             (v.scheduleId && (v.scheduleId === att.scheduleId || v.scheduleId === att.id)) ||
              (v.candidateUid && v.candidateUid === att.candidateUid) ||
              (v.candidateId && v.candidateId === att.candidateId)
       );
-      const events = allProctorLogs.filter(
-        l => l.attemptId === att.id || l.scheduleId === att.scheduleId || (att.candidateId && l.candidateId === att.candidateId)
+      const rawEvents = allProctorEvents.filter(
+        l => l.attemptId === att.id || l.scheduleId === att.scheduleId || (att.candidateId && l.candidateId === att.candidateId && l.attemptId === att.id)
       );
+      const events = dedupEventList(rawEvents);
+      const dispEvents = (allDisplayEvents || []).filter(
+        d => d.attemptId === att.id || (att.scheduleId && d.scheduleId === att.scheduleId)
+      ).sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
 
       return {
         id: att.id,
         attemptId: att.attemptId || att.id,
         scheduleId: att.scheduleId,
+        examinationId: matchedSession?.examinationId || att.examId || matchedSchedule?.examId || att.certificationCode || att.certificationId,
         candidateName: att.candidateName || matchedSchedule?.candidateName || 'Candidate',
         candidateId: att.candidateId || matchedSchedule?.candidateId || '',
         candidateEmail: att.candidateEmail || matchedSchedule?.candidateEmail || '',
         certificationName: att.certificationName || matchedSchedule?.certificationName || 'Certification Exam',
         certificationCode: att.certificationCode || matchedSchedule?.certificationCode || 'AIICQB',
+        examLevel: att.levelName || matchedSchedule?.certificationLevel || 'Professional Level',
         startTime: att.startTime || att.createdAt || new Date().toISOString(),
         status: att.status || 'in-progress',
+        liveStatus: att.status === 'completed' || att.submitted ? 'ended' : (matchedSession?.liveStatus || 'active'),
         passed: att.passed,
         percentage: att.percentage,
         score: att.score,
-        // Candidate Live Photo & ID Card from Verification
-        candidatePhoto: matchedVerification?.candidatePhoto || matchedSchedule?.candidatePhoto || null,
-        idCardPhoto: matchedVerification?.idCardPhoto || matchedSchedule?.idCardPhoto || null,
-        verificationStatus: matchedVerification?.verificationStatus || matchedSchedule?.identityVerificationStatus || 'Pending Verification',
-        verificationMatchScore: matchedVerification?.matchScore ?? matchedSchedule?.verificationMatchScore ?? null,
-        // Events
-        events: events.map(e => ({
+        hasCandidatePhoto: Boolean(matchedVerification || matchedSchedule?.identityVerified),
+        verificationStatus: matchedSession?.identityVerificationStatus || matchedVerification?.verificationStatus || matchedSchedule?.identityVerificationStatus || 'Pending Verification',
+        verificationMatchScore: matchedSession?.lastIdentityMatchScore ?? matchedVerification?.matchScore ?? matchedSchedule?.verificationMatchScore ?? null,
+        peopleDetectedCount: matchedSession?.peopleDetectedCount ?? 0,
+        faceVisibilityStatus: matchedSession?.faceVisibilityStatus || 'unknown',
+        connectedDisplaysCount: matchedSession?.connectedDisplaysCount ?? 1,
+        displayConfiguration: matchedSession?.displayConfiguration || 'single',
+        osAgentConnected: Boolean(matchedSession?.osAgentConnected),
+        osAgentPlatform: matchedSession?.osAgentPlatform || null,
+        hdmiOutputs: matchedSession?.hdmiOutputs || [],
+        screenShareActive: Boolean(matchedSession?.screenShareActive),
+        fullscreenActive: Boolean(matchedSession?.fullscreenActive),
+        aiModelStatus: matchedSession?.aiModelStatus || 'not_reported',
+        violationPolicyStatus: matchedSession?.violationPolicyStatus || (events.length > 0 ? 'warned' : 'clean'),
+        events: events.slice(0, 30).map(e => ({
           id: e.id,
-          eventType: e.eventType,
+          violationType: normalizeViolationType(e.violationType || e.eventType),
+          eventType: normalizeViolationType(e.violationType || e.eventType),
           details: e.details,
-          snapshot: e.snapshot,
+          severity: e.severity || 'medium',
+          violationStatus: e.violationStatus || 'open',
+          adminReviewStatus: e.adminReviewStatus || 'pending',
+          peopleCount: e.peopleCount ?? null,
+          displayCount: e.displayCount ?? null,
+          displayConfiguration: e.displayConfiguration || null,
           timestamp: e.timestamp,
         })),
+        displayEvents: dispEvents.slice(0, 15),
         totalAlerts: events.length,
-        proctorReviewStatus: att.proctorReviewStatus || matchedSchedule?.proctorReviewStatus || 'pending',
-        proctorReviewNotes: att.proctorReviewNotes || matchedSchedule?.proctorReviewNotes || '',
-        reviewedBy: att.reviewedBy || matchedSchedule?.reviewedBy || null,
-        reviewedAt: att.reviewedAt || matchedSchedule?.reviewedAt || null,
+        proctorReviewStatus: matchedSession?.adminReviewStatus || att.proctorReviewStatus || matchedSchedule?.proctorReviewStatus || 'pending',
+        proctorReviewNotes: matchedSession?.adminReviewNotes || att.proctorReviewNotes || matchedSchedule?.proctorReviewNotes || '',
+        reviewedBy: matchedSession?.reviewedBy || att.reviewedBy || matchedSchedule?.reviewedBy || null,
+        reviewedAt: matchedSession?.reviewedAt || att.reviewedAt || matchedSchedule?.reviewedAt || null,
       };
+    });
+
+    const filtered = enrichedSessions.filter(s => {
+      if (filterCandidate) {
+        const q = String(filterCandidate).toLowerCase();
+        if (!`${s.candidateName} ${s.candidateId} ${s.candidateEmail}`.toLowerCase().includes(q)) return false;
+      }
+      if (filterExam) {
+        const eq = String(filterExam).toLowerCase();
+        if (!`${s.certificationName} ${s.certificationCode} ${s.examinationId}`.toLowerCase().includes(eq)) return false;
+      }
+      if (filterViolation) {
+        const vq = String(filterViolation).toLowerCase();
+        if (!s.events.some(e => String(e.violationType).toLowerCase() === vq)) return false;
+      }
+      if (filterDate) {
+        const dStr = String(filterDate).slice(0, 10);
+        const startMatches = String(s.startTime || '').slice(0, 10) === dStr;
+        const evtMatches = s.events.some(e => String(e.timestamp || '').slice(0, 10) === dStr);
+        if (!startMatches && !evtMatches) return false;
+      }
+      return true;
     });
 
     return res.json({
       success: true,
-      count: enrichedSessions.length,
-      sessions: enrichedSessions,
-      attempts,
-      schedules,
+      count: filtered.length,
+      sessions: filtered,
+      violationCategories: Array.from(CANONICAL_VIOLATION_TYPES),
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch monitoring sessions' });
   }
 }
 
+export async function getExamMonitoringSessionDetailsAdmin(req, res) {
+  try {
+    const attemptId = String(req.params?.attemptId || '').trim();
+    if (!attemptId) {
+      return res.status(400).json({ success: false, message: 'Attempt ID required' });
+    }
+    const fsDb = getFirestore();
+    await db.hydrateCollections(['examAttempts', 'examSchedules']);
+    const att = db.findOne('examAttempts', a => a.id === attemptId || a.attemptId === attemptId);
+    const sched = att?.scheduleId ? db.findOne('examSchedules', s => s.id === att.scheduleId || s.scheduleId === att.scheduleId) : null;
+
+    let verifications = [];
+    let events = [];
+    if (fsDb) {
+      const [idv1, idv2, ev1, ev2] = await Promise.all([
+        fsDb.collection('identity_verifications').where('attemptId', '==', attemptId).get().catch(() => null),
+        sched?.id ? fsDb.collection('identityVerifications').where('scheduleId', '==', sched.id).get().catch(() => null) : Promise.resolve(null),
+        fsDb.collection('proctoring_events').where('attemptId', '==', attemptId).get().catch(() => null),
+        fsDb.collection('examProctoringLogs').where('attemptId', '==', attemptId).get().catch(() => null),
+      ]);
+      if (idv1 && !idv1.empty) verifications.push(...idv1.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (idv2 && !idv2.empty) verifications.push(...idv2.docs.map(d => ({ id: d.id, ...d.data() })));
+      const seenEvt = new Map();
+      [ev1, ev2].forEach(snap => {
+        if (snap && !snap.empty) {
+          snap.docs.forEach(d => {
+            if (!seenEvt.has(d.id)) seenEvt.set(d.id, { id: d.id, ...d.data() });
+          });
+        }
+      });
+      events = Array.from(seenEvt.values()).sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    } else {
+      await db.hydrateCollections(['identity_verifications', 'identityVerifications', 'proctoring_events', 'examProctoringLogs']);
+      verifications = [
+        ...db.find('identity_verifications', v => v.attemptId === attemptId || (sched && v.scheduleId === sched.id)),
+        ...db.find('identityVerifications', v => v.attemptId === attemptId || (sched && v.scheduleId === sched.id)),
+      ];
+      events = [
+        ...db.find('proctoring_events', e => e.attemptId === attemptId),
+        ...db.find('examProctoringLogs', e => e.attemptId === attemptId),
+      ];
+    }
+
+    const bestVerif = verifications[0] || {};
+    return res.json({
+      success: true,
+      attemptId,
+      candidatePhoto: bestVerif.candidatePhoto || sched?.candidatePhoto || null,
+      idCardPhoto: bestVerif.idCardPhoto || sched?.idCardPhoto || null,
+      verificationStatus: bestVerif.verificationStatus || sched?.identityVerificationStatus || 'Pending Verification',
+      verificationMatchScore: bestVerif.matchScore ?? sched?.verificationMatchScore ?? null,
+      events: events.map(e => ({
+        id: e.id,
+        violationType: normalizeViolationType(e.violationType || e.eventType),
+        eventType: normalizeViolationType(e.violationType || e.eventType),
+        details: e.details,
+        severity: e.severity || 'medium',
+        violationStatus: e.violationStatus || 'open',
+        adminReviewStatus: e.adminReviewStatus || 'pending',
+        snapshot: e.evidenceRef || e.snapshot || null,
+        timestamp: e.timestamp,
+      })),
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to load monitoring session evidence' });
+  }
+}
+
 export async function getResultsAdmin(req, res) {
   try {
-    await db.hydrateCollections(['results', 'certificates', 'examAttempts']);
-    const rawResults = db.getCollection('results');
-    const certificates = db.getCollection('certificates');
-    const allAttempts = db.getCollection('examAttempts');
+    const [_, lightAttempts] = await Promise.all([
+      db.hydrateCollections(['results', 'certificates']),
+      db.readLightCollection('examAttempts', [
+        'id', 'attemptId', 'candidateUid', 'candidateId', 'certificationId', 'certificationCode', 'status', 'passed', 'percentage',
+      ]),
+    ]);
+    const rawResults = db.getCollection('results') || [];
+    const certificates = db.getCollection('certificates') || [];
 
     const enrichedResults = rawResults.map(r => {
       const candidateCert = certificates.find(
@@ -3555,7 +4260,7 @@ export async function getResultsAdmin(req, res) {
           (c.certificationId === r.certificationId || c.certificationCode === r.certificationCode)
       );
 
-      const candidateAttempts = allAttempts.filter(
+      const candidateAttempts = (lightAttempts || []).filter(
         a =>
           ((a.candidateUid && a.candidateUid === r.candidateUid) ||
             (a.candidateId && a.candidateId === r.candidateId)) &&
@@ -3564,8 +4269,9 @@ export async function getResultsAdmin(req, res) {
 
       const resThreshold = Number(r.passingThreshold || DEFAULT_PASSING_PERCENTAGE);
       const isPassedResult = typeof r.passed === 'boolean' ? r.passed : Number(r.percentage ?? 0) >= resThreshold;
+      const { unansweredQuestionIds, ...restResult } = r;
       return {
-        ...r,
+        ...restResult,
         passingThreshold: resThreshold,
         passed: isPassedResult,
         certificateNo: candidateCert ? candidateCert.certificateNo : null,
@@ -3585,7 +4291,6 @@ export async function getResultsAdmin(req, res) {
       passedCount,
       failedCount,
       results: enrichedResults,
-      attempts: allAttempts,
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch results' });
@@ -3697,7 +4402,7 @@ export async function createExamLevel(req, res) {
       totalQuestions: Number(totalQuestions) || 60,
       totalMarks: Number(totalMarks) || 120,
       passingPercentage: Number(passingPercentage) || DEFAULT_PASSING_PERCENTAGE,
-      allowedAttempts: Number(allowedAttempts) || 1,
+      allowedAttempts: Math.max(3, Number(allowedAttempts) || 3),
       easyPercentage: easyPct,
       intermediatePercentage: interPct,
       hardPercentage: hardPct,
@@ -3771,7 +4476,7 @@ export async function updateExamLevel(req, res) {
     if (updates.totalQuestions !== undefined) updates.totalQuestions = Number(updates.totalQuestions);
     if (updates.totalMarks !== undefined) updates.totalMarks = Number(updates.totalMarks);
     if (updates.passingPercentage !== undefined) updates.passingPercentage = Number(updates.passingPercentage);
-    if (updates.allowedAttempts !== undefined) updates.allowedAttempts = Number(updates.allowedAttempts);
+    if (updates.allowedAttempts !== undefined) updates.allowedAttempts = Math.max(3, Number(updates.allowedAttempts) || 3);
     if (updates.easyPercentage !== undefined) updates.easyPercentage = Number(updates.easyPercentage);
     if (updates.intermediatePercentage !== undefined) updates.intermediatePercentage = Number(updates.intermediatePercentage);
     if (updates.hardPercentage !== undefined) updates.hardPercentage = Number(updates.hardPercentage);

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   BookOpen,
   Plus,
@@ -26,8 +27,9 @@ interface LMSCourse {
 }
 
 export const AdminLMS: React.FC = () => {
-  const [courses, setCourses] = useState<LMSCourse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCourses = getAdminCache<LMSCourse[]>('admin_lms_courses') || [];
+  const [courses, setCourses] = useState<LMSCourse[]>(() => initialCourses);
+  const [loading, setLoading] = useState(() => initialCourses.length === 0);
   const [domainFilter, setDomainFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,30 +53,34 @@ export const AdminLMS: React.FC = () => {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const fetchCourses = async () => {
+  const fetchCourses = async (silent = false) => {
+    const existingCached = getAdminCache<LMSCourse[]>('admin_lms_courses');
     try {
-      setLoading(true);
+      if (!silent && courses.length === 0 && !existingCached) setLoading(true);
       const res = await api.getAdminLMS();
       if (res && res.success && Array.isArray(res.courses)) {
         setCourses(res.courses);
-      } else {
+        setAdminCache('admin_lms_courses', res.courses);
+      } else if (!existingCached && courses.length === 0) {
         setCourses([]);
       }
     } catch (err: any) {
       console.error('Failed to load LMS courses:', err);
-      setCourses([]);
-      showToast(err.message || 'Failed to load LMS content', 'error');
+      if (!existingCached && courses.length === 0) {
+        setCourses([]);
+        showToast(err.message || 'Failed to load LMS content', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchCourses();
+    fetchCourses(initialCourses.length > 0);
   }, []);
 
   useFirestoreRealtimeSync(['learningMaterials'], () => {
-    fetchCourses();
+    fetchCourses(true);
   });
 
   const openAddModal = () => {

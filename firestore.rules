@@ -109,6 +109,26 @@ service cloud.firestore {
       allow read: if ownsRecord();
       allow write: if false;
     }
+    match /examinations/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+    match /proctoring_sessions/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /proctoring_events/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /identity_verifications/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
+    match /display_monitoring_events/{docId} {
+      allow read: if ownsRecord();
+      allow write: if false;
+    }
 
     // Deny all client read/write to questions, counters, webhook events, audit logs, and system settings
     match /{document=**} {

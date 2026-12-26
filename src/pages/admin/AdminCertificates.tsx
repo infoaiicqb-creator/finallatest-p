@@ -4,6 +4,7 @@ import { Certificate } from '../../types';
 import { CertificateModal } from '../../components/CertificateModal';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   FileCheck2,
   Plus,
@@ -35,9 +36,11 @@ interface CertificationOption {
 }
 
 export const AdminCertificates: React.FC = () => {
-  const [certOptions, setCertOptions] = useState<CertificationOption[]>([]);
-  const [certificates, setCertificates] = useState<Certificate[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCertOpts = getAdminCache<CertificationOption[]>('admin_certificates_cert_opts') || [];
+  const initialCertificates = getAdminCache<Certificate[]>('admin_certificates_list') || [];
+  const [certOptions, setCertOptions] = useState<CertificationOption[]>(() => initialCertOpts);
+  const [certificates, setCertificates] = useState<Certificate[]>(() => initialCertificates);
+  const [loading, setLoading] = useState(() => initialCertificates.length === 0);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All Status' | 'Issued' | 'Revoked'>('All Status');
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
@@ -71,7 +74,10 @@ export const AdminCertificates: React.FC = () => {
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
-    loadCertificates();
+    loadCertificates(initialCertificates.length > 0);
+    if (initialCertOpts.length > 0) {
+      setSelectedCertProgram((prev) => prev || initialCertOpts[0].id);
+    }
     api.getCertifications().then((res) => {
       if (res && res.success && Array.isArray(res.certifications)) {
         const opts: CertificationOption[] = res.certifications.map((c: any) => ({
@@ -82,6 +88,7 @@ export const AdminCertificates: React.FC = () => {
           domainCode: c.domainCode || 'CERT',
         }));
         setCertOptions(opts);
+        setAdminCache('admin_certificates_cert_opts', opts);
         if (opts.length > 0) {
           setSelectedCertProgram((prev) => prev || opts[0].id);
         }
@@ -95,21 +102,26 @@ export const AdminCertificates: React.FC = () => {
   };
 
   useFirestoreRealtimeSync(['certificates', 'certificateVerification'], () => {
-    loadCertificates();
+    loadCertificates(true);
   });
 
-  const loadCertificates = async () => {
+  const loadCertificates = async (silent: any = false) => {
+    const isSilent = silent === true;
+    const existingCached = getAdminCache<Certificate[]>('admin_certificates_list');
     try {
-      if (certificates.length === 0) setLoading(true);
+      if (!isSilent && certificates.length === 0 && !existingCached) setLoading(true);
       const res = await api.getAdminCertificates();
       if (res.success && Array.isArray(res.certificates)) {
         setCertificates(res.certificates);
-      } else {
+        setAdminCache('admin_certificates_list', res.certificates);
+      } else if (!existingCached && certificates.length === 0) {
         setCertificates([]);
       }
     } catch (err: any) {
       console.error('Failed to load certificates:', err);
-      showToast('error', err.message || 'Failed to load real certificates.');
+      if (!isSilent && certificates.length === 0) {
+        showToast('error', err.message || 'Failed to load real certificates.');
+      }
     } finally {
       setLoading(false);
     }

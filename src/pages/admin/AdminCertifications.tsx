@@ -3,6 +3,7 @@ import { api } from '../../services/api';
 import { Certification, CertificationDomain, CertificationLevel } from '../../types';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import { formatUsd, getUsdPrice } from '../../utils/currency';
 import {
   Award,
@@ -38,16 +39,21 @@ export interface CertificationLevelRow {
 
 export const AdminCertifications: React.FC = () => {
   // Main Data States
-  const [certifications, setCertifications] = useState<Certification[]>([]);
+  const initialCertsCache = getAdminCache<{ certifications: Certification[]; stats: any }>('admin_certifications:All:All:All::createdAt:desc');
+  const initialDomainsCache = getAdminCache<CertificationDomain[]>('admin_cert_domains') || [];
+  const initialLevelsCache = getAdminCache<CertificationLevel[]>('admin_cert_levels') || [];
+  const [certifications, setCertifications] = useState<Certification[]>(() => initialCertsCache?.certifications || []);
 
-  const [domains, setDomains] = useState<CertificationDomain[]>([]);
-  const [levels, setLevels] = useState<CertificationLevel[]>([]);
-  const [stats, setStats] = useState({
-    total: 0,
-    active: 0,
-    inactive: 0,
-    usdExchangeRate: 85,
-  });
+  const [domains, setDomains] = useState<CertificationDomain[]>(() => initialDomainsCache);
+  const [levels, setLevels] = useState<CertificationLevel[]>(() => initialLevelsCache);
+  const [stats, setStats] = useState(() =>
+    initialCertsCache?.stats || {
+      total: 0,
+      active: 0,
+      inactive: 0,
+      usdExchangeRate: 85,
+    }
+  );
 
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -131,7 +137,6 @@ export const AdminCertifications: React.FC = () => {
   useEffect(() => {
     loadDomains();
     loadLevels();
-    loadCertifications();
 
     const handleGlobalSync = (e: any) => {
       if (e.detail) {
@@ -148,18 +153,27 @@ export const AdminCertifications: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-    loadCertifications();
+    const cacheKey = `admin_certifications:${selectedDomain}:${selectedLevel}:${selectedStatus}:${searchTerm}:${sortBy}:${sortOrder}`;
+    const cached = getAdminCache<{ certifications: Certification[]; stats: any }>(cacheKey);
+    if (cached) {
+      setCertifications(cached.certifications);
+      if (cached.stats) setStats(cached.stats);
+      setLoading(false);
+    }
+    loadCertifications(Boolean(cached));
   }, [searchTerm, selectedDomain, selectedLevel, selectedStatus, sortBy, sortOrder]);
 
   useFirestoreRealtimeSync(['certifications', 'examLevels', 'certification_domains', 'certification_levels'], () => {
-    loadCertifications();
+    loadCertifications(true);
     loadDomains();
   }, [searchTerm, selectedDomain, selectedLevel, selectedStatus, sortBy, sortOrder]);
 
   // Load Certifications from Database
-  const loadCertifications = async () => {
+  const loadCertifications = async (silent = false) => {
+    const cacheKey = `admin_certifications:${selectedDomain}:${selectedLevel}:${selectedStatus}:${searchTerm}:${sortBy}:${sortOrder}`;
+    const existingCached = getAdminCache<{ certifications: Certification[]; stats: any }>(cacheKey);
     try {
-      if (certifications.length === 0) setLoading(true);
+      if (!silent && certifications.length === 0 && !existingCached) setLoading(true);
       const params: any = {
         search: searchTerm,
         sortBy,
@@ -174,23 +188,29 @@ export const AdminCertifications: React.FC = () => {
       const res = await api.getCertifications(params);
       if (res.success && res.certifications) {
         setCertifications(res.certifications);
+        const nextStats = res.stats
+          ? {
+              total: res.stats.total || res.certifications.length,
+              active: res.stats.active || res.certifications.filter((c: any) => c.status === 'Active').length,
+              inactive: res.stats.inactive || res.certifications.filter((c: any) => c.status === 'Inactive').length,
+              usdExchangeRate: res.stats.usdExchangeRate || 85,
+            }
+          : stats;
         if (res.stats) {
-          setStats({
-            total: res.stats.total || res.certifications.length,
-            active: res.stats.active || res.certifications.filter((c: any) => c.status === 'Active').length,
-            inactive: res.stats.inactive || res.certifications.filter((c: any) => c.status === 'Inactive').length,
-            usdExchangeRate: res.stats.usdExchangeRate || 85,
-          });
+          setStats(nextStats);
           if (res.stats.usdExchangeRate) {
             setExchangeRate(res.stats.usdExchangeRate);
           }
         }
-      } else if (!res.success) {
+        setAdminCache(cacheKey, { certifications: res.certifications, stats: nextStats });
+      } else if (!res.success && certifications.length === 0) {
         showFeedback(res.message || 'Failed to load certifications', 'error');
       }
     } catch (err: any) {
       console.error('Failed to load certifications:', err);
-      showFeedback(err.message || 'Failed to load certifications from Firebase', 'error');
+      if (certifications.length === 0) {
+        showFeedback(err.message || 'Failed to load certifications from Firebase', 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -202,6 +222,7 @@ export const AdminCertifications: React.FC = () => {
       const res = await api.getCertificationDomains();
       if (res.success && res.domains) {
         setDomains(res.domains);
+        setAdminCache('admin_cert_domains', res.domains);
         if (!domain && res.domains.length > 0) {
           setDomain(res.domains[0].name);
           setDomainId(res.domains[0].id);
@@ -218,6 +239,7 @@ export const AdminCertifications: React.FC = () => {
       const res = await api.getCertificationLevels();
       if (res.success && res.levels) {
         setLevels(res.levels);
+        setAdminCache('admin_cert_levels', res.levels);
       }
     } catch (err) {
       console.error('Failed to load levels:', err);

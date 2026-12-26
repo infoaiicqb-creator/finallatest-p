@@ -92,7 +92,7 @@ export function buildNormalizedCertification(cert, allExamLevels = [], exchangeR
           totalMarks,
           passingPercentage,
           passingThreshold: passingPercentage,
-          allowedAttempts: Number(ml.allowedAttempts) || 1,
+          allowedAttempts: Math.max(3, Number(ml.allowedAttempts) || 3),
           easyPercentage: ml.easyPercentage ?? 30,
           intermediatePercentage: ml.intermediatePercentage ?? 50,
           hardPercentage: ml.hardPercentage ?? 20,
@@ -130,6 +130,7 @@ export function buildNormalizedCertification(cert, allExamLevels = [], exchangeR
           totalQuestions,
           passingPercentage,
           passingThreshold: passingPercentage,
+          allowedAttempts: Math.max(3, Number(el.allowedAttempts) || 3),
           levelStatus: el.levelStatus || 'Active',
           updatedAt: el.updatedAt || cert.updatedAt || null,
         };

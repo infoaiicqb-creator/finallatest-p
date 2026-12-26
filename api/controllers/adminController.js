@@ -84,22 +84,38 @@ function buildActiveCandidatesRoster(rawCandidates = [], rawUsers = []) {
 
 export async function getDashboardStats(req, res) {
   try {
-    await db.hydrateCollections([
-      'candidates',
-      'users',
-      'certifications',
-      'exams',
-      'examAttempts',
-      'examSchedules',
-      'results',
-      'certificates',
-      'payments',
-      'auditLogs',
-      'enrollments',
-      'examEnrollments',
-      'examRegistrations',
-      'certificateVerification',
-    ], { strict: true });
+    const [
+      _,
+      examAttempts,
+      examSchedules,
+      auditLogs,
+    ] = await Promise.all([
+      db.hydrateCollections([
+        'candidates',
+        'users',
+        'certifications',
+        'exams',
+        'results',
+        'certificates',
+        'payments',
+        'enrollments',
+        'examEnrollments',
+        'examRegistrations',
+        'certificateVerification',
+      ], { strict: true }),
+      db.readLightCollection('examAttempts', [
+        'id', 'attemptId', 'scheduleId', 'candidateUid', 'candidateId', 'candidateEmail',
+        'certificationId', 'certificationCode', 'certificationLevel', 'levelName', 'examLevel',
+        'status', 'submitted', 'passed', 'percentage', 'passingPercentage', 'attemptCycle', 'startTime', 'submitTime', 'createdAt',
+      ]),
+      db.readLightCollection('examSchedules', [
+        'id', 'scheduleId', 'candidateUid', 'candidateId', 'candidateEmail',
+        'certificationId', 'certificationCode', 'certificationName', 'certificationLevel', 'level', 'examLevel',
+        'status', 'examStatus', 'enrollmentStatus', 'paymentStatus', 'passed', 'reEnrollRequired',
+        'attemptCycle', 'attemptsRemaining', 'createdAt', 'scheduledDate',
+      ]),
+      db.readLightCollection('auditLogs', ['id', 'action', 'module', 'details', 'actorName', 'actorEmail', 'createdAt', 'timestamp'], { limitCount: 30 }),
+    ]);
     const { dateFilter = 'all', startDate, endDate } = req.query;
 
     const rawCandidates = db.getCollection('candidates') || [];
@@ -108,8 +124,6 @@ export async function getDashboardStats(req, res) {
     const users = rawUsers.filter(u => !isRecordTombstoned(u));
     const certifications = db.getCollection('certifications') || [];
     const exams = db.getCollection('exams') || [];
-    const examAttempts = db.getCollection('examAttempts') || [];
-    const examSchedules = db.getCollection('examSchedules') || [];
     const examEnrollments = db.getCollection('examEnrollments') || [];
     const examRegistrations = db.getCollection('examRegistrations') || [];
     const results = db.getCollection('results') || [];
@@ -117,7 +131,6 @@ export async function getDashboardStats(req, res) {
     const payments = db.getCollection('payments') || [];
     const trainingPartners = db.getCollection('trainingPartners') || [];
     const memberships = db.getCollection('memberships') || [];
-    const auditLogs = db.getCollection('auditLogs') || [];
     const enrollments = db.getCollection('enrollments') || [];
     const verifications = db.getCollection('certificateVerification') || [];
 
@@ -494,24 +507,30 @@ export async function getCandidates(req, res) {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
-    await db.hydrateCollections([
-      'candidates',
-      'users',
-      'enrollments',
-      'examEnrollments',
-      'examAttempts',
-      'examSchedules',
-      'results',
-      'payments',
-      'certificates',
-    ], { strict: true });
+    const [_, examAttempts, examSchedules] = await Promise.all([
+      db.hydrateCollections([
+        'candidates',
+        'users',
+        'enrollments',
+        'examEnrollments',
+        'results',
+        'payments',
+        'certificates',
+      ], { strict: true }),
+      db.readLightCollection('examAttempts', [
+        'id', 'attemptId', 'candidateUid', 'candidateId', 'candidateEmail',
+        'certificationId', 'certificationCode', 'status', 'submitted', 'passed', 'percentage', 'passingPercentage', 'attemptCycle',
+      ]),
+      db.readLightCollection('examSchedules', [
+        'id', 'scheduleId', 'candidateUid', 'candidateId', 'candidateEmail',
+        'certificationId', 'certificationCode', 'status', 'examStatus', 'enrollmentStatus', 'reEnrollRequired', 'attemptsRemaining', 'reEnrollmentCount',
+      ]),
+    ]);
     const { search, status, domain, reEnrollFilter } = req.query;
     const rawUsers = db.getCollection('users') || [];
     const users = rawUsers.filter(u => !isRecordTombstoned(u));
     const enrollments = db.getCollection('enrollments') || [];
     const examEnrollments = db.getCollection('examEnrollments') || [];
-    const examAttempts = db.getCollection('examAttempts') || [];
-    const examSchedules = db.getCollection('examSchedules') || [];
     const results = db.getCollection('results') || [];
     const payments = db.getCollection('payments') || [];
     const certificates = db.getCollection('certificates') || [];

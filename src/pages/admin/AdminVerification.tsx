@@ -4,6 +4,7 @@ import { Certificate } from '../../types';
 import { CertificateModal } from '../../components/CertificateModal';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   ShieldCheck,
   Search,
@@ -51,10 +52,11 @@ interface VerificationLog {
 
 export const AdminVerification: React.FC = () => {
   // Top Stats
-  const [stats, setStats] = useState<any>(null);
-  const [certificates, setCertificates] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<VerificationLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialVerifCache = getAdminCache<{ stats: any; certificates: any[]; auditLogs?: VerificationLog[] }>('admin_verification_data');
+  const [stats, setStats] = useState<any>(() => initialVerifCache?.stats || null);
+  const [certificates, setCertificates] = useState<any[]>(() => initialVerifCache?.certificates || []);
+  const [auditLogs, setAuditLogs] = useState<VerificationLog[]>(() => initialVerifCache?.auditLogs || []);
+  const [loading, setLoading] = useState(() => !initialVerifCache);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Quick lookup state
@@ -113,6 +115,9 @@ export const AdminVerification: React.FC = () => {
         api.getAdminCertificates().catch(() => null),
       ]);
 
+      const nextStats = statsRes && statsRes.stats ? statsRes.stats : stats;
+      const nextCerts = certsRes && certsRes.certificates ? certsRes.certificates : certificates;
+
       if (statsRes && statsRes.stats) {
         setStats(statsRes.stats);
       }
@@ -137,6 +142,17 @@ export const AdminVerification: React.FC = () => {
           reason: item.reason || '',
         }));
         setAuditLogs(mapped);
+        setAdminCache('admin_verification_data', {
+          stats: nextStats,
+          certificates: nextCerts,
+          auditLogs: mapped,
+        });
+      } else if (nextStats || nextCerts.length > 0) {
+        setAdminCache('admin_verification_data', {
+          stats: nextStats,
+          certificates: nextCerts,
+          auditLogs,
+        });
       }
     } catch (err) {
       console.error('Failed to load verification data:', err);

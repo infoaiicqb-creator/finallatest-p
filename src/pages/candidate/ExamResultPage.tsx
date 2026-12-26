@@ -20,11 +20,14 @@ import {
   Loader2,
   Globe,
   ShieldAlert,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { ExamPostFlowShell } from '../../components/ExamPostFlowShell';
 import { CertificateModal } from '../../components/CertificateModal';
+import { RazorpayModal } from '../../components/RazorpayModal';
+import { normalizeLevelKey } from '../../utils/examLevels';
 
 export interface FormattedExamResult {
   attemptId: string;
@@ -90,6 +93,8 @@ export const ExamResultPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(!navState?.unlockedResult);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedCert, setSelectedCert] = useState<any | null>(null);
+  const [reEnrollModalData, setReEnrollModalData] = useState<any | null>(null);
+  const [reEnrollLoading, setReEnrollLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -208,6 +213,40 @@ export const ExamResultPage: React.FC = () => {
       });
     } else {
       navigate('/portal/certificates');
+    }
+  };
+
+  const handleOpenReEnrollPayment = async () => {
+    if (!result || reEnrollLoading) return;
+    try {
+      setReEnrollLoading(true);
+      const certId = result.certificationId || '';
+      const certCode = result.certificationCode || '';
+      const lvl = result.certificationLevel || 'Professional Level';
+      let certInfo: any = null;
+      if (certId) {
+        const res = await api.getCertificationById(certId).catch(() => null);
+        certInfo = res?.certification || res;
+      }
+      if (!certInfo) {
+        const listRes = await api.getCertifications().catch(() => null);
+        const all = Array.isArray(listRes?.certifications) ? listRes.certifications : [];
+        certInfo = all.find((c: any) => c.id === certId || c.code === certCode) || all[0];
+      }
+      const matchedLevelCfg = Array.isArray(certInfo?.examLevels)
+        ? certInfo.examLevels.find((l: any) => normalizeLevelKey(l.levelName) === normalizeLevelKey(lvl))
+        : null;
+      setReEnrollModalData({
+        certificationId: certInfo?.id || certId,
+        certificationName: result.certificationName || result.examName || certInfo?.name || 'AIICQB Certification',
+        certificationCode: certCode || certInfo?.code || '',
+        certificationLevel: lvl,
+        amount: Number(matchedLevelCfg?.examFee ?? certInfo?.examFee ?? certInfo?.examFeeINR ?? 1),
+        amountUSD: Number(matchedLevelCfg?.examFeeUSD ?? certInfo?.examFeeUSD ?? 1),
+        examDuration: Number(matchedLevelCfg?.examDuration || certInfo?.duration || 90),
+      });
+    } finally {
+      setReEnrollLoading(false);
     }
   };
 
@@ -388,13 +427,23 @@ export const ExamResultPage: React.FC = () => {
                       <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-amber-900">
                         <ShieldAlert className="w-4 h-4 text-amber-600 flex-shrink-0" />
                         <span>
-                          Remaining Retake Attempts: {Number(result.attemptsRemaining ?? 0)}
+                          Remaining Retake Attempts: {Number(result.attemptsRemaining ?? 0)} of {Number(result.totalAttemptsAllowed ?? 3)}
                         </span>
                       </div>
                       <p className="text-[11px] sm:text-xs text-slate-700 font-medium leading-relaxed">
-                        Certificates are not issued for failed examinations. Complete the re-enrollment payment in{' '}
-                        <strong>My Exams</strong> to unlock your next attempt for{' '}
-                        <strong>{result.certificationName || result.examName}</strong> ({result.certificationLevelLabel || result.certificationLevel}).
+                        {Number(result.attemptsRemaining ?? 0) > 0 ? (
+                          <>
+                            Certificates are not issued for failed examinations. No additional payment is required — you have{' '}
+                            <strong>{Number(result.attemptsRemaining)} retake attempt{Number(result.attemptsRemaining) > 1 ? 's' : ''}</strong> remaining for{' '}
+                            <strong>{result.certificationName || result.examName}</strong> ({result.certificationLevelLabel || result.certificationLevel}).
+                          </>
+                        ) : (
+                          <>
+                            Certificates are not issued for failed examinations. You have used all {Number(result.totalAttemptsAllowed ?? 3)} attempts for this enrollment. Complete the re-enrollment payment in{' '}
+                            <strong>My Exams</strong> to unlock a fresh 3-attempt cycle for{' '}
+                            <strong>{result.certificationName || result.examName}</strong> ({result.certificationLevelLabel || result.certificationLevel}).
+                          </>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -420,13 +469,27 @@ export const ExamResultPage: React.FC = () => {
                       <Trophy className="w-4 h-4 flex-shrink-0" />
                       <span>View Certificate</span>
                     </button>
-                  ) : (
+                  ) : Number(result.attemptsRemaining ?? 0) > 0 ? (
                     <button
                       type="button"
                       onClick={() => navigate('/portal/exams')}
                       className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF8C1A] to-[#F47716] hover:from-[#F47716] hover:to-[#E0640A] text-white text-xs sm:text-sm font-extrabold shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
                     >
-                      <CreditCard className="w-4 h-4 flex-shrink-0" />
+                      <RefreshCw className="w-4 h-4 flex-shrink-0" />
+                      <span>Retake Exam ({Number(result.attemptsRemaining)} Left)</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={reEnrollLoading}
+                      onClick={handleOpenReEnrollPayment}
+                      className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF8C1A] to-[#F47716] hover:from-[#F47716] hover:to-[#E0640A] disabled:opacity-65 text-white text-xs sm:text-sm font-extrabold shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    >
+                      {reEnrollLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
+                      ) : (
+                        <CreditCard className="w-4 h-4 flex-shrink-0" />
+                      )}
                       <span>Re-Enroll / Retake Exam</span>
                     </button>
                   )}
@@ -448,6 +511,25 @@ export const ExamResultPage: React.FC = () => {
 
       {selectedCert && (
         <CertificateModal certificate={selectedCert} onClose={() => setSelectedCert(null)} />
+      )}
+
+      {reEnrollModalData && (
+        <RazorpayModal
+          certificationId={reEnrollModalData.certificationId}
+          certificationName={reEnrollModalData.certificationName}
+          certificationCode={reEnrollModalData.certificationCode}
+          certificationLevel={reEnrollModalData.certificationLevel}
+          amount={reEnrollModalData.amount}
+          amountUSD={reEnrollModalData.amountUSD}
+          examDuration={reEnrollModalData.examDuration}
+          onSuccess={() => {
+            // Wait for user to review receipt or click "Start Examination Now"
+          }}
+          onClose={() => {
+            setReEnrollModalData(null);
+            navigate('/portal/exams');
+          }}
+        />
       )}
     </ExamPostFlowShell>
   );

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   Megaphone,
   Plus,
@@ -18,7 +19,8 @@ import {
 } from 'lucide-react';
 
 export const AdminAnnouncements: React.FC = () => {
-  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const initialAnnouncements = getAdminCache<any[]>('admin_announcements_list') || [];
+  const [announcements, setAnnouncements] = useState<any[]>(() => initialAnnouncements);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [audienceFilter, setAudienceFilter] = useState('All');
@@ -46,23 +48,28 @@ export const AdminAnnouncements: React.FC = () => {
   };
 
   useEffect(() => {
-    loadAnnouncements();
+    loadAnnouncements(initialAnnouncements.length > 0);
   }, []);
 
   useFirestoreRealtimeSync(['announcements'], () => {
-    loadAnnouncements();
+    loadAnnouncements(true);
   });
 
-  const loadAnnouncements = async () => {
+  const loadAnnouncements = async (silent: any = false) => {
+    const isSilent = silent === true;
+    const existingCached = getAdminCache<any[]>('admin_announcements_list');
     try {
-      setLoading(true);
+      if (!isSilent && announcements.length === 0 && !existingCached) setLoading(true);
       const res = await api.getAdminAnnouncements();
       if (res && res.success && Array.isArray(res.announcements)) {
         setAnnouncements(res.announcements);
+        setAdminCache('admin_announcements_list', res.announcements);
       }
     } catch (err: any) {
       console.error('Failed to load announcements:', err);
-      showToast(err.message || 'Failed to load announcements from Firebase', 'error');
+      if (!isSilent && announcements.length === 0) {
+        showToast(err.message || 'Failed to load announcements from Firebase', 'error');
+      }
     } finally {
       setLoading(false);
     }

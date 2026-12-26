@@ -3,6 +3,7 @@ import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { downloadQuestionsPdf } from '../../utils/generateQuestionsPdf';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   CalendarCheck,
   Plus,
@@ -37,6 +38,7 @@ import {
   Settings,
   BookOpen,
   Sparkles,
+  Monitor,
 } from 'lucide-react';
 
 interface CertificationOption {
@@ -104,14 +106,23 @@ const generateSampleJson = (certCode: string, level: string) => {
 };
 
 export const AdminExaminations: React.FC = () => {
+  const cachedExams = getAdminCache<any[]>('admin_exams_list') || [];
+  const cachedQuestions = getAdminCache<any[]>('admin_questions_list') || [];
+  const cachedMonitoring = getAdminCache<any[]>('admin_monitoring_list') || [];
+  const cachedResults = getAdminCache<any[]>('admin_results_list') || [];
+  const cachedCerts = getAdminCache<CertificationOption[]>('admin_exams_certs') || [];
+  const cachedLevels = getAdminCache<any[]>('admin_exams_levels') || [];
+  const cachedRegs = getAdminCache<any[]>('admin_exams_regs') || [];
+  const cachedCandCount = getAdminCache<number>('admin_exams_cand_count') ?? 0;
+
   const [activeTab, setActiveTab] = useState<'schedules' | 'questions' | 'monitoring' | 'results' | 'levels'>('schedules');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => cachedExams.length === 0);
 
   // Real Database Collections
-  const [exams, setExams] = useState<any[]>([]);
-  const [questions, setQuestions] = useState<any[]>([]);
-  const [monitoringSessions, setMonitoringSessions] = useState<any[]>([]);
-  const [resultsList, setResultsList] = useState<any[]>([]);
+  const [exams, setExams] = useState<any[]>(() => cachedExams);
+  const [questions, setQuestions] = useState<any[]>(() => cachedQuestions);
+  const [monitoringSessions, setMonitoringSessions] = useState<any[]>(() => cachedMonitoring);
+  const [resultsList, setResultsList] = useState<any[]>(() => cachedResults);
 
   // Search & Filter States
   const [examSearch, setExamSearch] = useState('');
@@ -120,7 +131,7 @@ export const AdminExaminations: React.FC = () => {
   const [examLevelFilter, setExamLevelFilter] = useState('All');
   const [examPage, setExamPage] = useState(1);
   const [examPageSize, setExamPageSize] = useState(10);
-  const [totalCandidatesCount, setTotalCandidatesCount] = useState<number>(0);
+  const [totalCandidatesCount, setTotalCandidatesCount] = useState<number>(() => cachedCandCount);
 
   const [questionSearch, setQuestionSearch] = useState('');
   const [questionCertFilter, setQuestionCertFilter] = useState('All');
@@ -129,11 +140,14 @@ export const AdminExaminations: React.FC = () => {
   const [questionPageSize, setQuestionPageSize] = useState(10);
 
   const [monitoringSearch, setMonitoringSearch] = useState('');
+  const [monitoringExamFilter, setMonitoringExamFilter] = useState('All');
+  const [monitoringViolationFilter, setMonitoringViolationFilter] = useState('All');
+  const [monitoringDateFilter, setMonitoringDateFilter] = useState('');
   const [resultFilter, setResultFilter] = useState<'ALL' | 'PASSED' | 'FAILED'>('ALL');
   const [resultSearch, setResultSearch] = useState('');
 
   // Dynamic Certifications
-  const [certificationsList, setCertificationsList] = useState<CertificationOption[]>([]);
+  const [certificationsList, setCertificationsList] = useState<CertificationOption[]>(() => cachedCerts);
 
   // Modals
   const [showExamModal, setShowExamModal] = useState(false);
@@ -145,9 +159,9 @@ export const AdminExaminations: React.FC = () => {
 
   // Bulk JSON Import Modal (Level-Wise)
   const [showJsonModal, setShowJsonModal] = useState(false);
-  const [jsonTargetCert, setJsonTargetCert] = useState('AIICQB-ST-CP-001');
-  const [jsonTargetLevel, setJsonTargetLevel] = useState('Foundation Level');
-  const [jsonCode, setJsonCode] = useState(() => generateSampleJson('AIICQB-ST-CP-001', 'Foundation Level'));
+  const [jsonTargetCert, setJsonTargetCert] = useState(() => cachedCerts[0]?.code || 'AIICQB-ST-CP-001');
+  const [jsonTargetLevel, setJsonTargetLevel] = useState(() => cachedCerts[0]?.level || 'Foundation Level');
+  const [jsonCode, setJsonCode] = useState(() => generateSampleJson(cachedCerts[0]?.code || 'AIICQB-ST-CP-001', cachedCerts[0]?.level || 'Foundation Level'));
   const [copiedSample, setCopiedSample] = useState(false);
   const [importingJson, setImportingJson] = useState(false);
 
@@ -155,8 +169,8 @@ export const AdminExaminations: React.FC = () => {
   const [selectedResult, setSelectedResult] = useState<any>(null);
 
   // Dynamic Exam Levels & Registrations States (Requirement 8)
-  const [examLevelsList, setExamLevelsList] = useState<any[]>([]);
-  const [registrationsList, setRegistrationsList] = useState<any[]>([]);
+  const [examLevelsList, setExamLevelsList] = useState<any[]>(() => cachedLevels);
+  const [registrationsList, setRegistrationsList] = useState<any[]>(() => cachedRegs);
   const [levelSearch, setLevelSearch] = useState('');
   const [levelTierFilter, setLevelTierFilter] = useState('All');
   const [levelCertFilter, setLevelCertFilter] = useState('All');
@@ -194,6 +208,7 @@ export const AdminExaminations: React.FC = () => {
   // Proctoring Audit Modal (Requirement 10)
   const [selectedAuditSession, setSelectedAuditSession] = useState<any>(null);
   const [showAuditModal, setShowAuditModal] = useState(false);
+  const [loadingAuditDetail, setLoadingAuditDetail] = useState(false);
   const [auditNotes, setAuditNotes] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
@@ -239,64 +254,91 @@ export const AdminExaminations: React.FC = () => {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const loadAllData = async () => {
-    try {
-      if (exams.length === 0 && questions.length === 0) setLoading(true);
-      const [examsRes, questionsRes, monitoringRes, resultsRes, certsRes, levelsRes, regsRes, candsRes] = await Promise.all([
-        api.getExams().catch(() => ({ success: false, exams: [] })),
-        api.getAdminQuestions().catch(() => ({ success: false, questions: [] })),
-        api.getAdminMonitoring().catch(() => ({ success: false, attempts: [], schedules: [] })),
-        api.getAdminResults().catch(() => ({ success: false, results: [] })),
-        api.getCertifications({ adminView: 'true' }).catch(() => ({ success: false, certifications: [] })),
+  const applyCertsResponse = (certsRes: any) => {
+    if (certsRes?.success && Array.isArray(certsRes.certifications) && certsRes.certifications.length > 0) {
+      const mappedCerts: CertificationOption[] = certsRes.certifications.map((c: any) => ({
+        code: c.code || c.certificationCode || c.id,
+        id: c.id || c.certificationId,
+        name: c.name || c.certificationName || c.code,
+        level: c.level || 'Foundation Level',
+      }));
+      setCertificationsList(mappedCerts);
+      setAdminCache('admin_exams_certs', mappedCerts);
+      if (mappedCerts.length > 0 && jsonTargetCert === 'AIICQB-ST-CP-001') {
+        const firstCode = mappedCerts[0].code;
+        const firstLevel = mappedCerts[0].level || 'Foundation Level';
+        setJsonTargetCert(firstCode);
+        setJsonTargetLevel(firstLevel);
+        setJsonCode(generateSampleJson(firstCode, firstLevel));
+      }
+    }
+  };
+
+  const loadTabData = async (tab: 'schedules' | 'questions' | 'monitoring' | 'results' | 'levels') => {
+    if (tab === 'schedules') {
+      const res = await api.getExams().catch(() => ({ success: false, exams: [] }));
+      if (res.success && Array.isArray(res.exams)) {
+        setExams(res.exams);
+        setAdminCache('admin_exams_list', res.exams);
+      }
+    } else if (tab === 'questions') {
+      const res = await api.getAdminQuestions().catch(() => ({ success: false, questions: [] }));
+      if (res.success && Array.isArray(res.questions)) {
+        setQuestions(res.questions);
+        setAdminCache('admin_questions_list', res.questions);
+      }
+    } else if (tab === 'monitoring') {
+      const res = await api.getAdminMonitoring().catch(() => ({ success: false, attempts: [], schedules: [] }));
+      if (res.success) {
+        const sessionList = res.sessions || res.attempts || [];
+        setMonitoringSessions(sessionList);
+        setAdminCache('admin_monitoring_list', sessionList);
+      }
+    } else if (tab === 'results') {
+      const res = await api.getAdminResults().catch(() => ({ success: false, results: [] }));
+      if (res.success && Array.isArray(res.results)) {
+        setResultsList(res.results);
+        setAdminCache('admin_results_list', res.results);
+      }
+    } else if (tab === 'levels') {
+      const [levelsRes, regsRes] = await Promise.all([
         api.getExamLevels().catch(() => ({ success: false, levels: [] })),
         api.getExamRegistrationsAdmin().catch(() => ({ success: false, registrations: [] })),
-        api.getAdminCandidates().catch(() => ({ success: false, candidates: [] })),
       ]);
-
-      if (candsRes && candsRes.success && Array.isArray(candsRes.candidates)) {
-        setTotalCandidatesCount(candsRes.candidates.length);
-      }
-
       if (levelsRes.success && Array.isArray(levelsRes.levels)) {
         setExamLevelsList(levelsRes.levels);
+        setAdminCache('admin_exams_levels', levelsRes.levels);
       }
-
       if (regsRes.success && Array.isArray(regsRes.registrations)) {
         setRegistrationsList(regsRes.registrations);
+        setAdminCache('admin_exams_regs', regsRes.registrations);
       }
+    }
+  };
 
-      if (certsRes.success && Array.isArray(certsRes.certifications) && certsRes.certifications.length > 0) {
-        const mappedCerts: CertificationOption[] = certsRes.certifications.map((c: any) => ({
-          code: c.code || c.certificationCode || c.id,
-          id: c.id || c.certificationId,
-          name: c.name || c.certificationName || c.code,
-          level: c.level || 'Foundation Level',
-        }));
-        setCertificationsList(mappedCerts);
-        if (mappedCerts.length > 0 && jsonTargetCert === 'AIICQB-ST-CP-001') {
-          const firstCode = mappedCerts[0].code;
-          const firstLevel = mappedCerts[0].level || 'Foundation Level';
-          setJsonTargetCert(firstCode);
-          setJsonTargetLevel(firstLevel);
-          setJsonCode(generateSampleJson(firstCode, firstLevel));
-        }
+  const loadAllData = async (
+    targetTab: any = activeTab,
+    includeWarmup = true
+  ) => {
+    const resolvedTab: 'schedules' | 'questions' | 'monitoring' | 'results' | 'levels' =
+      typeof targetTab === 'string' ? (targetTab as any) : activeTab;
+    try {
+      if (exams.length === 0 && questions.length === 0 && !getAdminCache('admin_exams_list')) {
+        setLoading(true);
       }
+      // Critical-first: only block initial UI render on active tab + lightweight certification/level lists
+      const [certsRes, levelsRes] = await Promise.all([
+        api.getCertifications({ adminView: 'true' }).catch(() => ({ success: false, certifications: [] })),
+        resolvedTab === 'levels'
+          ? Promise.resolve(null)
+          : api.getExamLevels().catch(() => ({ success: false, levels: [] })),
+        loadTabData(resolvedTab),
+      ]);
 
-      if (examsRes.success && Array.isArray(examsRes.exams)) {
-        setExams(examsRes.exams);
-      }
-
-      if (questionsRes.success && Array.isArray(questionsRes.questions)) {
-        setQuestions(questionsRes.questions);
-      }
-
-      if (monitoringRes.success) {
-        const sessionList = monitoringRes.sessions || monitoringRes.attempts || [];
-        setMonitoringSessions(sessionList);
-      }
-
-      if (resultsRes.success && Array.isArray(resultsRes.results)) {
-        setResultsList(resultsRes.results);
+      applyCertsResponse(certsRes);
+      if (levelsRes && levelsRes.success && Array.isArray(levelsRes.levels)) {
+        setExamLevelsList(levelsRes.levels);
+        setAdminCache('admin_exams_levels', levelsRes.levels);
       }
     } catch (err: any) {
       console.error('Failed to load examinations data:', err);
@@ -304,21 +346,70 @@ export const AdminExaminations: React.FC = () => {
     } finally {
       setLoading(false);
     }
+
+    // Background warmup for KPI badge counts without blocking first paint (skips heavy monitoring unless clicked)
+    if (includeWarmup) {
+      setTimeout(() => {
+        Promise.all([
+          resolvedTab !== 'schedules' ? loadTabData('schedules') : Promise.resolve(),
+          resolvedTab !== 'questions' ? loadTabData('questions') : Promise.resolve(),
+          resolvedTab !== 'results' ? loadTabData('results') : Promise.resolve(),
+          resolvedTab !== 'levels'
+            ? api.getExamRegistrationsAdmin().then((regsRes) => {
+                if (regsRes?.success && Array.isArray(regsRes.registrations)) {
+                  setRegistrationsList(regsRes.registrations);
+                  setAdminCache('admin_exams_regs', regsRes.registrations);
+                }
+              }).catch(() => {})
+            : Promise.resolve(),
+          api.getAdminCandidates().then((candsRes) => {
+            if (candsRes?.success && Array.isArray(candsRes.candidates)) {
+              setTotalCandidatesCount(candsRes.candidates.length);
+              setAdminCache('admin_exams_cand_count', candsRes.candidates.length);
+            }
+          }).catch(() => {}),
+        ]).catch(() => {});
+      }, 60);
+    }
   };
 
   useEffect(() => {
-    loadAllData();
+    loadAllData('schedules', true);
   }, []);
 
+  useEffect(() => {
+    // Lazy load tab data whenever user switches tabs
+    loadTabData(activeTab);
+  }, [activeTab]);
+
   useFirestoreRealtimeSync(['exams', 'questions', 'examLevels', 'examAttempts', 'results', 'examRegistrations'], () => {
-    loadAllData();
-  });
+    loadTabData(activeTab);
+  }, [activeTab]);
 
   // Admin Proctoring Audit Handlers (Requirement 10)
-  const handleOpenAuditModal = (session: any) => {
+  const handleOpenAuditModal = async (session: any) => {
     setSelectedAuditSession(session);
     setAuditNotes(session.proctorReviewNotes || '');
     setShowAuditModal(true);
+
+    const attemptId = session.attemptId || session.id;
+    if (attemptId && !session.candidatePhoto && !session.idCardPhoto) {
+      try {
+        setLoadingAuditDetail(true);
+        const detailRes = await api.getAdminMonitoringSessionDetails(attemptId);
+        if (detailRes?.success && detailRes.session) {
+          setSelectedAuditSession((prev: any) =>
+            prev && (prev.attemptId === attemptId || prev.id === attemptId)
+              ? { ...prev, ...detailRes.session }
+              : prev
+          );
+        }
+      } catch (err) {
+        console.error('Failed to fetch detailed monitoring evidence:', err);
+      } finally {
+        setLoadingAuditDetail(false);
+      }
+    }
   };
 
   const handleReviewSession = async (status: 'approved' | 'rejected' | 'flagged') => {
@@ -735,18 +826,57 @@ export const AdminExaminations: React.FC = () => {
     });
   }, [questionsByCertAndSearch, questionLevelFilter]);
 
+  const VIOLATION_FILTER_OPTIONS = [
+    'All',
+    'Candidate Identity Mismatch',
+    'Multiple Person Detected',
+    'Candidate Face Not Visible',
+    'Candidate Left Camera View',
+    'Unauthorized External Monitor',
+    'Display Configuration Changed',
+    'Browser Tab Switched',
+    'Fullscreen Exited',
+    'Screen Sharing Interrupted',
+  ];
+
+  const monitoringExamOptions = useMemo(() => {
+    const names = new Set<string>();
+    monitoringSessions.forEach((s) => {
+      if (s.certificationName) names.add(s.certificationName);
+    });
+    return ['All', ...Array.from(names)];
+  }, [monitoringSessions]);
+
   const filteredMonitoring = useMemo(() => {
     return monitoringSessions.filter((s) => {
+      if (monitoringExamFilter !== 'All' && s.certificationName !== monitoringExamFilter) {
+        return false;
+      }
+      if (monitoringViolationFilter !== 'All') {
+        const hasType = Array.isArray(s.events) && s.events.some(
+          (e: any) => String(e.violationType || e.eventType) === monitoringViolationFilter
+        );
+        if (!hasType) return false;
+      }
+      if (monitoringDateFilter) {
+        const dStr = monitoringDateFilter.slice(0, 10);
+        const startMatches = String(s.startTime || '').slice(0, 10) === dStr;
+        const evtMatches = Array.isArray(s.events) && s.events.some(
+          (e: any) => String(e.timestamp || '').slice(0, 10) === dStr
+        );
+        if (!startMatches && !evtMatches) return false;
+      }
       if (!monitoringSearch.trim()) return true;
       const q = monitoringSearch.toLowerCase();
       return (
         (s.candidateName || '').toLowerCase().includes(q) ||
         (s.candidateId || '').toLowerCase().includes(q) ||
+        (s.candidateEmail || '').toLowerCase().includes(q) ||
         (s.certificationName || '').toLowerCase().includes(q) ||
         (s.certificationCode || '').toLowerCase().includes(q)
       );
     });
-  }, [monitoringSessions, monitoringSearch]);
+  }, [monitoringSessions, monitoringSearch, monitoringExamFilter, monitoringViolationFilter, monitoringDateFilter]);
 
   const isResultPassed = (r: any) => {
     const threshold = Number(r?.passingThreshold ?? r?.passingPercentage ?? 50);
@@ -1617,37 +1747,84 @@ export const AdminExaminations: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4 shadow-sm flex flex-col sm:flex-row gap-2.5 sm:gap-3 text-xs">
-            <div className="relative flex-1">
+          <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+            <div className="relative">
               <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-2.5" />
               <input
                 type="text"
                 value={monitoringSearch}
                 onChange={(e) => setMonitoringSearch(e.target.value)}
-                placeholder="Search candidate name, candidate ID, certification, status..."
+                placeholder="Filter by candidate name, ID, email..."
                 className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium"
               />
             </div>
+
+            <select
+              value={monitoringExamFilter}
+              onChange={(e) => setMonitoringExamFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium text-slate-700"
+            >
+              {monitoringExamOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt === 'All' ? 'All Examinations' : opt}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={monitoringViolationFilter}
+              onChange={(e) => setMonitoringViolationFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium text-slate-700"
+            >
+              {VIOLATION_FILTER_OPTIONS.map((v) => (
+                <option key={v} value={v}>
+                  {v === 'All' ? 'All Violation Types' : v}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={monitoringDateFilter}
+                onChange={(e) => setMonitoringDateFilter(e.target.value)}
+                className="flex-1 px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium text-slate-700"
+              />
+              {(monitoringSearch || monitoringExamFilter !== 'All' || monitoringViolationFilter !== 'All' || monitoringDateFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonitoringSearch('');
+                    setMonitoringExamFilter('All');
+                    setMonitoringViolationFilter('All');
+                    setMonitoringDateFilter('');
+                  }}
+                  className="px-2.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-lg cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-            <div className="w-full">
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-x-auto">
+            <div className="w-full min-w-[920px]">
               <table className="w-full table-fixed text-left text-[11px]">
                 <thead className="bg-slate-50 text-gray-600 font-bold uppercase tracking-wider text-[10px] border-b border-gray-200">
                   <tr>
-                    <th className="py-3 px-3 w-[18%]">Candidate &amp; Photo</th>
-                    <th className="py-3 px-3 w-[18%]">Active Examination</th>
-                    <th className="py-3 px-3 w-[18%]">Pre-Exam ID Verification</th>
-                    <th className="py-3 px-3 w-[14%]">AI Proctoring Alerts</th>
-                    <th className="py-3 px-3 w-[14%]">Review Verdict</th>
-                    <th className="py-3 px-3 text-right w-[18%]">Human Proctor Actions</th>
+                    <th className="py-3 px-4 w-[19%]">Candidate &amp; Live Status</th>
+                    <th className="py-3 px-3 w-[17%]">Examination</th>
+                    <th className="py-3 px-3 w-[18%]">Identity, People &amp; Face</th>
+                    <th className="py-3 px-3 w-[18%]">Displays &amp; Config</th>
+                    <th className="py-3 px-3 w-[13%]">Violations &amp; Review</th>
+                    <th className="py-3 px-4 text-right w-[15%]">Proctor Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {filteredMonitoring.slice(0, 40).map((s, idx) => (
                     <tr key={s.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-4 px-6">
-                        <div className="flex items-center space-x-3">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center space-x-2.5">
                           {s.candidatePhoto ? (
                             <img
                               src={s.candidatePhoto}
@@ -1659,57 +1836,85 @@ export const AdminExaminations: React.FC = () => {
                               {s.candidateName?.slice(0, 2).toUpperCase() || 'CA'}
                             </div>
                           )}
-                          <div>
-                            <div className="font-bold text-[#10264B] text-[13px]">{s.candidateName}</div>
-                            <span className="font-mono text-gray-500 text-[11px]">{s.candidateId}</span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#10264B] text-[12.5px] truncate">{s.candidateName}</div>
+                            <span className="font-mono text-gray-500 text-[10.5px] block">{s.candidateId}</span>
+                            <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                              s.liveStatus === 'warning' || s.liveStatus === 'reverification_required'
+                                ? 'bg-amber-100 text-amber-800'
+                                : s.liveStatus === 'ended'
+                                  ? 'bg-slate-100 text-slate-600'
+                                  : 'bg-emerald-100 text-emerald-700'
+                            }`}>
+                              Status: {s.liveStatus || 'active'}
+                            </span>
                           </div>
                         </div>
                       </td>
 
-                      <td className="py-4 px-6 font-bold text-[#10264B]">
-                        {s.certificationName}
-                        <span className="text-gray-400 font-normal block text-[11px]">
-                          Started: {new Date(s.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <td className="py-3.5 px-3 font-bold text-[#10264B]">
+                        <span className="block truncate">{s.certificationName}</span>
+                        <span className="text-[10px] font-semibold text-[#F47716] block">{s.examLevel || 'Professional Level'}</span>
+                        <span className="text-gray-400 font-normal block text-[10px]">
+                          {new Date(s.startTime).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} • {new Date(s.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </td>
 
-                      <td className="py-4 px-6">
-                        <div className="flex items-center space-x-2">
-                          {s.idCardPhoto && (
-                            <img
-                              src={s.idCardPhoto}
-                              alt="ID Document"
-                              className="w-10 h-7 rounded object-cover border border-slate-300 shadow-sm"
-                            />
-                          )}
-                          <div>
-                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                              <span>{s.verificationStatus || 'Pending Verification'}</span>
-                            </span>
-                            <span className="text-[10px] text-gray-400 block font-mono">
-                              Match: {s.verificationMatchScore != null ? `${s.verificationMatchScore}%` : 'N/A'}
-                            </span>
+                      <td className="py-3.5 px-3">
+                        <div className="space-y-1">
+                          <span className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${
+                            s.verificationStatus === 'Identity Verified'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}>
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            <span>{s.verificationStatus || 'Pending'}</span>
+                          </span>
+                          <div className="text-[10px] text-slate-600 font-mono">
+                            People: <strong>{s.peopleDetectedCount ?? 0}</strong> • Face: <strong>{s.faceVisibilityStatus || 'unknown'}</strong>
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            Match: {s.verificationMatchScore != null ? `${s.verificationMatchScore}%` : 'N/A'}
                           </div>
                         </div>
                       </td>
 
-                      <td className="py-4 px-6">
-                        {(s.totalAlerts || s.events?.length) > 0 ? (
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                            <AlertTriangle className="w-3 h-3 text-amber-600" />
-                            <span>{s.totalAlerts || s.events?.length} Flagged Events</span>
+                      <td className="py-3.5 px-3">
+                        <div className="space-y-1">
+                          <span className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${
+                            Number(s.connectedDisplaysCount || 1) > 1
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
+                          }`}>
+                            <Monitor className="w-2.5 h-2.5" />
+                            <span>{s.connectedDisplaysCount ?? 1} Display ({s.displayConfiguration || 'single'})</span>
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                            <span>0 Alerts • Clean Stream</span>
-                          </span>
-                        )}
+                          <div className="text-[10px] text-slate-600 font-mono">
+                            Screen Share: {s.screenShareActive ? 'Active' : 'Inactive'}
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-mono truncate">
+                            {s.osAgentConnected
+                              ? `Agent: ${s.osAgentPlatform}${s.hdmiOutputs?.length ? ` (${s.hdmiOutputs.join(', ')})` : ''}`
+                              : 'Browser Display Check'}
+                          </div>
+                        </div>
                       </td>
 
-                      <td className="py-4 px-6">
-                        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold border ${s.proctorReviewStatus === 'approved'
+                      <td className="py-3.5 px-3 space-y-1">
+                        <div>
+                          {(s.totalAlerts || s.events?.length) > 0 ? (
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              <AlertTriangle className="w-2.5 h-2.5 text-amber-600" />
+                              <span>{s.totalAlerts || s.events?.length} Violations</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <CheckCircle2 className="w-2.5 h-2.5 text-emerald-500" />
+                              <span>0 Violations</span>
+                            </span>
+                          )}
+                        </div>
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${s.proctorReviewStatus === 'approved'
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                           : s.proctorReviewStatus === 'rejected'
                             ? 'bg-red-50 text-red-700 border-red-200'
@@ -1717,17 +1922,11 @@ export const AdminExaminations: React.FC = () => {
                               ? 'bg-amber-50 text-amber-800 border-amber-200'
                               : 'bg-slate-100 text-slate-700 border-slate-200'
                           }`}>
-                          {s.proctorReviewStatus ? s.proctorReviewStatus.toUpperCase() : 'PENDING REVIEW'}
+                          {s.proctorReviewStatus ? s.proctorReviewStatus.toUpperCase() : 'PENDING'}
                         </span>
                       </td>
 
-                      <td className="py-4 px-6 text-right space-x-2">
-                        <button
-                          onClick={() => showToast(`Sent compliance warning to candidate ${s.candidateName}`)}
-                          className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 transition-colors cursor-pointer"
-                        >
-                          Send Warning
-                        </button>
+                      <td className="py-3.5 px-4 text-right space-x-1.5">
                         <button
                           onClick={() => handleOpenAuditModal(s)}
                           className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-[#10264B] text-white hover:bg-[#1E3A6E] transition-colors cursor-pointer inline-flex items-center space-x-1"
@@ -2809,6 +3008,12 @@ export const AdminExaminations: React.FC = () => {
             </div>
 
             {/* Photos & Document Biometric Comparison */}
+            {loadingAuditDetail && (
+              <div className="flex items-center space-x-2 px-3 py-2 rounded-xl bg-blue-50 border border-blue-100 text-xs font-semibold text-blue-700">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Loading high-resolution biometric captures & event snapshots...</span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Candidate Verification Live Photo */}
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
@@ -2859,43 +3064,101 @@ export const AdminExaminations: React.FC = () => {
               </div>
             </div>
 
-            {/* Timestamped Examination Activity Logs */}
+            {/* Live Telemetry & Display Environment Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">People / Face</span>
+                <span className="font-black text-[#10264B] block mt-0.5">
+                  {selectedAuditSession.peopleDetectedCount ?? 0} • {selectedAuditSession.faceVisibilityStatus || 'unknown'}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">Connected Displays</span>
+                <span className={`font-black block mt-0.5 ${Number(selectedAuditSession.connectedDisplaysCount || 1) > 1 ? 'text-rose-600' : 'text-[#10264B]'}`}>
+                  {selectedAuditSession.connectedDisplaysCount ?? 1} ({selectedAuditSession.displayConfiguration || 'single'})
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">Screen Share</span>
+                <span className="font-black text-[#10264B] block mt-0.5">
+                  {selectedAuditSession.screenShareActive ? 'Active' : 'Inactive / Stopped'}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">OS HDMI Agent</span>
+                <span className="font-black text-[#10264B] block mt-0.5 truncate">
+                  {selectedAuditSession.osAgentConnected
+                    ? `${selectedAuditSession.osAgentPlatform}${selectedAuditSession.hdmiOutputs?.length ? ` (${selectedAuditSession.hdmiOutputs.length} HDMI)` : ''}`
+                    : 'Not Connected'}
+                </span>
+              </div>
+            </div>
+
+            {/* Timestamped Examination Activity Logs & Violation Resolution */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-black uppercase tracking-wider text-[#10264B] flex items-center space-x-1.5">
                   <Clock className="w-3.5 h-3.5 text-[#F47716]" />
-                  <span>Proctoring Alert Events & Activity Log</span>
+                  <span>Violation Timeline &amp; Evidence Log</span>
                 </h4>
                 <span className="text-[11px] font-mono text-slate-500">
                   {selectedAuditSession.events?.length || selectedAuditSession.totalAlerts || 0} Total Events Logged
                 </span>
               </div>
 
-              <div className="bg-slate-900 text-white rounded-2xl p-3.5 font-mono text-xs max-h-48 overflow-y-auto space-y-2 border border-slate-800">
+              <div className="bg-slate-900 text-white rounded-2xl p-3.5 font-mono text-xs max-h-56 overflow-y-auto space-y-2.5 border border-slate-800">
                 {selectedAuditSession.events && selectedAuditSession.events.length > 0 ? (
                   selectedAuditSession.events.map((evt: any, i: number) => (
-                    <div key={evt.id || i} className="flex items-start justify-between border-b border-slate-800 pb-1.5 last:border-0 last:pb-0">
-                      <div>
-                        <span className="text-orange-400 font-bold">[{new Date(evt.timestamp).toLocaleTimeString()}]</span>{' '}
-                        <span className="text-amber-300 font-bold">{evt.eventType}</span>
+                    <div key={evt.id || i} className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2 last:border-0 last:pb-0">
+                      <div className="min-w-0">
+                        <div>
+                          <span className="text-orange-400 font-bold">[{new Date(evt.timestamp).toLocaleString()}]</span>{' '}
+                          <span className="text-amber-300 font-bold">{evt.violationType || evt.eventType}</span>{' '}
+                          <span className={`ml-1 px-1.5 py-0.5 rounded text-[9px] uppercase ${
+                            evt.adminReviewStatus === 'resolved' ? 'bg-emerald-700 text-white' : 'bg-slate-700 text-slate-200'
+                          }`}>
+                            {evt.adminReviewStatus || evt.violationStatus || 'open'}
+                          </span>
+                        </div>
                         {evt.details && <p className="text-slate-400 text-[11px] mt-0.5">{evt.details}</p>}
                       </div>
-                      {evt.snapshot && (
-                        <a
-                          href={evt.snapshot}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[10px] text-blue-400 underline ml-2 flex-shrink-0"
-                        >
-                          View Snapshot
-                        </a>
-                      )}
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {evt.snapshot && (
+                          <a
+                            href={evt.snapshot}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[10px] text-blue-400 underline"
+                          >
+                            Evidence
+                          </a>
+                        )}
+                        {evt.id && evt.adminReviewStatus !== 'resolved' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.reviewSessionAdmin({ eventId: evt.id, status: 'resolved', violationStatus: 'resolved' }).catch(() => null);
+                              setSelectedAuditSession((prev: any) =>
+                                prev ? {
+                                  ...prev,
+                                  events: prev.events.map((ev: any) =>
+                                    ev.id === evt.id ? { ...ev, adminReviewStatus: 'resolved', violationStatus: 'resolved' } : ev
+                                  ),
+                                } : prev
+                              );
+                            }}
+                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Resolve
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))
                 ) : (
                   <div className="py-4 text-center text-slate-400 text-xs">
                     <CheckCircle2 className="w-5 h-5 text-emerald-400 mx-auto mb-1" />
-                    <span>Clean session. No suspicious gaze deviations, multiple faces, or tab switches detected.</span>
+                    <span>Clean session. No violations recorded.</span>
                   </div>
                 )}
               </div>

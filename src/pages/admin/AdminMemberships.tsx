@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   BadgeCheck,
   Plus,
@@ -43,8 +44,9 @@ interface Membership {
 }
 
 export const AdminMemberships: React.FC = () => {
-  const [memberships, setMemberships] = useState<Membership[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialMemberships = getAdminCache<Membership[]>('admin_memberships_list') || [];
+  const [memberships, setMemberships] = useState<Membership[]>(() => initialMemberships);
+  const [loading, setLoading] = useState(() => initialMemberships.length === 0);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -85,29 +87,34 @@ export const AdminMemberships: React.FC = () => {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const fetchMemberships = async () => {
+  const fetchMemberships = async (silent: any = false) => {
+    const isSilent = silent === true;
+    const existingCached = getAdminCache<Membership[]>('admin_memberships_list');
     try {
-      setLoading(true);
+      if (!isSilent && memberships.length === 0 && !existingCached) setLoading(true);
       const res = await api.getAdminMemberships();
       if (res && res.success && Array.isArray(res.memberships)) {
         setMemberships(res.memberships);
-      } else {
+        setAdminCache('admin_memberships_list', res.memberships);
+      } else if (!existingCached && memberships.length === 0) {
         setMemberships([]);
       }
     } catch (err: any) {
       console.error('Failed to load memberships:', err);
-      showToast(err.message || 'Failed to load memberships from Firebase', 'error');
+      if (!isSilent && memberships.length === 0) {
+        showToast(err.message || 'Failed to load memberships from Firebase', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchMemberships();
+    fetchMemberships(initialMemberships.length > 0);
   }, []);
 
   useFirestoreRealtimeSync(['memberships'], () => {
-    fetchMemberships();
+    fetchMemberships(true);
   });
 
   const openAddModal = () => {

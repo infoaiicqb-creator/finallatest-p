@@ -114,9 +114,9 @@ export const CandidateExams: React.FC = () => {
           enrollmentStatus: isFailedState ? 'Exam Failed' : (isReEnrState ? 'Re-Enrolled' : (ee.enrollmentStatus || 'Paid')),
           examStatus: isFailedState ? 'Exam Failed' : (isReEnrState ? 'Re-Enrolled' : (ee.examStatus || 'Enrolled')),
           reEnrollRequired: isFailedState,
-          attemptsCompleted: isFailedState ? 1 : Number(ee.attemptsCompleted ?? 0),
-          attemptsRemaining: isFailedState ? 0 : 1,
-          totalAttemptsAllowed: 1,
+          attemptsCompleted: isFailedState ? Number(ee.attemptsCompleted ?? 3) : Number(ee.attemptsCompleted ?? 0),
+          attemptsRemaining: isFailedState ? 0 : Number(ee.attemptsRemaining ?? 3),
+          totalAttemptsAllowed: Math.max(3, Number(ee.totalAttemptsAllowed || 3)),
           attemptCycle: ee.attemptCycle ?? 1,
           scheduledTime: 'Available Now • Online Proctored',
           purchasedAt: ee.purchasedAt || ee.paymentTimestamp,
@@ -224,14 +224,15 @@ export const CandidateExams: React.FC = () => {
       setUpcoming((prev) => {
         const normC = (v?: string) => (v || '').replace(/®/g, '').trim().toLowerCase();
         const navLvl = normalizeLevelKey(navSchedule.level || navSchedule.examLevel || navSchedule.certificationLevel);
-        const exists = prev.some(
-          (u) =>
-            u.id === navSchedule.id ||
-            (normalizeLevelKey(u.level || u.examLevel || u.certificationLevel) === navLvl &&
-              ((navSchedule.certificationId && u.certificationId === navSchedule.certificationId) ||
-                (navSchedule.certificationCode && normC(u.certificationCode) === normC(navSchedule.certificationCode))))
-        );
-        return exists ? prev : [navSchedule, ...prev];
+        const filtered = prev.filter((u) => {
+          if (u.id === navSchedule.id) return false;
+          const uLvl = normalizeLevelKey(u.level || u.examLevel || u.certificationLevel);
+          const sameCert =
+            (navSchedule.certificationId && u.certificationId === navSchedule.certificationId) ||
+            (navSchedule.certificationCode && normC(u.certificationCode) === normC(navSchedule.certificationCode));
+          return !(sameCert && uLvl === navLvl);
+        });
+        return [navSchedule, ...filtered];
       });
     }
     if (authLoading || !(user || getAuthToken())) return;
@@ -768,10 +769,17 @@ export const CandidateExams: React.FC = () => {
                                     In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved)` : ''}
                                   </span>
                                 </span>
+                              ) : Number(exam.attemptsCompleted || 0) > 0 && Number(exam.attemptsRemaining || 0) > 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-200">
+                                  <RotateCcw className="w-2.5 h-2.5 flex-shrink-0" />
+                                  <span>
+                                    Attempt {Number(exam.attemptsCompleted || 0) + 1} of {Number(exam.totalAttemptsAllowed || 3)} • {Number(exam.attemptsRemaining)} Left
+                                  </span>
+                                </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50/90 text-emerald-700 font-bold text-[10px] rounded-full border border-emerald-200/80">
                                   <Monitor className="w-2.5 h-2.5 flex-shrink-0" />
-                                  <span>Available Now • Online Proctored</span>
+                                  <span>Available Now • {Number(exam.attemptsRemaining ?? 3)} Attempts Ready</span>
                                 </span>
                               )}
                             </div>
@@ -830,18 +838,34 @@ export const CandidateExams: React.FC = () => {
                           </button>
                         </div>
                       ) : (
-                        <button
-                          onClick={() => {
-                            setSelectedExamForGuidelines(exam);
-                            setShowGuidelinesModal(true);
-                          }}
-                          className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] text-white text-[13.5px] font-black shadow-[0_6px_14px_rgba(244,119,22,0.28)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
-                          <span>
-                            {exam.examStatus === 'IN_PROGRESS' ? 'Resume Test' : 'Start Test'}
-                          </span>
-                        </button>
+                        <>
+                          {exam.lastAttemptId && Number(exam.attemptsCompleted || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleViewResultOrFeedback(exam)}
+                              className="w-full py-2 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-[#10264B] text-[12px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
+                              <span>{exam.feedbackPending ? 'Submit Feedback & View Result' : 'Last Result'}</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              setSelectedExamForGuidelines(exam);
+                              setShowGuidelinesModal(true);
+                            }}
+                            className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] text-white text-[13.5px] font-black shadow-[0_6px_14px_rgba(244,119,22,0.28)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
+                            <span>
+                              {exam.examStatus === 'IN_PROGRESS'
+                                ? 'Resume Test'
+                                : Number(exam.attemptsCompleted || 0) > 0
+                                  ? `Retake Test (${Number(exam.attemptsRemaining ?? 0)} Left)`
+                                  : 'Start Test'}
+                            </span>
+                          </button>
+                        </>
                       )}
 
                       <button
@@ -1158,9 +1182,13 @@ export const CandidateExams: React.FC = () => {
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-300">
                           Status: In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved)` : ''}
                         </span>
+                      ) : Number(exam.attemptsCompleted || 0) > 0 && Number(exam.attemptsRemaining || 0) > 0 ? (
+                        <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-200">
+                          Attempt {Number(exam.attemptsCompleted || 0) + 1} of {Number(exam.totalAttemptsAllowed || 3)} • {Number(exam.attemptsRemaining)} Left
+                        </span>
                       ) : (
-                        <span className="px-2 py-0.5 bg-green-50 text-green-700 font-bold text-[10px] rounded-full border border-green-200">
-                          Available Now • Online Proctored
+                        <span className="px-2.5 py-0.5 bg-green-50 text-green-700 font-bold text-[10px] rounded-full border border-green-200">
+                          Available Now • {Number(exam.attemptsRemaining ?? 3)} Attempts Ready
                         </span>
                       )}
                     </div>
@@ -1217,18 +1245,34 @@ export const CandidateExams: React.FC = () => {
                       </button>
                     </>
                   ) : (
-                    <button
-                      onClick={() => {
-                        setSelectedExamForGuidelines(exam);
-                        setShowGuidelinesModal(true);
-                      }}
-                      className="w-full sm:w-auto min-h-[40px] px-4 sm:px-5 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs sm:text-[13px] font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer text-center whitespace-nowrap"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
-                      <span>
-                        {exam.examStatus === 'IN_PROGRESS' ? 'Resume Test' : 'Start Test'}
-                      </span>
-                    </button>
+                    <>
+                      {exam.lastAttemptId && Number(exam.attemptsCompleted || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleViewResultOrFeedback(exam)}
+                          className="w-full sm:w-auto min-h-[40px] px-4 py-2 border border-slate-300 hover:bg-slate-50 text-[#10264B] text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
+                          <span>{exam.feedbackPending ? 'Submit Feedback' : 'Last Result'}</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          setSelectedExamForGuidelines(exam);
+                          setShowGuidelinesModal(true);
+                        }}
+                        className="w-full sm:w-auto min-h-[40px] px-4 sm:px-5 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs sm:text-[13px] font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer text-center whitespace-nowrap"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
+                        <span>
+                          {exam.examStatus === 'IN_PROGRESS'
+                            ? 'Resume Test'
+                            : Number(exam.attemptsCompleted || 0) > 0
+                              ? `Retake Test (${Number(exam.attemptsRemaining ?? 0)} Left)`
+                              : 'Start Test'}
+                        </span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1863,10 +1907,12 @@ export const CandidateExams: React.FC = () => {
           amountUSD={reEnrollModalData.amountUSD}
           examDuration={reEnrollModalData.examDuration}
           onSuccess={() => {
+            loadSchedules();
+          }}
+          onClose={() => {
             setReEnrollModalData(null);
             loadSchedules();
           }}
-          onClose={() => setReEnrollModalData(null)}
         />
       )}
     </div>

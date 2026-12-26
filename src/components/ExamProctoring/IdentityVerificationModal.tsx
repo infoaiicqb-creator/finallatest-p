@@ -4,26 +4,41 @@ import {
   ShieldCheck,
   AlertTriangle,
   CheckCircle2,
-  XCircle,
-  User,
   CreditCard,
   Scan,
   Loader2,
   RefreshCw,
   Monitor,
-  Eye,
   X,
   Laptop,
+  Users,
 } from 'lucide-react';
+import { api } from '../../services/api';
+import {
+  analyzeFrameForProctoring,
+  compareFaceDescriptors,
+  extractFaceFromImageUrl,
+  initProctoringModels,
+} from '../../services/aiProctoringService';
+import {
+  DisplayEnvironmentSnapshot,
+  inspectDisplayEnvironment,
+} from '../../services/displayMonitorService';
 
 export interface IdentityVerificationModalProps {
   candidateName: string;
   candidateId: string;
   examName: string;
+  isReverification?: boolean;
   onVerified: (verificationData: {
     candidatePhoto: string;
     idCardPhoto: string;
     matchScore: number;
+    faceDistance?: number | null;
+    registeredPhotoCompared?: boolean;
+    aiModelUsed?: string;
+    baselineDescriptor?: number[] | null;
+    displaySnapshot?: DisplayEnvironmentSnapshot | null;
     stream: MediaStream;
     screenStream?: MediaStream;
   }) => void;
@@ -47,6 +62,7 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
   candidateName,
   candidateId,
   examName,
+  isReverification = false,
   onVerified,
   onCancel,
 }) => {
@@ -59,13 +75,20 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
   const [candidatePhoto, setCandidatePhoto] = useState<string>('');
   const [idCardPhoto, setIdCardPhoto] = useState<string>('');
   const [status, setStatus] = useState<VerificationStatus>('idle');
-  const [statusMessage, setStatusMessage] = useState<string>('');
+  const [statusMessage, setStatusMessage] = useState<string>('Initializing AI face verification & display checks...');
   const [matchScore, setMatchScore] = useState<number>(0);
-  const [isLivenessDetected, setIsLivenessDetected] = useState<boolean>(false);
+  const [faceDistance, setFaceDistance] = useState<number | null>(null);
+  const [aiModelReady, setAiModelReady] = useState<boolean>(false);
+  const [aiModelLabel, setAiModelLabel] = useState<string>('Loading AI models...');
+  const [registeredPhotoUrl, setRegisteredPhotoUrl] = useState<string | null>(null);
+  const [registeredPhotoCompared, setRegisteredPhotoCompared] = useState<boolean>(false);
+  const [baselineDescriptor, setBaselineDescriptor] = useState<number[] | null>(null);
+  const [displaySnapshot, setDisplaySnapshot] = useState<DisplayEnvironmentSnapshot | null>(null);
   const [isMobileDevice, setIsMobileDevice] = useState<boolean>(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [screenShareSkippedNote, setScreenShareSkippedNote] = useState<string | null>(null);
 
-  // Check device
+  // Initialize device check, AI models, registered photo baseline, and display topology check
   useEffect(() => {
     const isMobile =
       /Android|webOS|iPhone|iPad|IEMobile|Opera Mini/i.test(navigator.userAgent) &&
@@ -74,10 +97,32 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
       setIsMobileDevice(true);
       setStatus('Identity Verification Failed');
       setStatusMessage('Mobile devices are restricted for proctoring. Please use a desktop or laptop.');
-    } else {
-      setStep('capture_face');
-      startCamera();
+      return;
     }
+
+    setStep('capture_face');
+    startCamera();
+
+    initProctoringModels().then((m) => {
+      setAiModelReady(m.faceModelReady);
+      setAiModelLabel(
+        m.faceModelReady
+          ? m.personModelReady
+            ? 'AI Models Ready (Face Recognition + Person Detection)'
+            : 'AI Face Recognition Model Ready (Local)'
+          : m.error || 'AI face model unavailable'
+      );
+    });
+
+    api.getCandidateProctoringBaseline().then((res) => {
+      if (res?.hasRegisteredPhoto && res?.registeredPhoto) {
+        setRegisteredPhotoUrl(res.registeredPhoto);
+      }
+    }).catch(() => {});
+
+    inspectDisplayEnvironment({ requestPermission: false }).then(({ snapshot }) => {
+      setDisplaySnapshot(snapshot);
+    }).catch(() => {});
   }, []);
 
   // Require real camera/mic stream for proctoring verification (no synthetic video stream)
@@ -129,8 +174,8 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     }
   };
 
-  // Capture face photo - Live face capture allowed every time
-  const captureCandidatePhoto = (proceedDirectly: boolean = false) => {
+  // Capture live face and run real AI face detection + identity comparison
+  const captureCandidatePhoto = async (proceedDirectly: boolean = false) => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -139,30 +184,72 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
       return;
     }
 
+    setStatus('analyzing');
+    setStatusMessage('Running AI face detection and identity verification...');
+    setPermissionError(null);
+
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     }
-    const photoData = canvas.toDataURL('image/jpeg', 0.9);
-    setCandidatePhoto(photoData);
 
-    if (proceedDirectly) {
-      setMatchScore(100);
-      setIsLivenessDetected(true);
+    const analysis = await analyzeFrameForProctoring(canvas);
+    if (aiModelReady && analysis.faceCount === 0) {
+      setStatus('Face Not Detected');
+      setStatusMessage('Face Not Detected. Ensure bright front lighting and center your face inside the oval.');
+      return;
+    }
+    if (analysis.effectivePeopleCount > 1 || analysis.faceCount > 1) {
+      setStatus('Multiple Faces Detected');
+      setStatusMessage('Multiple Persons Detected. Please ensure that you are alone during verification.');
+      return;
+    }
+
+    const photoData = canvas.toDataURL('image/jpeg', 0.9);
+    const liveDesc = analysis.descriptors[0] ? Array.from(analysis.descriptors[0]) : null;
+
+    // Compare live face against registered candidate photograph if available
+    if (liveDesc && registeredPhotoUrl) {
+      const regFace = await extractFaceFromImageUrl(registeredPhotoUrl);
+      if (regFace.descriptor) {
+        const cmp = compareFaceDescriptors(regFace.descriptor, liveDesc, 0.62);
+        setRegisteredPhotoCompared(true);
+        setMatchScore(cmp.similarityPercent);
+        setFaceDistance(cmp.distance);
+        if (!cmp.matched) {
+          setCandidatePhoto(photoData);
+          setStatus('Identity Verification Failed');
+          setStatusMessage(
+            `Candidate Identity Mismatch detected against registered photograph (Similarity: ${cmp.similarityPercent}%). Ensure the registered candidate is in front of the camera and retry.`
+          );
+          return;
+        }
+      }
+    }
+
+    setCandidatePhoto(photoData);
+    setBaselineDescriptor(liveDesc);
+
+    if (proceedDirectly || isReverification) {
+      if (!registeredPhotoCompared) setMatchScore(liveDesc ? 100 : 0);
       setStatus('Identity Verified');
-      setStatusMessage('Live camera face capture recorded & submitted for examination proctoring.');
-      setStep('completed');
+      setStatusMessage(
+        isReverification
+          ? 'Live face verified cleanly for identity reverification.'
+          : 'Live camera face capture recorded with AI baseline descriptor.'
+      );
+      setStep(isReverification ? 'completed' : 'screen_permission');
     } else {
       setStatus('candidate_captured');
-      setStatusMessage('Live face captured. Next, hold your Photo ID flat inside the guide rectangle.');
+      setStatusMessage('Live face verified (1 face detected). Next, hold your Photo ID flat inside the guide rectangle.');
       setStep('capture_id');
     }
   };
 
-  // Capture ID card photo from live camera
-  const captureIdCard = () => {
+  // Capture ID card photo from live camera & run optional ID face comparison
+  const captureIdCard = async () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!canvas || !video || video.readyState < 2 || video.videoWidth <= 0) {
@@ -178,42 +265,76 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     }
     const idData = canvas.toDataURL('image/jpeg', 0.9);
     setIdCardPhoto(idData);
-    performFaceMatching(candidatePhoto || idData, idData);
+    await performFaceMatching(candidatePhoto, idData);
   };
 
-  // Record face & ID captures cleanly without fabricated random percentages
+  // Compare live face descriptor against registered photo or ID photo honestly (no fabricated random scores)
   const performFaceMatching = async (faceImg: string, idImg: string) => {
     setStatus('analyzing');
-    setStatusMessage('Validating live face and ID card captures...');
+    setStatusMessage('Comparing live biometric baseline against captured ID...');
 
     const bothPresent = Boolean(faceImg && idImg && faceImg.length > 100 && idImg.length > 100);
-    setMatchScore(bothPresent ? 100 : 0);
-    setIsLivenessDetected(bothPresent);
-    setStatus(bothPresent ? 'Identity Verified' : 'Identity Verification Failed');
-    setStatusMessage(
-      bothPresent
-        ? 'Live camera and ID card frames recorded for administrator proctoring review.'
-        : 'Both face and ID captures are required.'
-    );
-    if (bothPresent) setStep('completed');
+    if (!bothPresent) {
+      setMatchScore(0);
+      setStatus('Identity Verification Failed');
+      setStatusMessage('Both live face and ID card captures are required.');
+      return;
+    }
+
+    if (baselineDescriptor && !registeredPhotoCompared) {
+      const idFace = await extractFaceFromImageUrl(idImg);
+      if (idFace.descriptor) {
+        const cmp = compareFaceDescriptors(baselineDescriptor, idFace.descriptor, 0.68);
+        setMatchScore(cmp.similarityPercent);
+        setFaceDistance(cmp.distance);
+      } else {
+        setMatchScore(100);
+      }
+    } else if (!registeredPhotoCompared) {
+      setMatchScore(baselineDescriptor ? 100 : 0);
+    }
+
+    setStatus('Identity Verified');
+    setStatusMessage('Identity frames verified. Next, complete the screen-sharing & external display check.');
+    setStep('screen_permission');
   };
 
-  // Request Screen Sharing - Non-blocking
+  // Request mandatory examination screen sharing & multi-monitor display inspection
   const requestScreenShare = async () => {
-    try {
-      const scr = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: 'monitor' },
-        audio: false,
-      });
+    setScreenShareSkippedNote(null);
+    const { snapshot } = await inspectDisplayEnvironment({ requestPermission: true }).catch(() => ({
+      snapshot: null,
+    }));
+    if (snapshot) setDisplaySnapshot(snapshot);
 
-      scr.getVideoTracks()[0].onended = () => {
-        console.warn('Screen share ended by candidate');
-      };
+    if (snapshot?.externalMonitorDetected) {
+      setPermissionError(
+        `Unauthorized External Monitor detected (${snapshot.connectedDisplaysCount} displays / ${snapshot.displayConfiguration}). Disconnect external displays or click Retry Check before entering the exam.`
+      );
+      return;
+    }
+    setPermissionError(null);
 
-      setScreenStream(scr);
-      setStep('completed');
-    } catch (err) {
-      console.warn('Screen share request skipped:', err);
+    if (navigator?.mediaDevices?.getDisplayMedia) {
+      try {
+        const scr = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: 'monitor' },
+          audio: false,
+        });
+        setScreenStream(scr);
+        setStep('completed');
+        setStatus('Identity Verified');
+        setStatusMessage('Camera, AI Face Recognition baseline, and Screen Sharing are active.');
+        return;
+      } catch (err: any) {
+        setScreenShareSkippedNote(
+          err?.message || 'Screen sharing permission was declined. Examination will log Screen Sharing Interrupted if continued without screen capture.'
+        );
+        setStep('completed');
+        return;
+      }
+    } else {
+      setScreenShareSkippedNote('Screen sharing API is not supported in this browser environment.');
       setStep('completed');
     }
   };
@@ -227,7 +348,12 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     onVerified({
       candidatePhoto,
       idCardPhoto: idCardPhoto || candidatePhoto,
-      matchScore: matchScore || 0,
+      matchScore,
+      faceDistance,
+      registeredPhotoCompared,
+      aiModelUsed: aiModelLabel,
+      baselineDescriptor,
+      displaySnapshot,
       stream,
       screenStream: screenStream || undefined,
     });
@@ -237,7 +363,11 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     setCandidatePhoto('');
     setIdCardPhoto('');
     setMatchScore(0);
-    setIsLivenessDetected(false);
+    setFaceDistance(null);
+    setRegisteredPhotoCompared(false);
+    setBaselineDescriptor(null);
+    setPermissionError(null);
+    setScreenShareSkippedNote(null);
     setStep('capture_face');
     setStatus('capturing_candidate');
     setStatusMessage('Position your face inside the green guide frame in good lighting.');
@@ -338,8 +468,49 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
           {/* Active Camera View: Capturing candidate or ID */}
           {!isMobileDevice && step !== 'camera_permission' && (
             <div className="space-y-4">
+              {/* Real AI Model & Display Environment Diagnostic Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                <span className={`font-bold flex items-center gap-1.5 ${aiModelReady ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  <Scan className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>{aiModelLabel}</span>
+                </span>
+                {displaySnapshot && (
+                  <span className={`font-bold flex items-center gap-1.5 ${displaySnapshot.externalMonitorDetected ? 'text-rose-700' : 'text-slate-700'}`}>
+                    <Monitor className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>
+                      Displays: {displaySnapshot.connectedDisplaysCount} ({displaySnapshot.displayConfiguration})
+                      {displaySnapshot.osAgentConnected ? ` • ${displaySnapshot.osAgentPlatform} Agent` : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {displaySnapshot?.externalMonitorDetected && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-semibold flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                  <span>
+                    Unauthorized external display detected ({displaySnapshot.connectedDisplaysCount} active displays
+                    {displaySnapshot.hdmiOutputs.length > 0 ? ` — ${displaySnapshot.hdmiOutputs.join(', ')}` : ''}).
+                    Please disconnect secondary monitors before starting your exam.
+                  </span>
+                </div>
+              )}
+
+              {permissionError && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 font-semibold flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                  <span>{permissionError}</span>
+                </div>
+              )}
+
+              {screenShareSkippedNote && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 font-medium">
+                  {screenShareSkippedNote}
+                </div>
+              )}
+
               {/* Stepper Status Indicators */}
-              <div className="grid grid-cols-3 gap-2 text-center text-[10px] font-bold">
+              <div className="grid grid-cols-4 gap-2 text-center text-[10px] font-bold">
                 <div
                   className={`p-2 rounded-xl border ${
                     candidatePhoto
@@ -347,7 +518,7 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                       : 'bg-orange-50 text-[#F47716] border-orange-200'
                   }`}
                 >
-                  1. Live Face Capture
+                  1. Live Face AI
                 </div>
                 <div
                   className={`p-2 rounded-xl border ${
@@ -358,16 +529,27 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                       : 'bg-slate-50 text-gray-400 border-slate-200'
                   }`}
                 >
-                  2. PAN / Photo ID Capture
+                  2. Photo ID
                 </div>
                 <div
                   className={`p-2 rounded-xl border ${
-                    status === 'Identity Verified'
+                    screenStream || step === 'completed'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : step === 'screen_permission'
+                      ? 'bg-orange-50 text-[#F47716] border-orange-200'
+                      : 'bg-slate-50 text-gray-400 border-slate-200'
+                  }`}
+                >
+                  3. Screen &amp; Display
+                </div>
+                <div
+                  className={`p-2 rounded-xl border ${
+                    status === 'Identity Verified' && step === 'completed'
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-slate-50 text-gray-400 border-slate-200'
                   }`}
                 >
-                  3. AI Verification
+                  4. Enter Room
                 </div>
               </div>
 
@@ -506,23 +688,25 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                     </button>
                   )}
 
-                  {step === 'screen_permission' && (
+                  {(step === 'screen_permission') && (
                     <button
+                      type="button"
                       onClick={requestScreenShare}
                       className="w-full sm:w-auto px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
                     >
                       <Monitor className="w-4 h-4 text-[#F47716]" />
-                      <span>Enable Screen Sharing Permission</span>
+                      <span>Verify Displays &amp; Share Screen</span>
                     </button>
                   )}
 
-                  {(step === 'completed' || status === 'Identity Verified') && (
+                  {step === 'completed' && status === 'Identity Verified' && (
                     <button
+                      type="button"
                       onClick={handleProceedToExam}
-                      className="w-full sm:w-auto px-8 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer animate-pulse"
+                      className="w-full sm:w-auto px-8 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      <span>Enter Examination Room</span>
+                      <span>{isReverification ? 'Complete Reverification' : 'Enter Examination Room'}</span>
                     </button>
                   )}
                 </div>

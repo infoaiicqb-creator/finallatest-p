@@ -1,3 +1,5 @@
+import { invalidateAdminCache } from '../utils/adminDataCache';
+
 const API_BASE = '/api';
 const REMEMBER_ME_KEY = 'aicqb_remember_me';
 
@@ -113,18 +115,27 @@ export function getDeviceInfo(): string {
   }
 }
 
-// In-flight GET request deduplication (prevents duplicate concurrent GETs while guaranteeing fresh reads)
+// In-flight GET request deduplication + short micro-TTL cache (immediately cleared on any mutation)
 const inFlightGets = new Map<string, Promise<any>>();
 const getResponseCache = new Map<string, { data: any; expiresAt: number }>();
-const CACHEABLE_GET_PATHS: string[] = [];
-const GET_CACHE_TTL_MS = 0;
+const GET_CACHE_TTL_MS = 3500;
 
-function isCacheableGet(_endpoint: string): boolean {
-  return false;
+function isCacheableGet(endpoint: string): boolean {
+  return endpoint.startsWith('/admin/') ||
+    endpoint.startsWith('/certifications') ||
+    endpoint.startsWith('/exams') ||
+    endpoint.startsWith('/payments/admin') ||
+    endpoint.startsWith('/certificates/admin') ||
+    endpoint.startsWith('/content/');
+}
+
+function normalizeCacheEndpoint(endpoint: string): string {
+  return endpoint.replace(/([?&])_t=\d+&?/g, '$1').replace(/[?&]$/, '');
 }
 
 export function clearApiCache() {
   getResponseCache.clear();
+  invalidateAdminCache();
 }
 
 async function request(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<any> {
@@ -135,10 +146,10 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
 
   // Invalidate cached read data on any mutation
   if (method !== 'GET') {
-    getResponseCache.clear();
+    clearApiCache();
   }
 
-  const cacheKey = `${token || 'anon'}::${endpoint}`;
+  const cacheKey = `${token || 'anon'}::${normalizeCacheEndpoint(endpoint)}`;
 
   if (method === 'GET') {
     if (isCacheableGet(endpoint)) {
@@ -500,23 +511,52 @@ export const api = {
   logProctoringEvent: (body: {
     attemptId?: string;
     scheduleId?: string;
+    examinationId?: string;
+    certificationId?: string;
+    certificationCode?: string;
+    certificationName?: string;
     candidateId?: string;
     candidateName?: string;
-    eventType: string;
+    eventType?: string;
+    violationType?: string;
     details?: string;
     snapshot?: string | null;
+    evidenceRef?: string | null;
+    peopleCount?: number | null;
+    faceVisible?: boolean | null;
+    identityMatchScore?: number | null;
+    displayCount?: number | null;
+    displayConfiguration?: string | null;
+    osAgentDetected?: boolean;
+    hdmiOutputs?: any[];
+    displays?: any[];
+    clientEventId?: string;
+    syncedFromOfflineQueue?: boolean;
     timestamp?: string;
+    events?: any[];
   }) => request('/exams/proctoring/log-event', { method: 'POST', body: JSON.stringify(body) }),
+  getCandidateProctoringBaseline: () => request('/exams/proctoring/baseline'),
+  sendProctoringHeartbeat: (body: any) =>
+    request('/exams/proctoring/heartbeat', { method: 'POST', body: JSON.stringify(body) }),
+  reportDisplayAgentTelemetry: (body: any) =>
+    request('/exams/proctoring/display-agent/report', { method: 'POST', body: JSON.stringify(body) }),
   saveIdentityVerification: (body: {
+    attemptId?: string;
     scheduleId: string;
+    examinationId?: string;
     candidatePhoto: string;
     idCardPhoto: string;
+    registeredPhotoCompared?: boolean;
     matchScore?: number;
+    faceDistance?: number | null;
+    aiModelUsed?: string;
+    peopleDetected?: number;
+    isReverification?: boolean;
     verificationStatus?: string;
   }) => request('/exams/proctoring/identity-verification', { method: 'POST', body: JSON.stringify(body) }),
   exitExamSession: (body: { attemptId?: string; scheduleId?: string; answers?: Record<string, any>; answerValues?: Record<string, string> }) =>
     request('/exams/exit', { method: 'POST', body: JSON.stringify(body) }),
-  reviewSessionAdmin: (body: { scheduleId?: string; attemptId?: string; status: string; notes?: string }) =>
+  reviewSessionAdmin: (body: { scheduleId?: string; attemptId?: string; eventId?: string; status: string; violationStatus?: string; notes?: string }) =>
     request('/exams/admin/review-session', { method: 'POST', body: JSON.stringify(body) }),
 
   // Certificates
@@ -614,7 +654,17 @@ export const api = {
     request('/exams/admin/questions/bulk-import', { method: 'POST', body: JSON.stringify(body) }),
   updateAdminQuestion: (id: string, body: any) => request(`/exams/admin/questions/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteAdminQuestion: (id: string) => request(`/exams/admin/questions/${id}`, { method: 'DELETE' }),
-  getAdminMonitoring: () => request('/exams/admin/monitoring'),
+  getAdminMonitoring: (filters?: { candidate?: string; examination?: string; violationType?: string; date?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.candidate) params.set('candidate', filters.candidate);
+    if (filters?.examination) params.set('examination', filters.examination);
+    if (filters?.violationType && filters.violationType !== 'All') params.set('violationType', filters.violationType);
+    if (filters?.date) params.set('date', filters.date);
+    const qs = params.toString();
+    return request(`/exams/admin/monitoring${qs ? `?${qs}` : ''}`);
+  },
+  getAdminMonitoringSessionDetails: (attemptId: string) =>
+    request(`/exams/admin/monitoring/${encodeURIComponent(attemptId)}`),
   getAdminResults: () => request('/exams/admin/results'),
 
   // Admin Finance & Payment CRUD

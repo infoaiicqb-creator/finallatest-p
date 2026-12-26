@@ -4,6 +4,7 @@ import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { CountryFlag } from '../../components/CountryFlag';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   CreditCard,
   DollarSign,
@@ -35,8 +36,10 @@ import {
 } from 'lucide-react';
 
 export const AdminFinance: React.FC = () => {
-  const [financeData, setFinanceData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const initialFinanceCache = getAdminCache<any>('admin_finance_payments');
+  const initialCertOptsCache = getAdminCache<any[]>('admin_finance_cert_options') || [];
+  const [financeData, setFinanceData] = useState<any>(() => initialFinanceCache);
+  const [loading, setLoading] = useState(() => !initialFinanceCache);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filterTab, setFilterTab] = useState<'all' | 'success' | 'failed' | 'pending' | 'inr' | 'usd'>('all');
@@ -85,29 +88,31 @@ export const AdminFinance: React.FC = () => {
   };
 
   useEffect(() => {
-    loadFinance(false);
-    const interval = setInterval(() => {
-      loadFinance(true);
-    }, 15000);
+    loadFinance(Boolean(getAdminCache('admin_finance_payments')));
+    if (initialCertOptsCache.length > 0) {
+      setCertOptions(initialCertOptsCache);
+    }
     api.getCertifications().then((res) => {
       if (res && res.success && Array.isArray(res.certifications)) {
         setCertOptions(res.certifications);
+        setAdminCache('admin_finance_cert_options', res.certifications);
       }
     }).catch(() => {});
-    return () => clearInterval(interval);
   }, []);
 
   const loadFinance = async (silent = false) => {
+    const existingCached = getAdminCache<any>('admin_finance_payments');
     try {
-      if (!silent && !financeData) setLoading(true);
+      if (!silent && !financeData && !existingCached) setLoading(true);
       else if (!silent) setRefreshing(true);
       const res = await api.getAdminPayments();
       if (res.success) {
         setFinanceData(res);
+        setAdminCache('admin_finance_payments', res);
       }
     } catch (err) {
       console.error('Failed to load finance data:', err);
-      if (!silent) showToast('Failed to load real finance records', 'error');
+      if (!silent && !financeData && !existingCached) showToast('Failed to load real finance records', 'error');
     } finally {
       setLoading(false);
       setRefreshing(false);

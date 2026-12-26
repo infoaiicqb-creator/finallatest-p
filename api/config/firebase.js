@@ -405,13 +405,23 @@ export async function incrementCounterInFirestore(sequenceName, initialVal = 1) 
 /**
  * Query documents from Firebase Firestore safely (with option to propagate errors when strict read is required)
  */
-export async function fetchCollectionFromFirestore(collectionName, queryBuilder = null, { strict = false, timeoutMs = 8000 } = {}) {
+export async function fetchCollectionFromFirestore(
+  collectionName,
+  queryBuilder = null,
+  { strict = false, timeoutMs = 8000, selectFields = null, limitCount = null } = {}
+) {
   const dbInstance = getFirestore();
   if (!dbInstance || !connectionStatus.isConnected) return [];
   try {
     let ref = dbInstance.collection(collectionName);
     if (typeof queryBuilder === 'function') {
       ref = queryBuilder(ref);
+    }
+    if (Array.isArray(selectFields) && selectFields.length > 0 && typeof ref.select === 'function') {
+      ref = ref.select(...selectFields);
+    }
+    if (typeof limitCount === 'number' && limitCount > 0 && typeof ref.limit === 'function') {
+      ref = ref.limit(limitCount);
     }
     const snap = await Promise.race([
       ref.get(),

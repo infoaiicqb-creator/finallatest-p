@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   Building2,
   Plus,
@@ -40,8 +41,9 @@ interface TrainingPartner {
 }
 
 export const AdminPartners: React.FC = () => {
-  const [partners, setPartners] = useState<TrainingPartner[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialPartners = getAdminCache<TrainingPartner[]>('admin_partners_list') || [];
+  const [partners, setPartners] = useState<TrainingPartner[]>(() => initialPartners);
+  const [loading, setLoading] = useState(() => initialPartners.length === 0);
   const [saving, setSaving] = useState(false);
 
   // Filters
@@ -82,27 +84,32 @@ export const AdminPartners: React.FC = () => {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const fetchPartners = async () => {
+  const fetchPartners = async (silent: any = false) => {
+    const isSilent = silent === true;
+    const existingCached = getAdminCache<TrainingPartner[]>('admin_partners_list');
     try {
-      if (partners.length === 0) setLoading(true);
+      if (!isSilent && partners.length === 0 && !existingCached) setLoading(true);
       const res = await api.getAdminPartners();
       if (res.success && Array.isArray(res.partners)) {
         setPartners(res.partners);
+        setAdminCache('admin_partners_list', res.partners);
       }
     } catch (err) {
       console.error('Failed to load training partners:', err);
-      showToast('Failed to load training partners from server', 'error');
+      if (!isSilent && partners.length === 0) {
+        showToast('Failed to load training partners from server', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchPartners();
+    fetchPartners(initialPartners.length > 0);
   }, []);
 
   useFirestoreRealtimeSync(['trainingPartners'], () => {
-    fetchPartners();
+    fetchPartners(true);
   });
 
   const openAddModal = () => {

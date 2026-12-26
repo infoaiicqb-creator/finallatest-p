@@ -12,6 +12,9 @@ import {
   getExamAttemptResult,
   logProctoringEvent,
   saveIdentityVerification,
+  getCandidateProctoringBaseline,
+  upsertProctoringSessionHeartbeat,
+  reportNativeDisplayAgent,
   exitExamSession,
   reviewSessionAdmin,
   createExamAdmin,
@@ -23,6 +26,7 @@ import {
   updateQuestionAdmin,
   deleteQuestionAdmin,
   getExamMonitoringAdmin,
+  getExamMonitoringSessionDetailsAdmin,
   getResultsAdmin,
   getExamLevels,
   createExamLevel,
@@ -49,6 +53,9 @@ router.post('/feedback', authenticate, submitExamFeedback);
 router.get('/result/:attemptId', authenticate, getExamAttemptResult);
 router.post('/proctoring/log-event', authenticate, logProctoringEvent);
 router.post('/proctoring/identity-verification', authenticate, saveIdentityVerification);
+router.get('/proctoring/baseline', authenticate, getCandidateProctoringBaseline);
+router.post('/proctoring/heartbeat', authenticate, upsertProctoringSessionHeartbeat);
+router.post('/proctoring/display-agent/report', authenticate, reportNativeDisplayAgent);
 router.post('/exit', authenticate, exitExamSession);
 
 // Admin Exam CRUD
@@ -65,6 +72,7 @@ router.delete('/admin/questions/:id', authenticate, requireAdmin, deleteQuestion
 
 // Admin Monitoring & Results
 router.get('/admin/monitoring', authenticate, requireAdmin, getExamMonitoringAdmin);
+router.get('/admin/monitoring/:attemptId', authenticate, requireAdmin, getExamMonitoringSessionDetailsAdmin);
 router.post('/admin/review-session', authenticate, requireAdmin, reviewSessionAdmin);
 router.get('/admin/results', authenticate, requireAdmin, getResultsAdmin);
 

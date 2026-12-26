@@ -217,6 +217,11 @@ export const ALL_DB_COLLECTIONS = [
   'examRegistrations',
   'examProctoringLogs',
   'identityVerifications',
+  'examinations',
+  'proctoring_sessions',
+  'proctoring_events',
+  'identity_verifications',
+  'display_monitoring_events',
   'results',
   'examFeedback',
   'payments',
@@ -564,10 +569,10 @@ export const db = {
       maxAgeMs !== undefined
         ? maxAgeMs
         : process.env.VERCEL
-          ? 2000
+          ? 15000
           : watchersStarted
-            ? 30000
-            : 8000;
+            ? 60000
+            : 15000;
 
     const now = Date.now();
     const lastSync = firestoreHydratedAt[name] || 0;
@@ -610,6 +615,28 @@ export const db = {
     const unique = Array.from(new Set((Array.isArray(names) ? names : [names]).filter(Boolean)));
     await Promise.all(unique.map(col => this.hydrateCollection(col, opts)));
     return true;
+  },
+
+  /**
+   * Fast projection reader for dashboard/summary endpoints when full base64 blobs are unneeded.
+   * Uses in-memory cache immediately if fresh, otherwise fetches only requested Firestore fields.
+   */
+  async readLightCollection(name, selectFields = [], { maxAgeMs = 15000, limitCount = null } = {}) {
+    const fbStatus = getFirebaseStatus();
+    if (!fbStatus.isConnected) return loadCollection(name);
+
+    const lastSync = firestoreHydratedAt[name] || 0;
+    if (lastSync && Date.now() - lastSync < maxAgeMs && Array.isArray(cache[name])) {
+      return cache[name];
+    }
+
+    const docs = await fetchCollectionFromFirestore(name, null, {
+      strict: false,
+      timeoutMs: 12000,
+      selectFields: selectFields && selectFields.length > 0 ? selectFields : null,
+      limitCount,
+    });
+    return Array.isArray(docs) ? docs : loadCollection(name);
   },
 
   invalidateCache(name) {
@@ -671,6 +698,10 @@ const WATCHED_FIRESTORE_COLLECTIONS = [
   'learningMaterials',
   'identityVerifications',
   'examProctoringLogs',
+  'proctoring_sessions',
+  'proctoring_events',
+  'identity_verifications',
+  'display_monitoring_events',
   'systemSettings',
   'counters',
   'auditLogs',

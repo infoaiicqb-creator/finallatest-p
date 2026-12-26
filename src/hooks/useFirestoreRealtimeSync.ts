@@ -1,7 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
-import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { auth, db } from '../config/firebase';
+import { invalidateAdminCache } from '../utils/adminDataCache';
 
 const SYNC_CHANNEL_NAME = 'aicqb_realtime_sync';
 const SYNC_EVENT_NAME = 'aicqb:data-synced';
@@ -32,6 +30,10 @@ function dispatchToSubscribers(changedCols: string[]) {
 async function pollRemoteVersions() {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
   if (subscribers.size === 0) return;
+  // Skip redundant polling whenever SSE stream is actively open and connected
+  if (sharedEventSource && typeof EventSource !== 'undefined' && sharedEventSource.readyState === EventSource.OPEN) {
+    return;
+  }
   try {
     const res = await fetch(`/api/realtime/versions?_t=${Date.now()}`, {
       cache: 'no-store',
@@ -114,8 +116,7 @@ function ensureSharedTransport() {
   }
 
   if (!sharedPollTimer) {
-    pollRemoteVersions();
-    sharedPollTimer = window.setInterval(pollRemoteVersions, 6000);
+    sharedPollTimer = window.setInterval(pollRemoteVersions, 12000);
   }
 }
 
@@ -153,6 +154,7 @@ export function subscribeRealtimeCollections(
 
 export function broadcastDataSync(hint: string = 'all') {
   try {
+    invalidateAdminCache();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME, { detail: { hint, at: Date.now() } }));
     }
@@ -166,14 +168,14 @@ export function broadcastDataSync(hint: string = 'all') {
 
 /**
  * Keeps Admin & Candidate screens synchronized with Backend Database & Firestore in real time.
- * Combines shared Server-Sent Events (SSE), cross-instance Firestore version polling,
- * Firestore client onSnapshot listeners, BroadcastChannel, DOM events, and visibility focus hooks.
+ * Uses ONE shared Server-Sent Events (SSE) stream (with fallback version check when SSE disconnects),
+ * BroadcastChannel, and DOM sync events — avoiding per-page Firestore collection snapshot storms.
  */
 export function useFirestoreRealtimeSync(
   collections: string[],
   onSync: () => void,
   deps: any[] = [],
-  minIntervalMs = 1500
+  minIntervalMs = 2000
 ) {
   const onSyncRef = useRef(onSync);
   onSyncRef.current = onSync;
@@ -186,17 +188,16 @@ export function useFirestoreRealtimeSync(
       const now = Date.now();
       if (now - lastRunAt < minIntervalMs) return;
       lastRunAt = now;
+      invalidateAdminCache();
       onSyncRef.current();
     };
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         pollRemoteVersions();
-        triggerSafe();
       }
     };
 
-    window.addEventListener('focus', triggerSafe);
     window.addEventListener(SYNC_EVENT_NAME, triggerSafe);
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -210,52 +211,13 @@ export function useFirestoreRealtimeSync(
       }
     } catch (_) {}
 
-    let unsubscribers: Array<() => void> = [];
-    const clearSnapshotListeners = () => {
-      for (const unsub of unsubscribers) {
-        try { unsub(); } catch (_) {}
-      }
-      unsubscribers = [];
-    };
-
-    const attachSnapshotListeners = (fbUser: any) => {
-      clearSnapshotListeners();
-      if (!fbUser || !db) return;
-      for (const colName of collections) {
-        try {
-          const q = query(collection(db, colName), limit(100));
-          let isInitial = true;
-          const unsub = onSnapshot(
-            q,
-            () => {
-              if (isInitial) {
-                isInitial = false;
-                return;
-              }
-              triggerSafe();
-            },
-            () => {}
-          );
-          unsubscribers.push(unsub);
-        } catch (_) {}
-      }
-    };
-
-    attachSnapshotListeners(auth.currentUser);
-    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      attachSnapshotListeners(fbUser);
-    });
-
     return () => {
       unsubscribeStream();
-      unsubAuth();
-      window.removeEventListener('focus', triggerSafe);
       window.removeEventListener(SYNC_EVENT_NAME, triggerSafe);
       document.removeEventListener('visibilitychange', onVisibility);
       if (bc) {
         try { bc.close(); } catch (_) {}
       }
-      clearSnapshotListeners();
     };
   }, [collectionsKey, minIntervalMs, ...deps]);
 }

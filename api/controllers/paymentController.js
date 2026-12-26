@@ -543,7 +543,7 @@ export async function createOrder(req, res) {
     }
 
     let isReEnrollmentOrder = false;
-    const paidCycleQuota = 1;
+    const paidCycleQuota = 3;
 
     if (matchingExamEnrollment && isVerifiedPaidEnrollmentRecord(matchingExamEnrollment)) {
       const eeMaxAtts = paidCycleQuota;
@@ -626,7 +626,7 @@ export async function createOrder(req, res) {
       }
     }
 
-    if (!isReEnrollmentOrder && completedAttempts.length >= 1) {
+    if (!isReEnrollmentOrder && completedAttempts.length >= paidCycleQuota) {
       isReEnrollmentOrder = true;
     }
 
@@ -1003,6 +1003,8 @@ async function fulfillVerifiedPayment({
     code: payment.certificationCode || 'AIICQB-CERT',
   };
 
+  await hydrateCandidateStateFromFirestore(effectiveUid, effectiveCandidateId, effectiveEmail).catch(() => false);
+
   const targetCertLevel = canonicalLevelName(payment.certificationLevel || payment.certification_level || payment.levelName || cert.level || 'Professional Level');
   const scopedExamId = getScopedExamId(cert.id, targetCertLevel);
   const scopedExamCode = getLevelExamCode(cert.code, targetCertLevel);
@@ -1023,31 +1025,74 @@ async function fulfillVerifiedPayment({
       (e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
       matchesRecordLevel(e, targetCertLevel)
   );
-  let prevEnrollment = existingEnrollmentsForLevel[existingEnrollmentsForLevel.length - 1] || null;
-  const maxAllowedAttemptsForCycle = 1;
-  const existingExhaustedEnrollment = prevEnrollment && (
-    isExamFailedStatus(prevEnrollment) ||
-    String(prevEnrollment.status || '').toLowerCase() === 'exhausted' ||
-    String(prevEnrollment.status || '').toLowerCase() === 'exam_failed' ||
-    Number(prevEnrollment.attemptsRemaining) === 0
+  const existingExamEnrollmentForLevel = db.findOne(
+    'examEnrollments',
+    e =>
+      matchCandidateRecord(e, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+      (e.examId === scopedExamId ||
+        ((e.certificationId === cert.id || (cert.code && normCodeVal(e.certificationCode) === normCodeVal(cert.code))) &&
+          matchesRecordLevel(e, targetCertLevel)))
   );
-  const isReEnrollmentPayment = Boolean(payment.isReEnrollment || existingExhaustedEnrollment);
-  const prevCycleNumber = Number(prevEnrollment?.attemptCycle || 1);
+  const existingSchedulesForLevel = db.find(
+    'examSchedules',
+    s =>
+      matchCandidateRecord(s, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+      (s.certificationId === cert.id || (cert.code && normCodeVal(s.certificationCode) === normCodeVal(cert.code))) &&
+      matchesRecordLevel(s, targetCertLevel) &&
+      s.status !== 'completed'
+  );
+  const completedAttemptsForLevelAll = db.find(
+    'examAttempts',
+    a =>
+      matchCandidateRecord(a, effectiveUid, effectiveCandidateId, effectiveEmail) &&
+      (a.examId === scopedExamId ||
+        ((a.certificationId === cert.id || (cert.code && normCodeVal(a.certificationCode) === normCodeVal(cert.code))) &&
+          matchesRecordLevel(a, targetCertLevel))) &&
+      (a.submitted === true || ['submitted', 'completed'].includes(String(a.status || '').toLowerCase()))
+  );
+
+  let prevEnrollment = existingEnrollmentsForLevel[existingEnrollmentsForLevel.length - 1] || null;
+  const maxAllowedAttemptsForCycle = 3;
+  const anyExhaustedEnrollment = existingEnrollmentsForLevel.some(e =>
+    isExamFailedStatus(e) ||
+    String(e.status || '').toLowerCase() === 'exhausted' ||
+    String(e.status || '').toLowerCase() === 'exam_failed' ||
+    Number(e.attemptsRemaining) === 0
+  );
+  const existingExhaustedExamEnrollment = existingExamEnrollmentForLevel && (
+    isExamFailedStatus(existingExamEnrollmentForLevel) ||
+    Boolean(existingExamEnrollmentForLevel.reEnrollRequired) ||
+    Number(existingExamEnrollmentForLevel.attemptsRemaining) === 0
+  );
+  const isReEnrollmentPayment = Boolean(
+    payment.isReEnrollment ||
+    anyExhaustedEnrollment ||
+    existingExhaustedExamEnrollment ||
+    completedAttemptsForLevelAll.length >= maxAllowedAttemptsForCycle
+  );
+  const maxCycleAcrossStores = Math.max(
+    1,
+    ...existingEnrollmentsForLevel.map(e => Number(e.attemptCycle || 1)),
+    Number(existingExamEnrollmentForLevel?.attemptCycle || 1),
+    ...existingSchedulesForLevel.map(s => Number(s.attemptCycle || 1)),
+    ...completedAttemptsForLevelAll.map(a => Number(a.attemptCycle || 1))
+  );
   const nextCycleNumber = isReEnrollmentPayment
-    ? Math.max(prevCycleNumber + 1, Number(payment.targetAttemptCycle || prevCycleNumber + 1))
-    : prevCycleNumber;
-  const nextReEnrollCount = isReEnrollmentPayment ? (Number(prevEnrollment?.reEnrollmentCount || 0) + 1) : Number(prevEnrollment?.reEnrollmentCount || 0);
+    ? Math.max(maxCycleAcrossStores + 1, Number(payment.targetAttemptCycle || 2))
+    : maxCycleAcrossStores;
+  const prevReEnrollCount = Math.max(
+    0,
+    ...existingEnrollmentsForLevel.map(e => Number(e.reEnrollmentCount || 0)),
+    Number(existingExamEnrollmentForLevel?.reEnrollmentCount || 0)
+  );
+  const nextReEnrollCount = isReEnrollmentPayment ? (prevReEnrollCount + 1) : prevReEnrollCount;
 
   let enrollment = isReEnrollmentPayment ? null : prevEnrollment;
   const enrollmentId = enrollment?.id || enrollment?.enrollmentId || await generateNextEnrollmentId();
   const isBrandNewEnrollment = !enrollment;
 
   const priorAttemptsForLevel = isReEnrollmentPayment
-    ? db.find('examAttempts', a =>
-        matchCandidateRecord(a, effectiveUid, effectiveCandidateId, effectiveEmail) &&
-        (a.examId === scopedExamId || (a.certificationId === cert.id && matchesRecordLevel(a, targetCertLevel))) &&
-        ['submitted', 'completed'].includes(String(a.status || '').toLowerCase())
-      ).map(a => ({
+    ? completedAttemptsForLevelAll.map(a => ({
         attemptId: a.attemptId || a.id,
         attemptNumber: Number(a.attemptNumber || 1),
         attemptCycle: Number(a.attemptCycle || 1),
@@ -1066,12 +1111,16 @@ async function fulfillVerifiedPayment({
         : priorAttemptsForLevel)
     : [];
 
+  const supersededPrevEnrollments = [];
   if (!enrollment) {
-    if (isReEnrollmentPayment && prevEnrollment) {
-      db.updateDoc('enrollments', prevEnrollment.id, {
-        supersededByEnrollmentId: enrollmentId,
-        reEnrolledAt: paidAt,
-      });
+    if (isReEnrollmentPayment && existingEnrollmentsForLevel.length > 0) {
+      for (const oldEnr of existingEnrollmentsForLevel) {
+        const updatedOldEnr = db.updateDoc('enrollments', oldEnr.id, {
+          supersededByEnrollmentId: enrollmentId,
+          reEnrolledAt: paidAt,
+        });
+        if (updatedOldEnr) supersededPrevEnrollments.push(updatedOldEnr);
+      }
     }
     enrollment = {
       id: enrollmentId,
@@ -1272,7 +1321,7 @@ async function fulfillVerifiedPayment({
     });
   }
 
-  const existingSchedule = db.findOne(
+  const allMatchingSchedulesForLevel = db.find(
     'examSchedules',
     s =>
       matchCandidateRecord(s, effectiveUid, effectiveCandidateId, effectiveEmail) &&
@@ -1280,47 +1329,61 @@ async function fulfillVerifiedPayment({
       matchesRecordLevel(s, targetCertLevel) &&
       s.status !== 'completed'
   );
-  const activeScheduleId = existingSchedule?.id || existingSchedule?.scheduleId || `SCH-AIICQB-${Date.now().toString().slice(-6)}`;
+  // Prefer the schedule matching existingExamEnrollmentForLevel or the first one as primary activeScheduleId
+  const primaryExistingSchedule =
+    (existingExamEnrollmentForLevel?.scheduleId &&
+      allMatchingSchedulesForLevel.find(s => s.id === existingExamEnrollmentForLevel.scheduleId || s.scheduleId === existingExamEnrollmentForLevel.scheduleId)) ||
+    allMatchingSchedulesForLevel[0] ||
+    null;
+  const activeScheduleId = primaryExistingSchedule?.id || primaryExistingSchedule?.scheduleId || `SCH-AIICQB-${Date.now().toString().slice(-6)}`;
+  const updatedScheduleRecords = [];
   let scheduleRecord;
-  if (existingSchedule) {
-    scheduleRecord = db.updateDoc('examSchedules', existingSchedule.id, {
-      registrationId,
-      candidateUid: effectiveUid,
-      candidateId: effectiveCandidateId,
-      candidateEmail: effectiveEmail,
-      certificationLevel: targetCertLevel,
-      level: targetCertLevel,
-      examLevel: targetCertLevel,
-      examId: scopedExamId,
-      examCode: scopedExamCode,
-      durationMinutes: levelDuration,
-      passingPercentage: passingPct,
-      status: 'scheduled',
-      paymentStatus: 'Paid',
-      enrollmentStatus: isReEnrollmentPayment ? 'Re-Enrolled' : 'Paid',
-      examStatus: isReEnrollmentPayment ? 'Re-Enrolled' : 'Enrolled',
-      examName: cert.name,
-      isRetake: false,
-      retakeGranted: false,
-      retakeAttemptNumber: nextCycleNumber,
-      reEnrollRequired: false,
-      reEnrolled: isReEnrollmentPayment,
-      reEnrolledAt: isReEnrollmentPayment ? paidAt : (existingSchedule.reEnrolledAt || null),
-      reEnrollmentCount: nextReEnrollCount,
-      attemptCycle: nextCycleNumber,
-      cycleStartedAt: isReEnrollmentPayment ? paidAt : (existingSchedule.cycleStartedAt || paidAt),
-      totalAttemptsAllowed: maxAllowedAttemptsForCycle,
-      allowedAttempts: maxAllowedAttemptsForCycle,
-      attemptsCompleted: 0,
-      attemptsRemaining: maxAllowedAttemptsForCycle,
-      nextAttemptEligibility: true,
-      passed: false,
-      payment_id: payment.paymentId || payment.id,
-      paymentId: payment.paymentId || payment.id,
-      enrollment_id: enrollmentId,
-      enrollmentId,
-      purchasedAt: paidAt,
-    });
+  if (allMatchingSchedulesForLevel.length > 0) {
+    for (const schedToUpdate of allMatchingSchedulesForLevel) {
+      const updatedSched = db.updateDoc('examSchedules', schedToUpdate.id, {
+        registrationId,
+        candidateUid: effectiveUid,
+        candidateId: effectiveCandidateId,
+        candidateEmail: effectiveEmail,
+        certificationLevel: targetCertLevel,
+        level: targetCertLevel,
+        examLevel: targetCertLevel,
+        examId: scopedExamId,
+        examCode: scopedExamCode,
+        durationMinutes: levelDuration,
+        passingPercentage: passingPct,
+        status: 'scheduled',
+        paymentStatus: 'Paid',
+        enrollmentStatus: isReEnrollmentPayment ? 'Re-Enrolled' : 'Paid',
+        examStatus: isReEnrollmentPayment ? 'Re-Enrolled' : 'Enrolled',
+        examName: cert.name,
+        isRetake: false,
+        retakeGranted: false,
+        retakeAttemptNumber: nextCycleNumber,
+        reEnrollRequired: false,
+        reEnrolled: isReEnrollmentPayment,
+        reEnrolledAt: isReEnrollmentPayment ? paidAt : (schedToUpdate.reEnrolledAt || null),
+        reEnrollmentCount: nextReEnrollCount,
+        attemptCycle: nextCycleNumber,
+        cycleStartedAt: isReEnrollmentPayment ? paidAt : (schedToUpdate.cycleStartedAt || paidAt),
+        totalAttemptsAllowed: maxAllowedAttemptsForCycle,
+        allowedAttempts: maxAllowedAttemptsForCycle,
+        attemptsCompleted: 0,
+        attemptsRemaining: maxAllowedAttemptsForCycle,
+        nextAttemptEligibility: true,
+        passed: false,
+        lastAttemptId: null,
+        feedbackPending: false,
+        feedbackSubmitted: true,
+        payment_id: payment.paymentId || payment.id,
+        paymentId: payment.paymentId || payment.id,
+        enrollment_id: enrollmentId,
+        enrollmentId,
+        purchasedAt: paidAt,
+      });
+      if (updatedSched) updatedScheduleRecords.push(updatedSched);
+    }
+    scheduleRecord = updatedScheduleRecords.find(s => s.id === activeScheduleId) || updatedScheduleRecords[0];
   } else {
     scheduleRecord = {
       id: activeScheduleId,
@@ -1470,8 +1533,12 @@ async function fulfillVerifiedPayment({
   await Promise.allSettled([
     updatedPayment?.id ? updateDocInFirestore('payments', updatedPayment.id, updatedPayment) : Promise.resolve(),
     enrollment?.id ? syncDocToFirestore('enrollments', enrollment.id, enrollment) : Promise.resolve(),
+    ...supersededPrevEnrollments.map(oldE => syncDocToFirestore('enrollments', oldE.id, oldE)),
     invoiceRecord?.id ? syncDocToFirestore('invoices', invoiceRecord.id, invoiceRecord) : Promise.resolve(),
-    scheduleRecord?.id ? syncDocToFirestore('examSchedules', scheduleRecord.id, scheduleRecord) : Promise.resolve(),
+    ...updatedScheduleRecords.map(sRec => syncDocToFirestore('examSchedules', sRec.id, sRec)),
+    scheduleRecord?.id && !updatedScheduleRecords.some(sRec => sRec.id === scheduleRecord.id)
+      ? syncDocToFirestore('examSchedules', scheduleRecord.id, scheduleRecord)
+      : Promise.resolve(),
     examRegistrationRecord?.id ? syncDocToFirestore('examRegistrations', examRegistrationRecord.id, examRegistrationRecord) : Promise.resolve(),
   ]);
 

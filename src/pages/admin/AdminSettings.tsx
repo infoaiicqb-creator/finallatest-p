@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   Settings,
   Users,
@@ -32,7 +33,10 @@ export const AdminSettings: React.FC = () => {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState('');
 
-  const [settingsForm, setSettingsForm] = useState({
+  const initialSettingsCache = getAdminCache<any>('admin_settings_form');
+  const initialFbStatusCache = getAdminCache<any>('admin_settings_fb_status');
+
+  const [settingsForm, setSettingsForm] = useState(() => initialSettingsCache || {
     ceoName: '',
     ceoTitle: 'Chief Executive Officer (CEO)',
     ceoSignature: '',
@@ -45,7 +49,7 @@ export const AdminSettings: React.FC = () => {
     razorpayKeySecret: '',
   });
 
-  const [firebaseStatus, setFirebaseStatus] = useState<any>(null);
+  const [firebaseStatus, setFirebaseStatus] = useState<any>(() => initialFbStatusCache);
   const [testingFirebase, setTestingFirebase] = useState(false);
   const [syncingFirebase, setSyncingFirebase] = useState(false);
   const [firebaseTestResult, setFirebaseTestResult] = useState<any>(null);
@@ -71,6 +75,7 @@ export const AdminSettings: React.FC = () => {
       const res = await api.getFirebaseStatus();
       if (res && res.success && res.status) {
         setFirebaseStatus(res.status);
+        setAdminCache('admin_settings_fb_status', res.status);
         setFirebaseForm((prev) => ({
           ...prev,
           projectId: res.status.projectId || prev.projectId,
@@ -129,7 +134,7 @@ export const AdminSettings: React.FC = () => {
     try {
       const res = await api.getAdminSettings();
       if (res.success && res.settings) {
-        setSettingsForm({
+        const nextForm = {
           ceoName: res.settings.ceoName || '',
           ceoTitle: res.settings.ceoTitle || '',
           ceoSignature: res.settings.ceoSignature || '',
@@ -140,7 +145,9 @@ export const AdminSettings: React.FC = () => {
           supportEmail: res.settings.supportEmail || '',
           razorpayKeyId: res.settings.razorpayKeyId || '',
           razorpayKeySecret: res.settings.razorpayKeySecret ? '••••••••••••••••' : '',
-        });
+        };
+        setSettingsForm(nextForm);
+        setAdminCache('admin_settings_form', nextForm);
       }
     } catch (e) {
       console.error(e);

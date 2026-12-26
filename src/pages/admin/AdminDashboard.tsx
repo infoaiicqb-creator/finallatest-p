@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { CountryFlag } from '../../components/CountryFlag';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   Users,
   Award,
@@ -33,8 +34,9 @@ import {
 
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
-  const [stats, setStats] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const initialDashboardCache = getAdminCache<any>('admin_dashboard:all::');
+  const [stats, setStats] = useState<any>(() => initialDashboardCache);
+  const [loading, setLoading] = useState(() => !initialDashboardCache);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
@@ -43,17 +45,20 @@ export const AdminDashboard: React.FC = () => {
   const [endDate, setEndDate] = useState<string>('');
 
   useEffect(() => {
-    loadDashboard(true);
-    // Live dynamic polling every 15 seconds to ensure 100% synchronized state
-    const interval = setInterval(() => {
-      loadDashboard(true);
-    }, 15000);
-    return () => clearInterval(interval);
+    const cacheKey = `admin_dashboard:${dateFilter}:${startDate}:${endDate}`;
+    const cached = getAdminCache<any>(cacheKey);
+    if (cached) {
+      setStats(cached);
+      setLoading(false);
+    }
+    loadDashboard(Boolean(cached));
   }, [dateFilter, startDate, endDate]);
 
   const loadDashboard = async (silent = true) => {
+    const cacheKey = `admin_dashboard:${dateFilter}:${startDate}:${endDate}`;
+    const existingCached = getAdminCache<any>(cacheKey);
     try {
-      if (!silent && !stats) setLoading(true);
+      if (!silent && !stats && !existingCached) setLoading(true);
       else setIsRefreshing(true);
       setLoadError(null);
 
@@ -66,15 +71,18 @@ export const AdminDashboard: React.FC = () => {
       const res = await api.getAdminDashboard(params);
       if (res && res.success && res.stats) {
         setStats(res.stats);
+        setAdminCache(cacheKey, res.stats);
         setLastRefreshed(new Date());
-      } else {
+      } else if (!stats && !existingCached) {
         setStats(null);
         setLoadError(res?.message || 'Failed to load dashboard metrics from Firebase.');
       }
     } catch (err: any) {
       console.error('Failed to load admin stats:', err);
-      setStats(null);
-      setLoadError(err?.message || 'Failed to load dashboard metrics from Firebase.');
+      if (!stats && !existingCached) {
+        setStats(null);
+        setLoadError(err?.message || 'Failed to load dashboard metrics from Firebase.');
+      }
     } finally {
       setLoading(false);
       setIsRefreshing(false);

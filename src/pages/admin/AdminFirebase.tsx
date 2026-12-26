@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { firebaseConfig } from '../../config/firebase';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
 import {
   Cloud,
   Database,
@@ -31,9 +32,10 @@ import {
 } from 'lucide-react';
 
 export const AdminFirebase: React.FC = () => {
-  const [status, setStatus] = useState<any>(null);
-  const [collections, setCollections] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialFbCache = getAdminCache<{ status: any; collections: any[] }>('admin_firebase_overview');
+  const [status, setStatus] = useState<any>(() => initialFbCache?.status || null);
+  const [collections, setCollections] = useState<any[]>(() => initialFbCache?.collections || []);
+  const [loading, setLoading] = useState(() => !initialFbCache);
   const [testing, setTesting] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncingSingle, setSyncingSingle] = useState<string | null>(null);
@@ -79,6 +81,9 @@ export const AdminFirebase: React.FC = () => {
         api.getFirebaseCollections(),
       ]);
 
+      const nextStatus = statusRes?.success ? statusRes.status : status;
+      const nextCols = colRes?.success && colRes.collections ? colRes.collections : collections;
+
       if (statusRes?.success) {
         setStatus(statusRes.status);
         setManualForm((prev) => ({
@@ -90,6 +95,13 @@ export const AdminFirebase: React.FC = () => {
 
       if (colRes?.success && colRes.collections) {
         setCollections(colRes.collections);
+      }
+
+      if (nextStatus || nextCols.length > 0) {
+        setAdminCache('admin_firebase_overview', {
+          status: nextStatus,
+          collections: nextCols,
+        });
       }
     } catch (err) {
       console.error('Failed to load Firebase status:', err);
