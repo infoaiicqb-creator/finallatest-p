@@ -133,6 +133,15 @@ body {
   }
 }
 
+@keyframes partnerMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
 .animate-hero-1 {
   animation: heroFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
 }
@@ -166,6 +175,16 @@ body {
 }
 .animate-btn-shine {
   animation: btnShine 3.6s ease-in-out infinite;
+}
+.animate-partner-marquee {
+  display: flex;
+  width: max-content;
+  animation: partnerMarquee 32s linear infinite;
+  will-change: transform;
+}
+.partner-marquee-wrapper:hover .animate-partner-marquee,
+.partner-marquee-wrapper:active .animate-partner-marquee {
+  animation-play-state: paused;
 }
 
 /* Always keep official Razorpay Checkout container above fixed headers and mobile bottom nav */
@@ -214,7 +233,8 @@ body {
   .animate-pulse-glow,
   .animate-map-breath,
   .animate-gradient-text,
-  .animate-btn-shine {
+  .animate-btn-shine,
+  .animate-partner-marquee {
     animation: none !important;
   }
 }

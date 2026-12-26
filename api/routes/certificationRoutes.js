@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   getCertifications,
+  getCertificationPricing,
   getCertificationById,
   getCandidateCertificationStatus,
   enrollCertification,
@@ -31,6 +32,7 @@ const router = express.Router();
 
 // General & Candidate routes
 router.get('/', optionalAuthenticate, getCertifications);
+router.get('/pricing', optionalAuthenticate, getCertificationPricing);
 router.get('/candidate-status', authenticate, getCandidateCertificationStatus);
 router.post('/enroll', optionalAuthenticate, enrollCertification);
 

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { CertificateModal } from '../../components/CertificateModal';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import {
   ShieldCheck,
   Search,
@@ -86,7 +87,13 @@ export const CandidateVerify: React.FC = () => {
   const [result, setResult] = useState<any>(null);
   const [selectedCertIndex, setSelectedCertIndex] = useState(0);
   const [showModal, setShowModal] = useState(false);
-  const [myCertificates, setMyCertificates] = useState<any[]>([]);
+  const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
+  const [myCertificates, setMyCertificates] = useState<any[]>(() => {
+    const verifyHit = getPortalCache<any[]>(cacheScope, 'verify_my_certs');
+    if (verifyHit) return verifyHit;
+    const certsHit = getPortalCache<{ earned?: any[] }>(cacheScope, 'certificates');
+    return certsHit?.earned || [];
+  });
   const [recentLookups, setRecentLookups] = useState<RecentVerification[]>(() => {
     try {
       const raw = localStorage.getItem(RECENT_STORAGE_KEY);
@@ -119,6 +126,7 @@ export const CandidateVerify: React.FC = () => {
 
         if (certRes && certRes.success && Array.isArray(certRes.certificates)) {
           setMyCertificates(certRes.certificates);
+          setPortalCache(cacheScope, 'verify_my_certs', certRes.certificates);
           if (!queryId && certRes.certificates.length > 0 && !certId) {
             const firstCertNo =
               certRes.certificates[0].certificateNo || certRes.certificates[0].certificateNumber;

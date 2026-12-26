@@ -3,28 +3,31 @@ import { Link } from 'react-router-dom';
 import { Check, Loader2 } from 'lucide-react';
 import { api } from '../../services/api';
 import { formatUsd, getUsdPrice } from '../../utils/currency';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 
 export const PricingPlans: React.FC = () => {
   const [plans, setPlans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    let active = true;
+  const loadPlans = () => {
     api
       .getPricingPlans()
       .then((res) => {
-        if (active && res?.success && Array.isArray(res.plans)) {
+        if (res?.success && Array.isArray(res.plans)) {
           setPlans(res.plans);
         }
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setLoading(false);
+        setLoading(false);
       });
-    return () => {
-      active = false;
-    };
+  };
+
+  useEffect(() => {
+    loadPlans();
   }, []);
+
+  useFirestoreRealtimeSync(['pricingPlans', 'systemSettings'], loadPlans, []);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-12">
@@ -69,7 +72,7 @@ export const PricingPlans: React.FC = () => {
                     <h3 className="text-lg font-bold text-[#10264B]">{plan.name}</h3>
                     <div className="mt-2 flex items-baseline">
                       <span className="text-3xl font-black text-[#10264B]">
-                        {formatUsd(getUsdPrice({ examFeeUSD: plan.priceUSD, examFeeINR: plan.priceINR }))}
+                        {formatUsd(getUsdPrice({ examFeeUSD: plan.priceUSD, examFeeINR: plan.priceINR }, 0))}
                       </span>
                       <span className="text-xs text-gray-400 ml-1.5">
                         {String(plan.period || 'USD / level').replace(/\bINR\b/gi, 'USD')}

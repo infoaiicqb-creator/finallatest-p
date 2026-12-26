@@ -247,3 +247,65 @@ export function resolveCompanyPartnersForDisplay(dbPartners: any[] = []) {
   return list;
 }
 
+export interface ResolvedPartnerDisplayItem {
+  key: string;
+  name: string;
+  category: string;
+  country?: string;
+  logoUrl?: string;
+  Logo?: React.FC<{ className?: string }>;
+}
+
+/**
+ * Smooth, continuous one-by-one automatic horizontal marquee for static + dynamic partner logos.
+ * Pauses cleanly on hover/touch and respects prefers-reduced-motion.
+ */
+export const PartnerLogoCarousel: React.FC<{
+  items: ResolvedPartnerDisplayItem[];
+  compact?: boolean;
+}> = ({ items, compact = false }) => {
+  if (!items || items.length === 0) return null;
+
+  const renderCard = (p: ResolvedPartnerDisplayItem, trackKey: string) => (
+    <div
+      key={trackKey}
+      title={p.name}
+      className={
+        compact
+          ? 'flex-shrink-0 w-36 h-14 px-3 py-2 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center text-center'
+          : 'flex-shrink-0 w-44 lg:w-48 h-20 px-4 py-3 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center hover:shadow-md transition-all hover:bg-white hover:border-orange-300'
+      }
+    >
+      {p.Logo ? (
+        <p.Logo className={compact ? 'h-6 w-auto max-w-full' : 'h-8 w-auto max-w-full'} />
+      ) : p.logoUrl ? (
+        <img
+          src={p.logoUrl}
+          alt={p.name}
+          className={compact ? 'h-7 w-auto max-w-full object-contain' : 'h-9 w-auto max-w-full object-contain'}
+        />
+      ) : (
+        <span className="text-xs font-bold text-[#10264B] line-clamp-1 px-1">{p.name}</span>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="partner-marquee-wrapper relative overflow-hidden w-full py-1 select-none">
+      {/* Subtle left & right fade masks */}
+      <div className="pointer-events-none absolute inset-y-0 left-0 w-8 sm:w-14 bg-gradient-to-r from-white to-transparent z-10" />
+      <div className="pointer-events-none absolute inset-y-0 right-0 w-8 sm:w-14 bg-gradient-to-l from-white to-transparent z-10" />
+
+      <div className="animate-partner-marquee">
+        <div className={`flex items-center ${compact ? 'gap-3 pr-3' : 'gap-5 pr-5'}`}>
+          {items.map((p) => renderCard(p, `track-a-${p.key}`))}
+        </div>
+        <div className={`flex items-center ${compact ? 'gap-3 pr-3' : 'gap-5 pr-5'}`} aria-hidden="true">
+          {items.map((p) => renderCard(p, `track-b-${p.key}`))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+

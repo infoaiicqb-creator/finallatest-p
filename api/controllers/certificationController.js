@@ -15,6 +15,7 @@ import {
 } from '../services/examEnrollmentService.js';
 import { reconcilePendingPaymentsForCandidate } from './paymentController.js';
 import { resolveOrCreateCanonicalCandidateId, generateNextEnrollmentId } from '../services/candidateIdService.js';
+import { getPricingSnapshot } from '../services/pricingService.js';
 
 // Dedicated Audit Logger for Certification Management
 export function recordCertificationAudit(req, { certificationId, certificationCode, action, previousData = null, updatedData = null }) {
@@ -46,160 +47,62 @@ function getExchangeRate() {
   return Number(rateDoc.usdInrRate || generalDoc.exchangeRate) || 85;
 }
 
+export async function getCertificationPricing(req, res) {
+  try {
+    const { certificationId, domain, level, search, status, publicOnly, sortBy, sortOrder } = req.query;
+    const isAdminView =
+      req.query.adminView === 'true' ||
+      Boolean(req.user && ['super admin', 'admin'].includes(String(req.user.role || '').toLowerCase()));
+
+    const snapshot = await getPricingSnapshot({
+      certificationId,
+      domain,
+      level,
+      search,
+      status,
+      publicOnly: isAdminView ? false : publicOnly !== 'false',
+      sortBy,
+      sortOrder,
+      fresh: true,
+    });
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+    return res.json({
+      success: true,
+      currency: snapshot.currency,
+      exchangeRate: snapshot.exchangeRate,
+      count: snapshot.pricingItems.length,
+      items: snapshot.pricingItems,
+      certifications: snapshot.certifications,
+      stats: snapshot.stats,
+      fetchedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('getCertificationPricing error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to load certification pricing from database' });
+  }
+}
+
 export async function getCertifications(req, res) {
   try {
     const isAdminView =
       req.query.adminView === 'true' ||
       Boolean(req.user && ['super admin', 'admin'].includes(String(req.user.role || '').toLowerCase()));
-    await db.hydrateCollections(
-      [
-        'certifications',
-        'certification_domains',
-        'certification_levels',
-        'examLevels',
-        'systemSettings',
-      ]
-    );
-    const { domain, level, search, status, includeArchived, sortBy, sortOrder } = req.query;
-    let allList = db.getCollection('certifications');
+    const { domain, level, search, status, sortBy, sortOrder } = req.query;
+    const isPublicCandidate = !isAdminView && req.query.publicOnly === 'true';
 
-    // Calculate dynamic dashboard statistics from real Firestore/JSON records
-    const nonDeleted = allList.filter(c => !c.isDeleted && c.status !== 'Archived');
-    const archived = allList.filter(c => c.isDeleted === true || c.status === 'Archived');
-    const activeCount = nonDeleted.filter(c => (c.status || 'Active').toLowerCase() === 'active').length;
-    const inactiveCount = nonDeleted.filter(c => (c.status || '').toLowerCase() === 'inactive').length;
-    const domains = db.getCollection('certification_domains');
-    const levels = db.getCollection('certification_levels');
-
-    const stats = {
-      total: nonDeleted.length,
-      active: activeCount,
-      inactive: inactiveCount,
-      archived: archived.length,
-      totalDomains: domains.length,
-      totalLevels: levels.length,
-      usdExchangeRate: getExchangeRate()
-    };
-
-    // Filter by status / archive
-    let list = [...allList];
-    const isPublicCandidate = req.query.publicOnly === 'true';
-
-    if (isPublicCandidate) {
-      list = list.filter(c => !c.isDeleted && (c.status === 'Active' || c.status === 'Published'));
-    } else if (status === 'Archived') {
-      list = list.filter(c => c.isDeleted === true || c.status === 'Archived');
-    } else if (status && status !== 'All') {
-      list = list.filter(c => !c.isDeleted && (c.status || 'Active').toLowerCase() === status.toLowerCase());
-    } else {
-      // Show ALL certifications (both Active and Inactive)
-      list = list.filter(c => !c.isDeleted && c.status !== 'Archived');
-    }
-
-    if (domain && domain !== 'All') {
-      const d = domain.toLowerCase().trim();
-      list = list.filter(c => {
-        const cd = (c.domain || '').toLowerCase();
-        const cs = (c.domainSlug || '').toLowerCase();
-        const ci = (c.domainId || '').toLowerCase();
-        return cd === d || cs === d || ci === d || cd.includes(d) || d.includes(cd);
-      });
-    }
-
-    if (level && level !== 'All') {
-      const targetLvl = level.toLowerCase().trim();
-      const allExamLevelsFilter = db.getCollection('examLevels') || [];
-      list = list.filter(c => {
-        const certLevelsMatch = allExamLevelsFilter.some(
-          el =>
-            (el.certificationId === c.id || el.certificationCode === c.code) &&
-            (el.levelStatus || 'Active').toLowerCase() === 'active' &&
-            (el.levelName || '').toLowerCase().includes(targetLvl)
-        );
-        if (certLevelsMatch) return true;
-        return (c.level || '').toLowerCase().includes(targetLvl) || targetLvl.includes((c.level || '').toLowerCase());
-      });
-    }
-
-    if (search) {
-      const q = search.toLowerCase();
-      list = list.filter(
-        c =>
-          (c.name && c.name.toLowerCase().includes(q)) ||
-          (c.code && c.code.toLowerCase().includes(q)) ||
-          (c.description && c.description.toLowerCase().includes(q)) ||
-          (c.domain && c.domain.toLowerCase().includes(q)) ||
-          (c.level && c.level.toLowerCase().includes(q))
-      );
-    }
-
-    // Sorting
-    if (sortBy) {
-      const order = sortOrder === 'desc' ? -1 : 1;
-      list.sort((a, b) => {
-        if (sortBy === 'name') return (a.name || '').localeCompare(b.name || '') * order;
-        if (sortBy === 'code') return (a.code || '').localeCompare(b.code || '') * order;
-        if (sortBy === 'fee') return ((Number(a.examFee) || 0) - (Number(b.examFee) || 0)) * order;
-        if (sortBy === 'createdAt') return (new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()) * order;
-        if (sortBy === 'updatedAt') return (new Date(a.updatedAt || 0).getTime() - new Date(b.updatedAt || 0).getTime()) * order;
-        return 0;
-      });
-    }
-
-    const levelSortRank = (name = '') => {
-      const k = normalizeLevelKey(name);
-      if (k === 'foundation') return 1;
-      if (k === 'professional') return 2;
-      if (k === 'expert') return 3;
-      return 4;
-    };
-
-    const allExamLevels = db.getCollection('examLevels') || [];
-    const enrichedList = list.map(cert => {
-      const matchingLevels = allExamLevels.filter(
-        el =>
-          (el.certificationId === cert.id || el.certificationCode === cert.code) &&
-          (!isPublicCandidate || (el.levelStatus || 'Active').toLowerCase() === 'active')
-      );
-
-      let certLevels = [];
-      if (matchingLevels.length > 0) {
-        certLevels = matchingLevels
-          .map(ml => {
-            const feeInr = Number(ml.examFee ?? ml.examFeeINR ?? 0);
-            const feeUsd = Number(ml.examFeeUSD ?? 0);
-            return {
-              id: ml.id,
-              levelId: ml.levelId || (ml.levelName?.toLowerCase().includes('foundation') ? 'lvl_fnd' : ml.levelName?.toLowerCase().includes('expert') ? 'lvl_exp' : 'lvl_prf'),
-              levelName: ml.levelName,
-              levelCode: ml.levelCode || (ml.levelName?.toLowerCase().includes('foundation') ? 'FL' : ml.levelName?.toLowerCase().includes('expert') ? 'EL' : 'PL'),
-              examFee: feeInr,
-              examFeeINR: feeInr,
-              examFeeUSD: feeUsd,
-              examDuration: Number(ml.examDuration) || 90,
-              totalQuestions: Number(ml.totalQuestions) || 60,
-              totalMarks: Number(ml.totalMarks) || 100,
-              passingPercentage: Number(ml.passingPercentage) || 50,
-              passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 50,
-              allowedAttempts: Number(ml.allowedAttempts) || 1,
-              easyPercentage: ml.easyPercentage ?? 30,
-              intermediatePercentage: ml.intermediatePercentage ?? 50,
-              hardPercentage: ml.hardPercentage ?? 20,
-              negativeMarkingEnabled: Boolean(ml.negativeMarkingEnabled),
-              negativeMarkingValue: Number(ml.negativeMarkingValue) || 0,
-              taxPercentage: Number(ml.taxPercentage) || 0,
-              levelStatus: ml.levelStatus || 'Active',
-            };
-          })
-          .sort((a, b) => levelSortRank(a.levelName) - levelSortRank(b.levelName));
-      } else if (Array.isArray(cert.levels) && cert.levels.length > 0) {
-        certLevels = [...cert.levels].sort((a, b) => levelSortRank(a.levelName) - levelSortRank(b.levelName));
-      }
-
-      return {
-        ...cert,
-        levels: certLevels,
-      };
+    const snapshot = await getPricingSnapshot({
+      domain,
+      level,
+      search,
+      status,
+      publicOnly: isPublicCandidate,
+      sortBy,
+      sortOrder,
+      fresh: true,
     });
 
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
@@ -207,9 +110,10 @@ export async function getCertifications(req, res) {
     res.setHeader('Expires', '0');
     return res.json({
       success: true,
-      count: enrichedList.length,
-      certifications: enrichedList,
-      stats
+      count: snapshot.certifications.length,
+      certifications: snapshot.certifications,
+      pricingItems: snapshot.pricingItems,
+      stats: snapshot.stats,
     });
   } catch (err) {
     console.error('getCertifications error:', err);
@@ -219,39 +123,26 @@ export async function getCertifications(req, res) {
 
 export async function getCertificationById(req, res) {
   try {
-    await db.hydrateCollections(['certifications', 'syllabi', 'questions', 'examLevels']);
     const { id } = req.params;
-    const cert = db.findOne('certifications', c => c.id === id || c.code.toLowerCase() === id.toLowerCase());
+    const [snapshot] = await Promise.all([
+      getPricingSnapshot({ certificationId: id, fresh: true }),
+      db.hydrateCollections(['syllabi', 'questions']),
+    ]);
+    const cert = snapshot.certifications[0];
     if (!cert) {
       return res.status(404).json({ success: false, message: 'Certification program not found.' });
     }
 
     const syllabus = db.findOne('syllabi', s => s.certificationId === cert.id);
     const questionsCount = db.find('questions', q => q.certificationId === cert.id).length;
-    const matchingLevels = (db.getCollection('examLevels') || []).filter(
-      el => el.certificationId === cert.id || el.certificationCode === cert.code
-    );
-    const enrichedLevels = matchingLevels.length > 0
-      ? matchingLevels.map(ml => ({
-          id: ml.id,
-          levelId: ml.levelId,
-          levelName: ml.levelName,
-          levelCode: ml.levelCode,
-          examFee: Number(ml.examFee ?? ml.examFeeINR ?? 0),
-          examFeeINR: Number(ml.examFeeINR ?? ml.examFee ?? 0),
-          examFeeUSD: Number(ml.examFeeUSD ?? 0),
-          examDuration: Number(ml.examDuration) || 90,
-          passingPercentage: Number(ml.passingPercentage) || 50,
-          passingThreshold: Number(ml.passingThreshold ?? ml.passingPercentage) || 70,
-          levelStatus: ml.levelStatus || 'Active',
-        }))
-      : (cert.levels || []);
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     return res.json({
       success: true,
       certification: {
         ...cert,
-        levels: enrichedLevels,
         syllabus: syllabus ? syllabus.modules : cert.syllabus || [],
         questionsCount,
       },

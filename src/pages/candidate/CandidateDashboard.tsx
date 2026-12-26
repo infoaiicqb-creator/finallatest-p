@@ -6,6 +6,7 @@ import { CertificateModal } from '../../components/CertificateModal';
 import { Certificate, ExamSchedule } from '../../types';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import {
   fetchCandidateCertificatesFromClientFirestore,
   fetchCandidateEnrollmentsFromClientFirestore,
@@ -39,8 +40,17 @@ export const CandidateDashboard: React.FC = () => {
   const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
   const navigate = useNavigate();
+  const cacheScope = user?.uid || user?.id || candidate?.candidateId || 'anon';
+  const cachedDash = getPortalCache<{
+    certs: Certificate[];
+    upcoming: ExamSchedule[];
+    completed: any[];
+    enrolledIds: string[];
+    seedEes: any[];
+  }>(cacheScope, 'dashboard');
 
   const initialSeed = React.useMemo(() => {
+    if (cachedDash) return cachedDash;
     const seedEes = Array.isArray(authExamEnrollments) ? authExamEnrollments : [];
     const certs: Certificate[] = [];
     const upcoming: ExamSchedule[] = [];
@@ -467,6 +477,26 @@ export const CandidateDashboard: React.FC = () => {
         }
         setUpcomingExams(freshUpcoming);
         setCompletedExams(freshCompleted);
+        setPortalCache(cacheScope, 'dashboard', {
+          certs: mergedCertificates,
+          upcoming: freshUpcoming,
+          completed: freshCompleted,
+          enrolledIds: Array.from(
+            new Set([
+              ...(Array.isArray(statusRes?.enrolledCertIds) ? statusRes.enrolledCertIds : []),
+              ...eligibleActiveEe.map((e) => e.examId).filter(Boolean),
+            ])
+          ),
+          seedEes: mergedEe,
+        });
+      } else if (mergedCertificates.length > 0 || mergedEe.length > 0) {
+        setPortalCache(cacheScope, 'dashboard', {
+          certs: mergedCertificates,
+          upcoming: upcomingExams,
+          completed: completedExams,
+          enrolledIds: enrolledCertIds,
+          seedEes: mergedEe,
+        });
       }
     } catch (err) {
       console.error('Failed to load candidate dashboard:', err);

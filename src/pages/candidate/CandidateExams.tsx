@@ -8,6 +8,7 @@ import { RazorpayModal } from '../../components/RazorpayModal';
 import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import {
   Calendar,
   CalendarCheck,
@@ -47,9 +48,17 @@ export const CandidateExams: React.FC = () => {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
   const candidateId = user?.candidateId || candidate?.candidateId || '';
+  const cacheScope = user?.uid || user?.id || candidate?.candidateId || 'anon';
+  const cachedExams = getPortalCache<{ upList: any[]; compList: any[]; attempts: any[] }>(cacheScope, 'exams');
 
   const initialSeed = React.useMemo(() => {
     const stateSchedule = (location.state as any)?.newSchedule;
+    if (cachedExams) {
+      const upList = stateSchedule && !cachedExams.upList.some((u) => u.id === stateSchedule.id)
+        ? [stateSchedule, ...cachedExams.upList]
+        : cachedExams.upList;
+      return { upList, compList: cachedExams.compList, attempts: cachedExams.attempts || [] };
+    }
     const upList: any[] = stateSchedule ? [stateSchedule] : [];
     const compList: any[] = [];
     for (const ee of Array.isArray(authExamEnrollments) ? authExamEnrollments : []) {
@@ -114,14 +123,14 @@ export const CandidateExams: React.FC = () => {
         });
       }
     }
-    return { upList, compList };
+    return { upList, compList, attempts: [] };
   }, []);
 
   const [activeTab, setActiveTab] = useState<'upcoming' | 'completed' | 'all'>('all');
   const [upcoming, setUpcoming] = useState<any[]>(initialSeed.upList);
   const [completed, setCompleted] = useState<any[]>(initialSeed.compList);
-  const [attemptHistory, setAttemptHistory] = useState<any[]>([]);
-  const [loading, setLoading] = useState(() => initialSeed.upList.length === 0 && initialSeed.compList.length === 0);
+  const [attemptHistory, setAttemptHistory] = useState<any[]>(initialSeed.attempts || []);
+  const [loading, setLoading] = useState(() => !cachedExams && initialSeed.upList.length === 0 && initialSeed.compList.length === 0);
   const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string; certificationId?: string } | null>(null);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
   const [selectedExamForGuidelines, setSelectedExamForGuidelines] = useState<any>(null);
@@ -433,6 +442,11 @@ export const CandidateExams: React.FC = () => {
         setUpcoming(mergedUpcoming);
         setCompleted(cleanCompleted);
         setAttemptHistory(completedAttHistory);
+        setPortalCache(cacheScope, 'exams', {
+          upList: mergedUpcoming,
+          compList: cleanCompleted,
+          attempts: completedAttHistory,
+        });
       } else {
         setSyncNotice('Synchronizing your enrollments with Firestore. Showing preserved exam state.');
       }
@@ -683,12 +697,7 @@ export const CandidateExams: React.FC = () => {
               </div>
             )}
 
-            {loading && displayUpcoming.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center">
-                <Loader2 className="w-6 h-6 text-[#F47716] animate-spin mx-auto" />
-                <p className="text-xs font-semibold text-slate-500 mt-2">Loading your scheduled exams...</p>
-              </div>
-            ) : displayUpcoming.length > 0 ? (
+            {loading && displayUpcoming.length === 0 ? null : displayUpcoming.length > 0 ? (
               displayUpcoming.map((exam, index) => {
                 const { day, monthYear } = getMobileExamDateParts(exam);
                 const levelText = exam.level || exam.examLevel || exam.certificationLevel || 'Professional Level';

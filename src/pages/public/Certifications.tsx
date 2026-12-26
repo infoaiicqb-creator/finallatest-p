@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { Certification } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { useCertificationPricing } from '../../hooks/useCertificationPricing';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import {
@@ -28,10 +29,18 @@ export const Certifications: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [certifications, setCertifications] = useState<Certification[]>([]);
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState(searchParams.get('q') || '');
   const [selectedDomain, setSelectedDomain] = useState(searchParams.get('domain') || 'All');
+  const {
+    certifications,
+    loading,
+    error: pricingError,
+    reload: reloadPricing,
+  } = useCertificationPricing({
+    domain: selectedDomain,
+    search: searchTerm,
+    publicOnly: true,
+  });
   const [selectedForLevelModal, setSelectedForLevelModal] = useState<Certification | null>(null);
   const [selectedForEnroll, setSelectedForEnroll] = useState<any>(null);
   const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>([]);
@@ -100,10 +109,6 @@ export const Certifications: React.FC = () => {
     }
   }, [searchParams]);
 
-  useEffect(() => {
-    loadCertifications();
-  }, [selectedDomain, searchTerm]);
-
   const openDirectCheckout = (cert: Certification) => {
     if (isAlreadyCompleted(cert)) {
       navigate('/portal/certificates');
@@ -120,7 +125,7 @@ export const Certifications: React.FC = () => {
     setSelectedForEnroll({
       ...cert,
       level: defaultLvl?.levelName || cert.level || 'Professional Level',
-      examFee: Number(defaultLvl?.examFee ?? defaultLvl?.examFeeINR ?? cert.examFee ?? 0),
+      examFee: Number(defaultLvl?.examFeeINR ?? defaultLvl?.examFee ?? cert.examFeeINR ?? cert.examFee ?? 0),
       examFeeUSD: Number(defaultLvl?.examFeeUSD ?? cert.examFeeUSD ?? 0),
       examDuration: Number(defaultLvl?.examDuration || parseInt(cert.duration) || 90),
       taxPercentage: Number(defaultLvl?.taxPercentage || 0),
@@ -155,23 +160,6 @@ export const Certifications: React.FC = () => {
       return;
     }
     openDirectCheckout(cert);
-  };
-
-  const loadCertifications = async () => {
-    try {
-      setLoading(true);
-      const res = await api.getCertifications({
-        domain: selectedDomain,
-        search: searchTerm,
-      });
-      if (res?.success && Array.isArray(res.certifications)) {
-        setCertifications(res.certifications);
-      }
-    } catch (err) {
-      console.error('Failed to load certifications:', err);
-    } finally {
-      setLoading(false);
-    }
   };
 
   return (
@@ -250,7 +238,7 @@ export const Certifications: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            loadCertifications();
+            reloadPricing();
           }}
           className="max-w-5xl mx-auto"
         >
@@ -313,14 +301,20 @@ export const Certifications: React.FC = () => {
         </div>
 
         {/* Certification Catalog 2-Column Grid */}
-        {loading ? (
-          <div className="py-20 text-center">
-            <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto" />
-            <p className="text-xs text-slate-600 mt-2 font-medium">
-              Loading certification catalog...
-            </p>
+        {pricingError && certifications.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-rose-200 p-8 sm:p-12 text-center max-w-md mx-auto space-y-3 shadow-md">
+            <Award className="w-12 h-12 text-rose-400 mx-auto" />
+            <h3 className="font-bold text-[#0B1B36]">Unable to load approved certification pricing</h3>
+            <p className="text-xs text-rose-600">{pricingError}</p>
+            <button
+              type="button"
+              onClick={reloadPricing}
+              className="px-4 py-2 rounded-full bg-[#F47716] text-xs font-bold text-white hover:bg-[#DC660E] transition-colors cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
-        ) : certifications.length === 0 ? (
+        ) : loading && certifications.length === 0 ? null : certifications.length === 0 ? (
           <div className="bg-white rounded-3xl border border-orange-200/80 p-8 sm:p-12 text-center max-w-md mx-auto space-y-3 shadow-md">
             <Award className="w-12 h-12 text-[#F47716]/50 mx-auto" />
             <h3 className="font-bold text-[#0B1B36]">No certifications found</h3>

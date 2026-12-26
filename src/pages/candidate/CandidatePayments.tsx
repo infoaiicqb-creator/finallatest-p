@@ -19,10 +19,13 @@ import { downloadInvoicePdf } from '../../utils/generateInvoicePdf';
 import { formatUsd } from '../../utils/currency';
 import { fetchCandidatePaymentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 
 export const CandidatePayments: React.FC = () => {
   const { user, candidate } = useAuth();
-  const [payments, setPayments] = useState<Payment[]>([]);
+  const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
+  const cachedPayments = getPortalCache<Payment[]>(cacheScope, 'payments');
+  const [payments, setPayments] = useState<Payment[]>(() => cachedPayments || []);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'history' | 'invoices' | 'methods'>('history');
   const [companyInfo, setCompanyInfo] = useState<{ gstin?: string; verificationEmail?: string; boardName?: string }>({});
@@ -74,8 +77,10 @@ export const CandidatePayments: React.FC = () => {
       const mergedList = Array.from(mergedMap.values());
       if (res?.success || mergedList.length > 0) {
         setPayments(mergedList);
+        setPortalCache(cacheScope, 'payments', mergedList);
       } else {
         setPayments([]);
+        setPortalCache(cacheScope, 'payments', []);
       }
     } catch (err) {
       console.error('Failed to load payments:', err);
@@ -368,9 +373,7 @@ export const CandidatePayments: React.FC = () => {
               </span>
             </div>
 
-            {loading ? (
-              <div className="py-12 text-center text-xs text-slate-500">Loading payment records...</div>
-            ) : displayPayments.length > 0 ? (
+            {loading && displayPayments.length === 0 ? null : displayPayments.length > 0 ? (
               <div className="divide-y divide-slate-100">
                 {displayPayments.map((p, idx) => {
                   const invoiceNum = p.invoiceId || `INV-${(p.id || 'TXN').slice(-6).toUpperCase()}`;

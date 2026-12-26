@@ -810,7 +810,7 @@ export const AdminCertifications: React.FC = () => {
                   <th className="py-3 px-2 w-[12%]">Levels</th>
                   <th className="py-3 px-2 w-[13%]">Exam Fee (USD)</th>
                   <th className="py-3 px-2 text-center w-[9%]">Status</th>
-                  <th className="py-3 px-2 w-[10%]">Created Date</th>
+                  <th className="py-3 px-2 w-[10%]">Updated / Created</th>
                   <th className="py-3 px-2 text-right w-[10%]">Actions</th>
                 </tr>
               </thead>
@@ -902,10 +902,10 @@ export const AdminCertifications: React.FC = () => {
                           <td className="py-3 px-2 whitespace-nowrap">
                             <div className="space-y-1.5 text-[10.5px] font-bold text-[#0A1D37] font-mono">
                               {certLevels.map((lvl: any, lIdx: number) => {
-                                const usd = getUsdPrice({ examFeeUSD: lvl.examFeeUSD, examFeeINR: lvl.examFeeINR ?? lvl.examFee });
+                                const usd = getUsdPrice({ examFeeUSD: lvl.examFeeUSD, examFeeINR: lvl.examFeeINR ?? lvl.examFee }, 0);
                                 return (
                                   <div key={lIdx}>
-                                    {formatUsd(usd)} USD
+                                    {usd > 0 ? `${formatUsd(usd)} USD` : '—'}
                                   </div>
                                 );
                               })}
@@ -931,15 +931,27 @@ export const AdminCertifications: React.FC = () => {
                             </button>
                           </td>
 
-                          {/* CREATED DATE */}
-                          <td className="py-3.5 px-2 text-slate-600 font-medium text-[11px] whitespace-nowrap">
-                            {cert.createdAt
-                              ? new Date(cert.createdAt).toLocaleDateString('en-GB', {
+                          {/* LAST UPDATED / CREATED DATE */}
+                          <td className="py-3.5 px-2 text-slate-600 font-medium text-[10.5px] whitespace-nowrap">
+                            <div className="font-bold text-[#0A1D37]">
+                              {(cert.updatedAt || cert.createdAt)
+                                ? new Date(cert.updatedAt || cert.createdAt).toLocaleDateString('en-GB', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })
+                                : '—'}
+                            </div>
+                            {cert.createdAt && cert.updatedAt && (
+                              <div className="text-[9.5px] text-slate-400">
+                                Cr:{' '}
+                                {new Date(cert.createdAt).toLocaleDateString('en-GB', {
                                   day: '2-digit',
                                   month: 'short',
-                                  year: 'numeric',
-                                })
-                              : '—'}
+                                  year: '2-digit',
+                                })}
+                              </div>
+                            )}
                           </td>
 
                           {/* ACTIONS */}

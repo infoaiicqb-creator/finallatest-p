@@ -13,6 +13,7 @@ import {
   setRememberMePreference,
   getRememberMe,
 } from '../services/api';
+import { clearPortalDataCache } from '../utils/portalDataCache';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -107,6 +108,7 @@ const withTimeout = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => 
 };
 
 export const clearCandidateStorage = () => {
+  clearPortalDataCache();
   try {
     const keysToRemove = [
       'aicqb_enrolled_cert_ids',

@@ -11,11 +11,15 @@ import {
   fetchCandidateEnrollmentsFromClientFirestore,
 } from '../../utils/firestoreEnrollmentSync';
 import { normalizeLevelKey, canonicalLevelName, getLevelExamCode } from '../../utils/examLevels';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 
 export const CandidateCertificates: React.FC = () => {
   const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
+  const cacheScope = user?.uid || user?.id || candidate?.candidateId || 'anon';
+  const cachedCerts = getPortalCache<{ earned: Certificate[]; inProg: any[] }>(cacheScope, 'certificates');
   const initialCertSeed = React.useMemo(() => {
+    if (cachedCerts) return cachedCerts;
     const earned: Certificate[] = [];
     const inProg: any[] = [];
     for (const ee of Array.isArray(authExamEnrollments) ? authExamEnrollments : []) {
@@ -67,7 +71,7 @@ export const CandidateCertificates: React.FC = () => {
   }, []);
   const [certificates, setCertificates] = useState<Certificate[]>(initialCertSeed.earned);
   const [enrolledExams, setEnrolledExams] = useState<any[]>(initialCertSeed.inProg);
-  const [loading, setLoading] = useState(() => initialCertSeed.earned.length === 0 && initialCertSeed.inProg.length === 0);
+  const [loading, setLoading] = useState(() => !cachedCerts && initialCertSeed.earned.length === 0 && initialCertSeed.inProg.length === 0);
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [activeTab, setActiveTab] = useState<'earned' | 'progress'>('earned');
 
@@ -244,6 +248,12 @@ export const CandidateCertificates: React.FC = () => {
 
       if (resSched?.success || freshUpcoming.length > 0) {
         setEnrolledExams(freshUpcoming);
+      }
+      if (resCert?.success || resSched?.success || finalCerts.length > 0 || freshUpcoming.length > 0) {
+        setPortalCache(cacheScope, 'certificates', {
+          earned: (resCert?.success || resSched?.success || finalCerts.length > 0) ? finalCerts : certificates,
+          inProg: (resSched?.success || freshUpcoming.length > 0) ? freshUpcoming : enrolledExams,
+        });
       }
     } catch (err) {
       console.error('Failed to load certificates:', err);

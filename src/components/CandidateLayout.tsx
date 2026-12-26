@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { prefetchCandidatePortalChunks } from '../utils/portalDataCache';
 import {
   LayoutDashboard,
   User,
@@ -32,6 +33,10 @@ export const CandidateLayout: React.FC = () => {
   const headerVisibleRef = useRef(true);
   const headerCompactRef = useRef(false);
   const sidebarOpenRef = useRef(false);
+
+  useEffect(() => {
+    prefetchCandidatePortalChunks();
+  }, []);
 
   useEffect(() => {
     sidebarOpenRef.current = sidebarOpen;
@@ -339,7 +344,7 @@ export const CandidateLayout: React.FC = () => {
           ref={mainContentRef}
           className="flex-1 flex flex-col px-2.5 sm:px-5 md:p-6 lg:p-8 pt-2.5 sm:pt-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-8 w-full overflow-x-clip md:overflow-y-auto"
         >
-          <Suspense fallback={<div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse" />}>
+          <Suspense fallback={null}>
             <Outlet />
           </Suspense>
         </main>

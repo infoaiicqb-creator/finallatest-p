@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { SupportTicket } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import {
   Headphones,
   MessageSquare,
@@ -21,8 +23,11 @@ import {
 } from 'lucide-react';
 
 export const CandidateSupport: React.FC = () => {
-  const [tickets, setTickets] = useState<SupportTicket[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, candidate } = useAuth();
+  const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
+  const cachedTickets = getPortalCache<SupportTicket[]>(cacheScope, 'support_tickets');
+  const [tickets, setTickets] = useState<SupportTicket[]>(() => cachedTickets || []);
+  const [loading, setLoading] = useState(() => !cachedTickets);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState('Exam Support');
@@ -42,10 +47,10 @@ export const CandidateSupport: React.FC = () => {
 
   const loadTickets = async () => {
     try {
-      setLoading(true);
       const res = await api.getMyTickets();
       if (res.success && res.tickets) {
         setTickets(res.tickets);
+        setPortalCache(cacheScope, 'support_tickets', res.tickets);
       }
     } catch (err) {
       console.error('Failed to load tickets:', err);
@@ -304,12 +309,7 @@ export const CandidateSupport: React.FC = () => {
               <span />
             </div>
 
-            {loading ? (
-              <div className="py-8 text-center">
-                <Loader2 className="w-5 h-5 animate-spin text-[#F47716] mx-auto" />
-                <p className="text-[11px] font-semibold text-slate-500 mt-1.5">Loading your support requests...</p>
-              </div>
-            ) : visibleMobileTickets.length > 0 ? (
+            {loading && visibleMobileTickets.length === 0 ? null : visibleMobileTickets.length > 0 ? (
               <div className="divide-y divide-slate-100">
                 {visibleMobileTickets.map((t, idx) => (
                   <button

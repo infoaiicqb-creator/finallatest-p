@@ -9,6 +9,9 @@ export function getUsdPrice(
     examFeeUSD?: number;
     feeUSD?: number;
     amountUSD?: number;
+    priceUSD?: number;
+    price?: number;
+    currency?: string;
     examFee?: number;
     examFeeINR?: number;
     feeINR?: number;
@@ -17,7 +20,8 @@ export function getUsdPrice(
   fallbackUsd = 0
 ): number {
   if (!item) return fallbackUsd;
-  const directUsd = Number(item.examFeeUSD ?? item.feeUSD ?? item.amountUSD ?? 0);
+  const priceIfUsd = String(item.currency || '').toUpperCase() === 'USD' ? item.price : undefined;
+  const directUsd = Number(item.priceUSD ?? item.examFeeUSD ?? item.feeUSD ?? item.amountUSD ?? priceIfUsd ?? 0);
   if (directUsd > 0) return Number(directUsd.toFixed(2));
 
   const inrVal = Number(item.examFeeINR ?? item.examFee ?? item.feeINR ?? 0);
@@ -75,13 +79,17 @@ export function getInrPrice(
     feeINR?: number;
     fee?: number;
     amount?: number;
+    priceINR?: number;
+    price?: number;
     examFeeUSD?: number;
     exchangeRate?: number;
   } | null,
-  fallbackInr = 1
+  fallbackInr = 0
 ): number {
   if (!item) return fallbackInr;
-  const directInr = Number(item.examFeeINR ?? item.examFee ?? item.feeINR ?? item.fee ?? item.amount ?? 0);
+  const directInr = Number(
+    item.priceINR ?? item.examFeeINR ?? item.examFee ?? item.feeINR ?? item.fee ?? item.price ?? item.amount ?? 0
+  );
   if (directInr > 0) return Math.round(directInr);
   const usdVal = Number(item.examFeeUSD ?? 0);
   if (usdVal > 0) {

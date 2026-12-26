@@ -719,7 +719,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
                   </span>
                   <span className="text-sm sm:text-base font-black text-[#F47716] block">
                     {effectiveCurrency === 'INR'
-                      ? `₹${effectiveFee.toLocaleString('en-IN')} INR`
+                      ? `${formatUsd(listedUsdFee)} USD (₹${effectiveFee.toLocaleString('en-IN')} INR)`
                       : `${formatUsd(effectiveFee)} USD`}
                   </span>
                 </div>

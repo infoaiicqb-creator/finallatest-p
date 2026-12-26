@@ -3458,7 +3458,7 @@ export async function getResultsAdmin(req, res) {
 
 export async function getExamLevels(req, res) {
   try {
-    await db.hydrateCollections(['examLevels', 'certifications']);
+    await db.hydrateCollections(['examLevels', 'certifications'], { force: true });
     const { certificationId, status } = req.query;
     let list = db.getCollection('examLevels') || [];
 
@@ -3484,6 +3484,9 @@ export async function getExamLevels(req, res) {
     };
     list.sort((a, b) => levelRank(a.levelName) - levelRank(b.levelName));
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     return res.json({ success: true, count: list.length, levels: list });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch exam levels' });
@@ -3673,7 +3676,21 @@ export async function updateExamLevel(req, res) {
             }
           : l
       );
-      db.updateDoc('certifications', parentCert.id, { levels: updatedLevels });
+      const certPatch = { levels: updatedLevels, updatedAt: updates.updatedAt };
+      if (normalizeLevelKey(parentCert.level || 'Professional Level') === normalizeLevelKey(updated.levelName)) {
+        const syncedInr = Number(updated.examFeeINR ?? updated.examFee ?? parentCert.examFeeINR ?? parentCert.examFee ?? 0);
+        const syncedUsd = Number(updated.examFeeUSD ?? parentCert.examFeeUSD ?? 0);
+        if (syncedInr > 0) {
+          certPatch.examFee = syncedInr;
+          certPatch.examFeeINR = syncedInr;
+        }
+        if (syncedUsd > 0) {
+          certPatch.examFeeUSD = syncedUsd;
+        }
+      }
+      db.updateDoc('certifications', parentCert.id, certPatch);
+    } else if (parentCert) {
+      db.updateDoc('certifications', parentCert.id, { updatedAt: updates.updatedAt });
     }
     await db.assertFirestoreSynced();
     db.invalidateCache('examLevels');

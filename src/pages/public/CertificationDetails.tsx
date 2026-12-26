@@ -4,6 +4,8 @@ import { api } from '../../services/api';
 import { Certification } from '../../types';
 import { formatUsd, getUsdPrice } from '../../utils/currency';
 import { useAuth } from '../../context/AuthContext';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import {
@@ -25,8 +27,21 @@ export const CertificationDetails: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [cert, setCert] = useState<Certification | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCachedCert = React.useMemo(() => {
+    if (!id) return null;
+    const detailHit = getPortalCache<Certification>('public', `cert_detail:${id}`);
+    if (detailHit) return detailHit;
+    const listHit = getPortalCache<{ certifications?: Certification[] }>('public', 'pricing_all');
+    const target = id.toLowerCase();
+    return (
+      listHit?.certifications?.find(
+        (c) => String(c.id || '').toLowerCase() === target || String(c.code || '').toLowerCase() === target
+      ) || null
+    );
+  }, [id]);
+  const [cert, setCert] = useState<Certification | null>(initialCachedCert);
+  const [loading, setLoading] = useState(!initialCachedCert);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showLevelModal, setShowLevelModal] = useState(false);
   const [enrollLevelData, setEnrollLevelData] = useState<any>(null);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -57,6 +72,14 @@ export const CertificationDetails: React.FC = () => {
     }
   }, [id]);
 
+  useFirestoreRealtimeSync(
+    ['certifications', 'examLevels', 'systemSettings'],
+    () => {
+      if (id) loadCertification(true);
+    },
+    [id]
+  );
+
   // Handle post-login redirection with preserved certification
   useEffect(() => {
     if (searchParams.get('enroll') && cert) {
@@ -71,15 +94,35 @@ export const CertificationDetails: React.FC = () => {
     }
   }, [searchParams, cert, user, id, navigate]);
 
-  const loadCertification = async () => {
+  const loadCertification = async (silent = false) => {
     try {
-      setLoading(true);
-      const res = await api.getCertificationById(id!);
-      if (res.success && res.certification) {
-        setCert(res.certification);
+      if (!silent && !cert) setLoading(true);
+      setLoadError(null);
+      const [detailRes, pricingRes] = await Promise.all([
+        api.getCertificationById(id!).catch(() => null),
+        api.getCertificationPricing({ certificationId: id!, publicOnly: 'true' }).catch(() => null),
+      ]);
+      const baseCert = detailRes?.success && detailRes.certification ? detailRes.certification : null;
+      const pricedCert =
+        pricingRes?.success && Array.isArray(pricingRes.certifications) && pricingRes.certifications.length > 0
+          ? pricingRes.certifications[0]
+          : null;
+      if (baseCert || pricedCert) {
+        const mergedCert = {
+          ...(baseCert || {}),
+          ...(pricedCert || {}),
+          levels: pricedCert?.levels || baseCert?.levels || [],
+          syllabus: baseCert?.syllabus || pricedCert?.syllabus || [],
+          questionsCount: baseCert?.questionsCount ?? pricedCert?.questionCount,
+        } as Certification;
+        setCert(mergedCert);
+        if (id) setPortalCache('public', `cert_detail:${id}`, mergedCert);
+      } else {
+        setLoadError('Unable to load certification pricing from database.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load certification details:', err);
+      setLoadError(err?.message || 'Unable to load certification details.');
     } finally {
       setLoading(false);
     }
@@ -103,26 +146,38 @@ export const CertificationDetails: React.FC = () => {
     setShowCheckout(true);
   };
 
-  if (loading) {
-    return (
-      <div className="py-24 text-center">
-        <Loader2 className="w-10 h-10 animate-spin text-[#F47716] mx-auto" />
-        <p className="text-xs text-gray-500 mt-2">Loading certification program details...</p>
-      </div>
-    );
+  if (loading && !cert) {
+    return null;
   }
 
   if (!cert) {
     return (
       <div className="max-w-md mx-auto py-20 text-center space-y-4">
-        <h2 className="text-xl font-bold text-[#10264B]">Certification Not Found</h2>
-        <p className="text-xs text-gray-500">The requested certification program could not be located.</p>
-        <Link to="/certifications" className="text-xs font-semibold text-[#F47716] hover:underline">
-          Return to All Certifications
-        </Link>
+        <h2 className="text-xl font-bold text-[#10264B]">
+          {loadError ? 'Unable to Load Certification Pricing' : 'Certification Not Found'}
+        </h2>
+        <p className="text-xs text-gray-500">
+          {loadError || 'The requested certification program could not be located.'}
+        </p>
+        <div className="flex items-center justify-center gap-3">
+          {loadError && (
+            <button
+              type="button"
+              onClick={() => loadCertification(false)}
+              className="px-4 py-2 rounded-lg bg-[#F47716] text-white text-xs font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+          <Link to="/certifications" className="text-xs font-semibold text-[#F47716] hover:underline">
+            &larr; Back to Certifications
+          </Link>
+        </div>
       </div>
     );
   }
+
+  const approvedPriceUsd = getUsdPrice(cert, 0);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
@@ -160,8 +215,14 @@ export const CertificationDetails: React.FC = () => {
         <div className="md:text-right flex-shrink-0 space-y-2 border-t md:border-t-0 md:border-l border-gray-100 pt-4 md:pt-0 md:pl-6">
           <p className="text-xs text-gray-400 font-medium">Standard Examination Fee</p>
           <p className="text-3xl font-black text-[#10264B]">
-            {formatUsd(getUsdPrice(cert))}{' '}
-            <span className="text-xs font-bold text-slate-400 uppercase align-middle">USD</span>
+            {approvedPriceUsd > 0 ? (
+              <>
+                {formatUsd(approvedPriceUsd)}{' '}
+                <span className="text-xs font-bold text-slate-400 uppercase align-middle">USD</span>
+              </>
+            ) : (
+              <span className="text-base text-rose-600">Price unavailable</span>
+            )}
           </p>
           <p className="text-[10px] text-slate-500">All-inclusive certification examination fee</p>
           <button
@@ -251,9 +312,15 @@ export const CertificationDetails: React.FC = () => {
           <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4 sticky top-28">
             <h3 className="font-bold text-sm text-[#10264B] uppercase tracking-wider">Candidate Enrollment</h3>
             <div className="border-b border-gray-100 pb-4">
-              <span className="text-3xl font-black text-[#10264B]">{formatUsd(getUsdPrice(cert))}</span>
-              <span className="text-xs font-bold text-slate-500 ml-1">USD</span>
-              <span className="text-xs text-gray-400 ml-1.5">all inclusive</span>
+              {approvedPriceUsd > 0 ? (
+                <>
+                  <span className="text-3xl font-black text-[#10264B]">{formatUsd(approvedPriceUsd)}</span>
+                  <span className="text-xs font-bold text-slate-500 ml-1">USD</span>
+                  <span className="text-xs text-gray-400 ml-1.5">all inclusive</span>
+                </>
+              ) : (
+                <span className="text-sm font-bold text-rose-600">Price unavailable from database</span>
+              )}
             </div>
 
             <ul className="space-y-2 text-xs text-gray-600">

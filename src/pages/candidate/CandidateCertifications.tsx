@@ -8,6 +8,8 @@ import { CertificateModal } from '../../components/CertificateModal';
 import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import { formatUsd, getInrPrice, getUsdPrice } from '../../utils/currency';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
+import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import {
   fetchCandidateCertificatesFromClientFirestore,
   fetchCandidateEnrollmentsFromClientFirestore,
@@ -44,9 +46,22 @@ export const CandidateCertifications: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
+  const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
+  const cachedMyCerts = getPortalCache<{
+    certifications?: Certification[];
+    examLevelsCatalog?: any[];
+    enrolledCertIds?: string[];
+    pendingCertIds?: string[];
+    failedCertIds?: string[];
+    completedCertIds?: string[];
+    candidateCertificates?: Certificate[];
+    candidateEnrollments?: any[];
+    examEnrollments?: any[];
+  }>(cacheScope, 'my_certifications');
+  const cachedPublicPricing = getPortalCache<{ certifications?: Certification[] }>('public', 'pricing_all');
 
   const initialEnrollmentSeed = React.useMemo(() => {
-    const ees = Array.isArray(authExamEnrollments) ? authExamEnrollments : [];
+    const ees = cachedMyCerts?.examEnrollments || (Array.isArray(authExamEnrollments) ? authExamEnrollments : []);
     const enrIds: string[] = [];
     const compIds: string[] = [];
     for (const ee of ees) {
@@ -62,13 +77,25 @@ export const CandidateCertifications: React.FC = () => {
     }
     return {
       ees,
-      enrIds: Array.from(new Set(enrIds)).filter((id) => !compIds.includes(id)),
-      compIds: Array.from(new Set(compIds)),
+      enrIds: cachedMyCerts?.enrolledCertIds || Array.from(new Set(enrIds)).filter((id) => !compIds.includes(id)),
+      compIds: cachedMyCerts?.completedCertIds || Array.from(new Set(compIds)),
     };
   }, []);
 
-  const [certifications, setCertifications] = useState<Certification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const seededCertsList = cachedMyCerts?.certifications || cachedPublicPricing?.certifications || [];
+  const seededLevelsList =
+    cachedMyCerts?.examLevelsCatalog ||
+    seededCertsList.flatMap((c: any) =>
+      (Array.isArray(c.levels) ? c.levels : []).map((l: any) => ({
+        ...l,
+        certificationId: c.id,
+        certificationCode: c.code,
+      }))
+    );
+
+  const [certifications, setCertifications] = useState<Certification[]>(seededCertsList);
+  const [loading, setLoading] = useState(() => seededCertsList.length === 0);
+  const [pricingError, setPricingError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [activeTab, setActiveTab] = useState<'all' | 'enrolled' | 'completed'>('all');
@@ -81,17 +108,17 @@ export const CandidateCertifications: React.FC = () => {
       setShowAllAvailableWithReEnroll(false);
     }
   }, [searchParams]);
-  const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>([]);
+  const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>(seededLevelsList);
   const [initialLevelModalId, setInitialLevelModalId] = useState<'foundation' | 'professional' | 'expert'>('professional');
   const [showMobileFilterMenu, setShowMobileFilterMenu] = useState(false);
 
   // Candidate status (Level-Scoped Enrolled, Pending, Failed & Completed)
   const [enrolledCertIds, setEnrolledCertIds] = useState<string[]>(initialEnrollmentSeed.enrIds);
-  const [pendingCertIds, setPendingCertIds] = useState<string[]>([]);
-  const [failedCertIds, setFailedCertIds] = useState<string[]>([]);
+  const [pendingCertIds, setPendingCertIds] = useState<string[]>(cachedMyCerts?.pendingCertIds || []);
+  const [failedCertIds, setFailedCertIds] = useState<string[]>(cachedMyCerts?.failedCertIds || []);
   const [completedCertIds, setCompletedCertIds] = useState<string[]>(initialEnrollmentSeed.compIds);
-  const [candidateCertificates, setCandidateCertificates] = useState<Certificate[]>([]);
-  const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>([]);
+  const [candidateCertificates, setCandidateCertificates] = useState<Certificate[]>(cachedMyCerts?.candidateCertificates || []);
+  const [candidateEnrollments, setCandidateEnrollments] = useState<any[]>(cachedMyCerts?.candidateEnrollments || []);
   const [examEnrollments, setExamEnrollments] = useState<any[]>(initialEnrollmentSeed.ees);
 
   // Modals
@@ -147,31 +174,54 @@ export const CandidateCertifications: React.FC = () => {
     }
   }, authLoading ? undefined : (user?.uid || (user as any)?.id));
 
+  useFirestoreRealtimeSync(
+    ['certifications', 'examLevels', 'systemSettings'],
+    () => {
+      loadData();
+    },
+    [searchTerm, selectedDomain, authLoading, user?.uid],
+    1000
+  );
+
   const loadData = async () => {
     const seq = ++fetchSeqRef.current;
     const isAuthed = !authLoading && Boolean(user || getAuthToken());
     try {
       if (certifications.length === 0) setLoading(true);
-      const [certRes, statusRes, levelsRes] = await Promise.all([
-        api.getCertifications({
+      setPricingError(null);
+      const [certRes, statusRes] = await Promise.all([
+        api.getCertificationPricing({
           search: searchTerm,
           domain: selectedDomain === 'All Categories' ? 'All' : selectedDomain,
           publicOnly: 'true',
-        }).catch(() => ({ success: false, certifications: [] })),
+        }).catch(() => ({ success: false, certifications: [], message: 'Unable to reach pricing API.' })),
         isAuthed
           ? api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [] }))
           : Promise.resolve({ success: false, skippedAuth: true, enrolledCertIds: [], completedCertIds: [] }),
-        api.getExamLevels().catch(() => ({ success: false, levels: [] })),
       ]);
 
       if (seq !== fetchSeqRef.current) return;
 
-      if (levelsRes && levelsRes.success && Array.isArray(levelsRes.levels)) {
-        setExamLevelsCatalog(levelsRes.levels);
-      }
-
       if (certRes.success && Array.isArray(certRes.certifications)) {
         setCertifications(certRes.certifications);
+        const derivedLevels = certRes.certifications.flatMap((c: any) =>
+          (Array.isArray(c.levels) ? c.levels : []).map((l: any) => ({
+            ...l,
+            certificationId: c.id,
+            certificationCode: c.code,
+          }))
+        );
+        setExamLevelsCatalog(derivedLevels);
+        if (!searchTerm && selectedDomain === 'All') {
+          setPortalCache('public', 'pricing_all', { certifications: certRes.certifications, pricingItems: (certRes as any).items || [] });
+          setPortalCache(cacheScope, 'my_certifications', {
+            ...(getPortalCache(cacheScope, 'my_certifications') || {}),
+            certifications: certRes.certifications,
+            examLevelsCatalog: derivedLevels,
+          });
+        }
+      } else {
+        setPricingError((certRes as any)?.message || 'Unable to load approved certification pricing from database.');
       }
 
       if (statusRes.success) {
@@ -187,6 +237,13 @@ export const CandidateCertifications: React.FC = () => {
         const freshEnrolled: string[] = Array.from(
           new Set<string>(freshEnrolledRaw.map((id: any) => String(id)))
         ).filter((id: string) => !freshCompleted.includes(id));
+        const nextPending = Array.isArray((statusRes as any).pendingExamIds)
+          ? (statusRes as any).pendingExamIds
+          : (Array.isArray(statusRes.pendingCertIds) ? statusRes.pendingCertIds : []);
+        const nextFailed = Array.isArray((statusRes as any).failedExamIds)
+          ? (statusRes as any).failedExamIds
+          : (Array.isArray((statusRes as any).failedCertIds) ? (statusRes as any).failedCertIds : []);
+
         setEnrolledCertIds(freshEnrolled);
         setCompletedCertIds(freshCompleted);
         if (Array.isArray(statusRes.enrollments)) {
@@ -195,19 +252,21 @@ export const CandidateCertifications: React.FC = () => {
         if (combinedExamEnrollments.length > 0 || Array.isArray((statusRes as any).examEnrollments)) {
           setExamEnrollments(combinedExamEnrollments);
         }
-        if (Array.isArray((statusRes as any).pendingExamIds)) {
-          setPendingCertIds((statusRes as any).pendingExamIds);
-        } else if (Array.isArray(statusRes.pendingCertIds)) {
-          setPendingCertIds(statusRes.pendingCertIds);
-        }
-        if (Array.isArray((statusRes as any).failedExamIds)) {
-          setFailedCertIds((statusRes as any).failedExamIds);
-        } else if (Array.isArray((statusRes as any).failedCertIds)) {
-          setFailedCertIds((statusRes as any).failedCertIds);
-        }
+        setPendingCertIds(nextPending);
+        setFailedCertIds(nextFailed);
         if (combinedCerts.length > 0 || Array.isArray(statusRes.certificates)) {
           setCandidateCertificates(combinedCerts);
         }
+        setPortalCache(cacheScope, 'my_certifications', {
+          ...(getPortalCache(cacheScope, 'my_certifications') || {}),
+          enrolledCertIds: freshEnrolled,
+          completedCertIds: freshCompleted,
+          pendingCertIds: nextPending,
+          failedCertIds: nextFailed,
+          candidateEnrollments: Array.isArray(statusRes.enrollments) ? statusRes.enrollments : candidateEnrollments,
+          examEnrollments: combinedExamEnrollments,
+          candidateCertificates: combinedCerts,
+        });
       } else if (isAuthed && (user?.uid || user?.email)) {
         const [fsEnrollments, fsCerts] = await Promise.all([
           fetchCandidateEnrollmentsFromClientFirestore(user?.uid, user?.email, candidate?.candidateId || (user as any)?.candidateId),
@@ -271,7 +330,7 @@ export const CandidateCertifications: React.FC = () => {
         levelId: matched.levelId || matched.id,
         levelName: canonicalLevelName(matched.levelName),
         levelKey: levelKeyFromName(matched.levelName),
-        examFee: Number(matched.examFee ?? matched.examFeeINR ?? cert.examFee ?? 0),
+        examFee: Number(matched.examFeeINR ?? matched.examFee ?? cert.examFeeINR ?? cert.examFee ?? 0),
         examFeeUSD: Number(matched.examFeeUSD ?? getUsdPrice(matched, getUsdPrice(cert))),
         examDuration: Number(matched.examDuration || parseInt(cert.duration) || 90),
         passingPercentage: Number(matched.passingPercentage ?? matched.passingThreshold ?? cert.passingCriteria ?? 50),
@@ -286,8 +345,8 @@ export const CandidateCertifications: React.FC = () => {
       levelId: desiredKey === 'foundation' ? 'lvl_fnd' : desiredKey === 'expert' ? 'lvl_exp' : 'lvl_prf',
       levelName: canonicalLevelName(desiredKey),
       levelKey: desiredKey,
-      examFee: getInrPrice(cert, 1),
-      examFeeUSD: getUsdPrice(cert, 0.01),
+      examFee: getInrPrice(cert, 0),
+      examFeeUSD: getUsdPrice(cert, 0),
       examDuration: defaultDur,
       passingPercentage: defaultPass,
       totalQuestions: defaultQs,
@@ -397,8 +456,8 @@ export const CandidateCertifications: React.FC = () => {
           failedCertIds.some((id) => id === examId || normalize(id) === normalize(examCode)));
 
       const feeINR = enrolled
-        ? (Number((matchedEnrollment as any)?.amount || matchedEe?.amount) || levelCfg.examFee || getInrPrice(cert, 1))
-        : (levelCfg.examFee ?? getInrPrice(cert, 1));
+        ? (Number((matchedEnrollment as any)?.amount || matchedEe?.amount) || levelCfg.examFee || getInrPrice(cert, 0))
+        : (levelCfg.examFee ?? getInrPrice(cert, 0));
       const feeUSD = enrolled
         ? (Number((matchedEnrollment as any)?.listedAmountUSD) ||
           ((matchedEnrollment as any)?.currency === 'USD' ? Number(matchedEnrollment?.amount) : 0) ||
@@ -794,12 +853,19 @@ export const CandidateCertifications: React.FC = () => {
         )}
 
         {/* 5. Mobile Dynamic Certification Level Cards */}
-        {loading ? (
-          <div className="py-12 text-center">
-            <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto" />
-            <p className="text-xs text-slate-500 mt-2">Loading certifications...</p>
+        {pricingError && displayCertifications.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-rose-200 p-6 text-center space-y-2.5 shadow-xs">
+            <h3 className="text-sm font-black text-rose-800">Unable to Load Approved Pricing</h3>
+            <p className="text-xs text-rose-600">{pricingError}</p>
+            <button
+              type="button"
+              onClick={loadData}
+              className="px-4 py-2 rounded-xl bg-[#F47716] text-white text-xs font-bold cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
-        ) : displayCertifications.length === 0 ? (
+        ) : loading && displayCertifications.length === 0 ? null : displayCertifications.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3 shadow-xs">
             <div className="w-12 h-12 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center mx-auto">
               <Award className="w-6 h-6" />
@@ -1056,7 +1122,9 @@ export const CandidateCertifications: React.FC = () => {
                     <div className="flex items-baseline gap-1.5 flex-shrink-0">
                       <span className="text-[10.5px] font-bold text-[#081B3A]">Exam Fee (USD)</span>
                       <span className="text-xl font-black text-[#081B3A] leading-none">
-                        {formatUsd(displayUsdFee > 0 ? displayUsdFee : getUsdPrice({ examFeeINR: displayInrFee }))}
+                        {(displayUsdFee > 0 || displayInrFee > 0)
+                          ? formatUsd(displayUsdFee > 0 ? displayUsdFee : getUsdPrice({ examFeeINR: displayInrFee }, 0))
+                          : 'Unavailable'}
                       </span>
                     </div>
 
@@ -1289,12 +1357,19 @@ export const CandidateCertifications: React.FC = () => {
       )}
 
       {/* Certification Rows matching Image 2 #3 */}
-      {loading ? (
-        <div className="py-16 text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto" />
-          <p className="text-xs text-gray-500 mt-2">Loading catalog...</p>
+      {pricingError && displayCertifications.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-rose-200 p-10 text-center space-y-3 shadow-xs">
+          <h3 className="text-sm font-bold text-rose-800">Unable to Load Approved Pricing</h3>
+          <p className="text-xs text-rose-600 max-w-md mx-auto">{pricingError}</p>
+          <button
+            type="button"
+            onClick={loadData}
+            className="px-4 py-2 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-lg shadow-sm cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
-      ) : displayCertifications.length === 0 ? (
+      ) : loading && displayCertifications.length === 0 ? null : displayCertifications.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center space-y-3 shadow-xs">
           <div className="w-12 h-12 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center mx-auto">
             <Award className="w-6 h-6" />
@@ -1522,7 +1597,9 @@ export const CandidateCertifications: React.FC = () => {
                     <div className="text-right">
                       <span className="text-[10px] text-gray-400 sm:hidden block font-medium">Exam Fee (USD)</span>
                       <span className="text-base sm:text-lg font-black text-[#10264B]">
-                        {formatUsd(displayUsdFee > 0 ? displayUsdFee : getUsdPrice({ examFeeINR: displayInrFee }))}
+                        {(displayUsdFee > 0 || displayInrFee > 0)
+                          ? formatUsd(displayUsdFee > 0 ? displayUsdFee : getUsdPrice({ examFeeINR: displayInrFee }, 0))
+                          : 'Unavailable'}
                       </span>
                       <span className="text-[10px] text-gray-400 block font-semibold">USD</span>
                     </div>

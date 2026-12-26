@@ -297,10 +297,38 @@ export const api = {
     sortOrder?: string;
     [key: string]: any;
   }) => {
-    const query = new URLSearchParams(params as any).toString();
-    return request(`/certifications${query ? `?${query}` : ''}`);
+    const cleanParams: Record<string, string> = {};
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') cleanParams[k] = String(v);
+      });
+    }
+    cleanParams._t = String(Date.now());
+    const query = new URLSearchParams(cleanParams).toString();
+    return request(`/certifications${query ? `?${query}` : ''}`, { cache: 'no-store' });
   },
-  getCertificationById: (id: string) => request(`/certifications/${id}`),
+  getCertificationPricing: (params?: {
+    certificationId?: string;
+    domain?: string;
+    level?: string;
+    search?: string;
+    status?: string;
+    publicOnly?: string;
+    adminView?: string;
+    sortBy?: string;
+    sortOrder?: string;
+  }) => {
+    const cleanParams: Record<string, string> = {};
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') cleanParams[k] = String(v);
+      });
+    }
+    cleanParams._t = String(Date.now());
+    const query = new URLSearchParams(cleanParams).toString();
+    return request(`/certifications/pricing${query ? `?${query}` : ''}`, { cache: 'no-store' });
+  },
+  getCertificationById: (id: string) => request(`/certifications/${id}?_t=${Date.now()}`, { cache: 'no-store' }),
   getCandidateCertificationStatus: () =>
     request(`/certifications/candidate-status?_t=${Date.now()}`, { cache: 'no-store' }),
   enrollCertification: (certificationId: string, extraData?: any) =>

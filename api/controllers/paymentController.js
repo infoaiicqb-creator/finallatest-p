@@ -18,6 +18,7 @@ import {
   validateRazorpayConfig,
 } from '../config/razorpay.js';
 import { logAudit } from '../middleware/auth.js';
+import { resolveServerLevelPricing } from '../services/pricingService.js';
 import {
   upsertExamEnrollment,
   upsertExamEnrollmentAtomic,
@@ -427,56 +428,45 @@ export async function createOrder(req, res) {
     }
 
     await hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmailResolved);
-    await db.hydrateCollections(['certifications', 'examLevels', 'systemSettings']);
-
-    const cert = db.findOne('certifications', c => c.id === certificationId || c.code === certificationId);
-    if (!cert) {
-      return res.status(404).json({ success: false, message: 'Certification program not found.' });
+    const pricing = await resolveServerLevelPricing({
+      certificationId,
+      levelName: certificationLevel || level,
+      levelId: req.body.levelId,
+      country,
+      currency,
+      fresh: true,
+    });
+    if (!pricing.found) {
+      return res.status(404).json({ success: false, message: pricing.message || 'Certification program not found.' });
+    }
+    if (!pricing.active || !pricing.priceConfigured) {
+      return res.status(400).json({ success: false, message: pricing.message || 'Pricing unavailable for this certification.' });
     }
 
-    const requestedLevel = canonicalLevelName(certificationLevel || level || cert.level || 'Professional Level');
-    const scopedExamId = getScopedExamId(cert.id, requestedLevel);
-    const scopedExamCode = getLevelExamCode(cert.code, requestedLevel);
-
-    // Dynamically look up level configuration from examLevels
-    const allExamLevels = db.getCollection('examLevels') || [];
-    const levelConfig = allExamLevels.find(l =>
-      (l.certificationId === cert.id || l.certificationCode === cert.code) &&
-      (normalizeLevelKey(l.levelName) === normalizeLevelKey(requestedLevel) || (req.body.levelId && l.levelId === req.body.levelId))
-    ) || allExamLevels.find(l => normalizeLevelKey(l.levelName) === normalizeLevelKey(requestedLevel));
-
-    // Determine actual amount server-side based on dynamic exam level & region.
-    const isIndia = (country && country.trim().toLowerCase() === 'india') || currency.toUpperCase() === 'INR';
-    const finalCurrency = isIndia ? 'INR' : 'USD';
-    const rateSetting = db.findOne('systemSettings', s => s.key === 'exchangeRate' || s.id === 'exchangeRate') || {};
-    const genSetting = db.findOne('systemSettings', s => s.id === 'general' || s.key === 'general') || {};
-    const exchangeRate = Number(cert.exchangeRate || cert.exchangeRateSnapshot || rateSetting.usdInrRate || genSetting.exchangeRate || 85);
-    const explicitInr = Number(levelConfig?.examFee ?? levelConfig?.examFeeINR ?? cert.examFee ?? cert.examFeeINR ?? 0);
-    const baseFeeUSD = Number(
-      (
-        Number(levelConfig?.examFeeUSD || cert.examFeeUSD || 0) ||
-        (explicitInr > 0 ? explicitInr / exchangeRate : 0.01)
-      ).toFixed(2)
-    );
-    const taxPercentage = Number(levelConfig?.taxPercentage || 0);
-    const taxAmountUSD = Number(((baseFeeUSD * taxPercentage) / 100).toFixed(2));
-    const listedAmountUSD = Number((baseFeeUSD + taxAmountUSD).toFixed(2));
-    const baseInr = explicitInr > 0 ? explicitInr : Math.max(1, Math.round(baseFeeUSD * exchangeRate));
-    const taxAmountInr = Number(((baseInr * taxPercentage) / 100).toFixed(2));
-    const totalInr = Math.max(1, Math.round(baseInr + taxAmountInr));
-    let amount = isIndia ? totalInr : listedAmountUSD;
-    const taxAmount = isIndia ? Math.round(taxAmountInr) : taxAmountUSD;
+    const {
+      cert,
+      levelConfig,
+      requestedLevel,
+      scopedExamId,
+      scopedExamCode,
+      examDuration,
+      passingPercentage,
+      totalQuestions,
+      exchangeRate,
+      isIndia,
+      finalCurrency,
+      baseFeeUSD,
+      taxPercentage,
+      taxAmount,
+      listedAmountUSD,
+      amount,
+      amountInSubunits,
+    } = pricing;
     const examLevelCode = requestedLevel.toLowerCase().includes('foundation')
       ? 'FOUNDATION'
       : (requestedLevel.toLowerCase().includes('expert') || requestedLevel.toLowerCase().includes('advanced'))
         ? 'EXPERT'
         : 'PROFESSIONAL';
-    const examDuration = Number(levelConfig?.examDuration || parseInt(cert.duration) || 90);
-    const passingPercentage = Number(levelConfig?.passingPercentage || cert.passingCriteria || 50);
-    const totalQuestions = Number(levelConfig?.totalQuestions || 60);
-
-    // Subunits for Razorpay: paise for INR, cents for USD
-    const amountInSubunits = Math.round(amount * 100);
 
     // Prevent duplicate payment per (candidateId, examId/level) while keeping Foundation, Professional & Expert independent
     const matchingExamEnrollment = db.findOne(
@@ -1629,12 +1619,17 @@ export async function verifyPayment(req, res) {
     const effectivePhone = candidatePhone || payment?.candidate_phone || payment?.candidatePhone || req.user?.phoneNumber || '';
 
     if (!payment) {
-      await db.hydrateCollections(['certifications', 'examLevels']);
-      const targetCert = (certificationId || certificationCode)
-        ? db.findOne('certifications', c => c.id === certificationId || c.code === certificationId || c.code === certificationCode)
-        : null;
-      if (!targetCert) {
-        return res.status(404).json({ success: false, message: 'Certification program and payment order not found in database.' });
+      const recoveryPricing = await resolveServerLevelPricing({
+        certificationId,
+        certificationCode,
+        levelName: certificationLevel || level,
+        country: 'India',
+        currency: 'INR',
+        fresh: true,
+      });
+      const targetCert = recoveryPricing.found ? recoveryPricing.cert : null;
+      if (!targetCert || !recoveryPricing.priceConfigured) {
+        return res.status(404).json({ success: false, message: 'Certification program pricing and payment order not found in database.' });
       }
 
       const newPayId = paymentId || `pay_${Date.now()}`;
@@ -1660,12 +1655,12 @@ export async function verifyPayment(req, res) {
         certificationId: targetCert.id,
         certification_name: targetCert.name,
         certificationName: targetCert.name,
-        certification_level: certificationLevel || level || targetCert.level || 'Professional Level',
-        certificationLevel: certificationLevel || level || targetCert.level || 'Professional Level',
+        certification_level: recoveryPricing.requestedLevel,
+        certificationLevel: recoveryPricing.requestedLevel,
         certificationCode: targetCert.code,
         enrollment_id: null,
-        amount: Number(reqAmount || targetCert.examFee || 0),
-        currency: reqCurrency || 'INR',
+        amount: recoveryPricing.amount,
+        currency: recoveryPricing.finalCurrency,
         payment_gateway: 'Razorpay',
         payment_status: 'pending',
         paymentStatus: 'pending',

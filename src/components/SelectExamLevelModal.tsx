@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { formatUsd, getUsdPrice } from '../utils/currency';
+import { useFirestoreRealtimeSync } from '../hooks/useFirestoreRealtimeSync';
 import {
   GraduationCap,
   X,
@@ -76,12 +77,8 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
     .replace(/-\d+$/, '')
     .replace(/-(CF|CP|CE)$/i, '');
 
-  const defaultProfessionalFee = certification.examFee || 1;
-  const defaultProfessionalFeeUSD = certification.examFeeUSD || 0.01;
-
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [dbLevels, setDbLevels] = useState<any[]>([]);
   const [levelOptions, setLevelOptions] = useState<DynamicExamLevelOption[]>([]);
 
   const isLevelPurchased = (lvlId: string) => {
@@ -111,69 +108,75 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
     normalizeInitialId(initialLevelId)
   );
 
-  // Fetch dynamic levels from Firebase Firestore backend API
-  useEffect(() => {
-    let isMounted = true;
-    const fetchLevels = async () => {
-      try {
-        setLoading(true);
-        const res = await api.getExamLevels(certification.id);
-        if (res && res.success && Array.isArray(res.levels) && res.levels.length > 0) {
-          if (!isMounted) return;
-          setDbLevels(res.levels);
+  // Fetch dynamic levels and approved prices from single centralized pricing API
+  const fetchLevels = async (silent = false) => {
+    try {
+      if (!silent && levelOptions.length === 0) setLoading(true);
+      const res = await api.getCertificationPricing({
+        certificationId: certification.id,
+        publicOnly: 'true',
+      });
+      const rawItems =
+        res && res.success && Array.isArray(res.items) && res.items.length > 0
+          ? res.items
+          : res && res.success && Array.isArray(res.certifications) && res.certifications[0]?.levels
+            ? res.certifications[0].levels
+            : [];
 
-          // Map dynamic database levels to presentation options
-          const mapped: DynamicExamLevelOption[] = res.levels.map((item: any) => {
-            const nameLower = (item.levelName || '').toLowerCase();
-            const isFnd = nameLower.includes('foundation');
-            const isExp = nameLower.includes('expert') || nameLower.includes('advanced');
-            const idKey = isFnd ? 'foundation' : isExp ? 'expert' : 'professional';
+      if (rawItems.length > 0) {
+        const mapped: DynamicExamLevelOption[] = rawItems.map((item: any) => {
+          const levelTitle = item.level || item.levelName || 'Professional Level';
+          const nameLower = levelTitle.toLowerCase();
+          const isFnd = nameLower.includes('foundation');
+          const isExp = nameLower.includes('expert') || nameLower.includes('advanced');
+          const idKey = isFnd ? 'foundation' : isExp ? 'expert' : 'professional';
 
-            return {
-              id: idKey,
-              levelId: item.levelId || (isFnd ? 'lvl_fnd' : isExp ? 'lvl_exp' : 'lvl_prf'),
-              name: item.levelName || (isFnd ? 'Foundation Level' : isExp ? 'Expert Level' : 'Professional Level'),
-              badge: isFnd ? 'Beginner' : isExp ? 'Expert' : '★ Most Popular',
-              badgeType: isFnd ? 'foundation' : isExp ? 'expert' : 'professional',
-              mcqs: Number(item.totalQuestions || 0),
-              durationMinutes: Number(item.examDuration || 0),
-              passingPercentage: Number(item.passingPercentage ?? 50),
-              allowedAttempts: Number(item.allowedAttempts || 1),
-              difficulty: item.difficulty || (isFnd ? 'Easy' : isExp ? 'Expert' : 'Medium'),
-              certificateSuffix: isFnd ? 'CF' : isExp ? 'CE' : 'CP',
-              certificateTitle: isFnd ? 'Certified Foundation' : isExp ? 'Certified Expert' : 'Certified Professional',
-              feeINR: Number(item.examFee ?? item.examFeeINR ?? 0),
-              feeUSD: Number(item.examFeeUSD ?? 0),
-              syllabus: Array.isArray(item.examSyllabus) ? item.examSyllabus : [],
-              eligibility: item.examEligibility || '',
-              details: item.certificationDetails || '',
-            };
-          });
+          return {
+            id: idKey,
+            levelId: item.levelId || (isFnd ? 'lvl_fnd' : isExp ? 'lvl_exp' : 'lvl_prf'),
+            name: levelTitle,
+            badge: isFnd ? 'Beginner' : isExp ? 'Expert' : '★ Most Popular',
+            badgeType: isFnd ? 'foundation' : isExp ? 'expert' : 'professional',
+            mcqs: Number(item.questionCount ?? item.totalQuestions ?? 0),
+            durationMinutes: Number(item.durationMinutes ?? item.duration ?? item.examDuration ?? 0),
+            passingPercentage: Number(item.passPercentage ?? item.passingPercentage ?? 50),
+            allowedAttempts: Number(item.allowedAttempts || 1),
+            difficulty: item.difficulty || (isFnd ? 'Easy' : isExp ? 'Expert' : 'Medium'),
+            certificateSuffix: isFnd ? 'CF' : isExp ? 'CE' : 'CP',
+            certificateTitle: isFnd ? 'Certified Foundation' : isExp ? 'Certified Expert' : 'Certified Professional',
+            feeINR: Number(item.priceINR ?? item.examFeeINR ?? item.examFee ?? item.price ?? 0),
+            feeUSD: Number(item.priceUSD ?? item.examFeeUSD ?? 0),
+            syllabus: Array.isArray(item.examSyllabus) ? item.examSyllabus : [],
+            eligibility: item.examEligibility || '',
+            details: item.certificationDetails || '',
+          };
+        });
 
-          // Ensure standard order: Foundation -> Professional -> Expert
-          const order = ['foundation', 'professional', 'expert', 'advanced'];
-          mapped.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-          setLevelOptions(mapped);
-          setLoadError(null);
-        } else if (isMounted) {
-          setLevelOptions([]);
-          setLoadError('No exam levels found in database for this certification.');
-        }
-      } catch (err: any) {
-        if (isMounted) {
-          setLevelOptions([]);
-          setLoadError(err?.message || 'Unable to load exam levels from database.');
-        }
-      } finally {
-        if (isMounted) setLoading(false);
+        const order = ['foundation', 'professional', 'expert', 'advanced'];
+        mapped.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        setLevelOptions(mapped);
+        setLoadError(null);
+      } else {
+        setLevelOptions([]);
+        setLoadError('No approved exam levels found in database for this certification.');
       }
-    };
+    } catch (err: any) {
+      setLevelOptions([]);
+      setLoadError(err?.message || 'Unable to load exam levels from database.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
+  useEffect(() => {
     fetchLevels();
-    return () => {
-      isMounted = false;
-    };
   }, [certification.id]);
+
+  useFirestoreRealtimeSync(
+    ['certifications', 'examLevels', 'systemSettings'],
+    () => fetchLevels(true),
+    [certification.id]
+  );
 
   const selectedLevel = levelOptions.find((l) => l.id === selectedLevelId) || levelOptions.find((l) => !isLevelPurchased(l.id)) || levelOptions[0];
   const allLevelsPurchased = levelOptions.every((l) => isLevelPurchased(l.id));
@@ -219,7 +222,7 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
             </h2>
           </div>
           <p className="text-[11px] sm:text-xs text-slate-500 font-medium max-w-sm mx-auto leading-tight">
-            All fees are listed in USD and automatically converted to INR during payment in India.
+            Official AIICQB approved examination fees listed in US Dollars (USD) from the certification database.
           </p>
         </div>
 
@@ -250,8 +253,22 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
           </div>
         )}
 
+        {/* API Failure State (Never display fabricated fallback fees) */}
+        {!loading && loadError && levelOptions.length === 0 && (
+          <div className="mt-3 p-4 rounded-xl bg-rose-50 border border-rose-200 text-center space-y-2">
+            <p className="text-xs font-bold text-rose-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => fetchLevels(false)}
+              className="px-4 py-1.5 rounded-lg bg-[#F47716] text-white text-xs font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Level Options Cards */}
-        {!loading && (
+        {!loading && !loadError && (
           <div className="mt-2.5 space-y-2">
             {levelOptions.map((lvl) => {
               const isSelected = selectedLevelId === lvl.id;
@@ -359,7 +376,9 @@ export const SelectExamLevelModal: React.FC<SelectExamLevelModalProps> = ({
                         Exam Fee
                       </span>
                       <span className="text-sm sm:text-base font-black text-[#10264B]">
-                        {formatUsd(lvl.feeUSD > 0 ? lvl.feeUSD : getUsdPrice({ examFeeINR: lvl.feeINR }))}
+                        {lvl.feeUSD > 0 || lvl.feeINR > 0
+                          ? formatUsd(lvl.feeUSD > 0 ? lvl.feeUSD : getUsdPrice({ examFeeINR: lvl.feeINR }, 0))
+                          : 'Unavailable'}
                       </span>
                       <span className="text-[8.5px] font-bold text-slate-400 block uppercase">USD</span>
                     </div>

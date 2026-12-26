@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { loadResolvedSiteStats } from '../../utils/firestoreEnrollmentSync';
+import { useCertificationPricing } from '../../hooks/useCertificationPricing';
+import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
 import { Certification } from '../../types';
 import { formatUsd, getUsdPrice } from '../../utils/currency';
 import {
@@ -28,27 +30,43 @@ import {
   Laptop,
   BarChart3,
 } from 'lucide-react';
-import { resolveCompanyPartnersForDisplay } from '../../components/PartnerLogos';
+import { PartnerLogoCarousel, resolveCompanyPartnersForDisplay } from '../../components/PartnerLogos';
 
 export const Home: React.FC = () => {
   const navigate = useNavigate();
-  const [certifications, setCertifications] = useState<Certification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    certifications,
+    loading,
+    error: pricingError,
+    reload: reloadPricing,
+  } = useCertificationPricing({ publicOnly: true });
   const [currentSlide, setCurrentSlide] = useState(0);
   const [verifyCertId, setVerifyCertId] = useState('');
-  const [statCounts, setStatCounts] = useState({
-    professionals: 0,
-    countries: 0,
-    certifications: 0,
-    exams: 0,
-    satisfaction: 0,
+  const [statCounts, setStatCounts] = useState(() => {
+    const cached = getPortalCache<any>('public', 'site_stats');
+    return cached
+      ? {
+          professionals: Number(cached.professionals ?? 0),
+          countries: Number(cached.countries ?? 0),
+          certifications: Number(cached.certifications ?? 0),
+          exams: Number(cached.exams ?? 0),
+          satisfaction: Number(cached.satisfaction ?? 0),
+        }
+      : {
+          professionals: 0,
+          countries: 0,
+          certifications: 0,
+          exams: 0,
+          satisfaction: 0,
+        };
   });
-  const [partners, setPartners] = useState<any[]>([]);
+  const [partners, setPartners] = useState<any[]>(() => getPortalCache<any[]>('public', 'site_partners') || []);
   const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     let rafId = 0;
     let active = true;
+    const hadCachedStats = Boolean(getPortalCache('public', 'site_stats'));
 
     loadResolvedSiteStats(() => api.getSiteConfig()).then((stats) => {
       if (!active || !stats) return;
@@ -59,7 +77,12 @@ export const Home: React.FC = () => {
         exams: Number(stats.examsDelivered ?? 0),
         satisfaction: Number(stats.satisfactionRate ?? 0),
       };
-      const duration = 1200;
+      setPortalCache('public', 'site_stats', targets);
+      if (hadCachedStats) {
+        setStatCounts(targets);
+        return;
+      }
+      const duration = 900;
       const start = performance.now();
 
       const tick = (now: number) => {
@@ -86,6 +109,7 @@ export const Home: React.FC = () => {
       .then((res) => {
         if (active && res?.success && Array.isArray(res.partners)) {
           setPartners(res.partners);
+          setPortalCache('public', 'site_partners', res.partners);
         }
       })
       .catch(() => {});
@@ -122,10 +146,6 @@ export const Home: React.FC = () => {
   ];
 
   useEffect(() => {
-    loadCertifications();
-  }, []);
-
-  useEffect(() => {
     const timer = setInterval(() => {
       setCurrentSlide((prev) => (prev + 1) % mobileSliderImages.length);
     }, 4000);
@@ -147,20 +167,6 @@ export const Home: React.FC = () => {
       }
     }
     touchStartXRef.current = null;
-  };
-
-  const loadCertifications = async () => {
-    try {
-      setLoading(true);
-      const res = await api.getCertifications();
-      if (res?.success && Array.isArray(res.certifications)) {
-        setCertifications(res.certifications);
-      }
-    } catch (err) {
-      console.error('Failed to load certifications:', err);
-    } finally {
-      setLoading(false);
-    }
   };
 
   const companyPartnersDisplay = resolveCompanyPartnersForDisplay(partners);
@@ -640,7 +646,19 @@ export const Home: React.FC = () => {
           </div>
 
           <div className="space-y-4 pt-1">
-            {certifications.slice(0, 3).map((cert, idx) => {
+            {pricingError && certifications.length === 0 ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-center space-y-2">
+                <p className="text-xs font-bold text-rose-700">{pricingError}</p>
+                <button
+                  type="button"
+                  onClick={reloadPricing}
+                  className="px-3 py-1.5 rounded-lg bg-[#F47716] text-white text-xs font-bold cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : loading && certifications.length === 0 ? null : (
+            certifications.slice(0, 3).map((cert, idx) => {
               const nameLower = (cert.name || '').toLowerCase();
               const isJava = nameLower.includes('java');
               const isPlaywrightOrTesting =
@@ -739,7 +757,7 @@ export const Home: React.FC = () => {
                         Exam Fee (USD)
                       </span>
                       <span className="text-[22px] font-black text-[#E85D04] leading-tight block mt-0.5">
-                        {formatUsd(getUsdPrice(cert))}
+                        {getUsdPrice(cert, 0) > 0 ? formatUsd(getUsdPrice(cert, 0)) : 'Price unavailable'}
                       </span>
                     </div>
                     <Link
@@ -752,7 +770,8 @@ export const Home: React.FC = () => {
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
           </div>
         </div>
 
@@ -780,6 +799,18 @@ export const Home: React.FC = () => {
           </div>
 
           {/* Cert Cards */}
+          {pricingError && certifications.length === 0 ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center space-y-2">
+              <p className="text-xs font-bold text-rose-700">{pricingError}</p>
+              <button
+                type="button"
+                onClick={reloadPricing}
+                className="px-4 py-2 rounded-lg bg-[#F47716] text-white text-xs font-bold cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : loading && certifications.length === 0 ? null : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {certifications.slice(0, 3).map((cert) => (
               <div
@@ -816,7 +847,9 @@ export const Home: React.FC = () => {
                 <div className="pt-6 mt-4 border-t border-gray-100 flex items-center justify-between">
                   <div>
                     <span className="text-[10px] text-gray-400 block font-medium">Exam Fee (USD)</span>
-                    <span className="text-lg font-black text-[#10264B]">{formatUsd(getUsdPrice(cert))}</span>
+                    <span className="text-lg font-black text-[#10264B]">
+                      {getUsdPrice(cert, 0) > 0 ? formatUsd(getUsdPrice(cert, 0)) : 'Price unavailable'}
+                    </span>
                   </div>
                   <Link
                     to={`/certifications/${cert.code || cert.id}`}
@@ -828,6 +861,7 @@ export const Home: React.FC = () => {
               </div>
             ))}
           </div>
+          )}
         </div>
       </section>
 
@@ -947,7 +981,7 @@ export const Home: React.FC = () => {
           </svg>
         </section>
 
-        {/* Mobile Global Industry Network (3x4 Grid matching Mockup) */}
+        {/* Mobile Global Industry Network (Static Heading + Auto-Scrolling Partners) */}
         <section className="bg-white px-4 pt-5 pb-7 space-y-3">
           <div>
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#E85D04] block">
@@ -961,22 +995,8 @@ export const Home: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 pt-1">
-            {companyPartnersDisplay.map((p) => (
-              <div
-                key={p.key}
-                title={p.name}
-                className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-xs flex items-center justify-center h-14 text-center"
-              >
-                {p.Logo ? (
-                  <p.Logo className="h-6 w-auto max-w-full" />
-                ) : p.logoUrl ? (
-                  <img src={p.logoUrl} alt={p.name} className="h-7 w-auto max-w-full object-contain" />
-                ) : (
-                  <span className="text-xs font-bold text-[#10264B] truncate px-1">{p.name}</span>
-                )}
-              </div>
-            ))}
+          <div className="pt-1">
+            <PartnerLogoCarousel items={companyPartnersDisplay} compact />
           </div>
         </section>
       </div>
@@ -1011,7 +1031,7 @@ export const Home: React.FC = () => {
         </div>
       </section>
 
-      {/* Partners Section matching Image 3 #10 in FULL COLOR */}
+      {/* Partners Section (Static Title + Automatic One-by-One Scroll across Static & Dynamic Logos) */}
       <section className="hidden md:block bg-white py-14 border-y border-gray-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 text-center">
           <div className="space-y-2">
@@ -1022,23 +1042,7 @@ export const Home: React.FC = () => {
               Collaborating with industry leaders, training institutes and organizations worldwide
             </h2>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 sm:gap-6 items-center justify-items-center">
-            {companyPartnersDisplay.map((p) => (
-              <div
-                key={p.key}
-                title={p.name}
-                className="p-4 bg-slate-50/70 rounded-xl border border-gray-100 flex items-center justify-center h-20 w-full hover:shadow-md transition-all hover:bg-white hover:border-orange-300"
-              >
-                {p.Logo ? (
-                  <p.Logo className="h-8 w-auto max-w-full" />
-                ) : p.logoUrl ? (
-                  <img src={p.logoUrl} alt={p.name} className="h-9 w-auto max-w-full object-contain" />
-                ) : (
-                  <span className="text-xs font-bold text-[#10264B] line-clamp-1">{p.name}</span>
-                )}
-              </div>
-            ))}
-          </div>
+          <PartnerLogoCarousel items={companyPartnersDisplay} />
         </div>
       </section>
     </div>

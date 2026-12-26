@@ -8,12 +8,8 @@ import { CandidateLayout } from './components/CandidateLayout';
 import { AdminLayout } from './components/AdminLayout';
 import { useAuth } from './context/AuthContext';
 
-// Sleek, zero-layout-shift Suspense fallback for route transitions
-const PageLoadingFallback: React.FC = () => (
-  <div className="fixed top-0 left-0 right-0 z-[9999] h-1 bg-transparent pointer-events-none overflow-hidden">
-    <div className="h-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse w-full"></div>
-  </div>
-);
+// Zero-blocking Suspense fallback for route transitions
+const PageLoadingFallback: React.FC = () => null;
 
 const CHUNK_RELOAD_KEY = 'aicqb_chunk_reload_at';
 
@@ -147,11 +143,7 @@ const ProtectedCandidateRoute: React.FC<{ children: React.ReactNode }> = ({ chil
   }
 
   if (loading && !user) {
-    return (
-      <div className="min-h-screen bg-[#F7F9FC] flex flex-col items-center justify-center space-y-3">
-        <div className="w-8 h-8 border-3 border-slate-300 border-t-[#F47716] rounded-full animate-spin"></div>
-      </div>
-    );
+    return null;
   }
 
   if (!user) {
@@ -172,11 +164,7 @@ const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   if (loading && !user) {
-    return (
-      <div className="min-h-screen bg-[#10264B] flex flex-col items-center justify-center space-y-3">
-        <div className="w-8 h-8 border-3 border-slate-700 border-t-[#F47716] rounded-full animate-spin"></div>
-      </div>
-    );
+    return null;
   }
 
   if (!user) {

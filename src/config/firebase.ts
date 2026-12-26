@@ -1,7 +1,13 @@
 /// <reference types="vite/client" />
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getAuth, Auth, setPersistence, browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Firestore,
+} from 'firebase/firestore';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
 import { getAnalytics, isSupported, Analytics } from 'firebase/analytics';
 
@@ -34,8 +40,24 @@ if (typeof window !== 'undefined') {
   })();
   setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
 }
+
 const databaseId = ((import.meta as any)?.env?.VITE_FIRESTORE_DATABASE_ID) || 'defalut';
-export const db: Firestore = getFirestore(app, databaseId);
+export const db: Firestore = (() => {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        },
+        databaseId
+      );
+    } catch (_) {
+      // Fallback if Firestore was already initialized in this window (e.g. Vite HMR)
+    }
+  }
+  return getFirestore(app, databaseId);
+})();
 export const storage: FirebaseStorage = getStorage(app);
 
 // Safe Analytics initialization
