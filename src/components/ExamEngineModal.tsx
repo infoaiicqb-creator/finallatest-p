@@ -1115,7 +1115,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       }
     } finally {
       onClose();
-      window.location.href = '/portal/dashboard';
+      navigate('/portal/dashboard');
     }
   };
 
@@ -2437,7 +2437,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                       <button
                         onClick={() => {
                           handleExit();
-                          window.location.href = '/portal/certificates';
+                          navigate('/portal/certificates');
                         }}
                         className="w-full sm:w-auto min-h-[40px] px-4 sm:px-5 py-2 sm:py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white font-bold text-xs sm:text-sm rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap flex-shrink-0 cursor-pointer"
                       >

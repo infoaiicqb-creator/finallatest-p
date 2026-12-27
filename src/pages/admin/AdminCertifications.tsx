@@ -448,7 +448,7 @@ export const AdminCertifications: React.FC = () => {
     setEditingCert(cert);
     setName((cert.name || '').replace(/\bAICQB\b/g, 'AIICQB'));
     setCode(normalizedCode);
-    setDomain(cert.domain || 'Software Testing & QA');
+    setDomain(cert.domain || 'Software Testing & Quality Assurance');
     setDomainId(cert.domainId || '');
     setStatus((cert.status as any) || 'Active');
 
@@ -837,14 +837,7 @@ export const AdminCertifications: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {loading && certifications.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="py-12 text-center text-gray-400">
-                      <Loader2 className="w-8 h-8 mx-auto animate-spin text-[#F47716] mb-2" />
-                      <p className="font-semibold text-sm">Loading Certification Programs...</p>
-                    </td>
-                  </tr>
-                ) : certifications.length === 0 ? (
+                {!loading && certifications.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-12 text-center text-gray-400">
                       <Award className="w-8 h-8 mx-auto text-gray-300 mb-2" />

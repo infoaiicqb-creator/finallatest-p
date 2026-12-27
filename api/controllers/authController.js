@@ -189,8 +189,20 @@ export async function register(req, res) {
       });
     }
 
-    await db.hydrateCollections(['users', 'candidates'], { force: true });
-    const existingUser = db.findOne('users', u => u.email?.toLowerCase() === cleanEmail);
+    await db.hydrateCollections(['users', 'candidates']);
+    let existingUser = db.findOne('users', u => u.email?.toLowerCase() === cleanEmail);
+    if (!existingUser) {
+      const firestore = getFirestore();
+      if (firestore) {
+        try {
+          const emailSnap = await firestore.collection('users').where('email', '==', cleanEmail).limit(1).get();
+          if (!emailSnap.empty) {
+            existingUser = { id: emailSnap.docs[0].id, ...emailSnap.docs[0].data() };
+            db.hydrateDoc('users', existingUser.id || existingUser.uid, existingUser);
+          }
+        } catch (_) {}
+      }
+    }
 
     if (existingUser && !isAccountDisabledOrDeleted(existingUser)) {
       if (req.body.uid && existingUser.uid === req.body.uid) {
@@ -303,17 +315,10 @@ export async function register(req, res) {
 
     db.addDoc('candidates', candidateProfile);
 
-    // Guarantee full Firestore persistence before responding so serverless containers never drop writes
+    // db.addDoc already enqueues Firestore syncs for users & candidates; flush once to confirm persistence
     if (fbStatus.isConnected && process.env.NODE_ENV !== 'test') {
-      const [uOk, cOk] = await Promise.all([
-        syncDocToFirestore('users', uid, newUser),
-        syncDocToFirestore('candidates', uid, candidateProfile),
-      ]);
       try {
         await db.assertFirestoreSynced({ timeoutMs: 8000 });
-        if (!uOk || !cOk) {
-          throw new Error('Failed to persist candidate registration in Firestore.');
-        }
       } catch (fsWriteErr) {
         db.rollbackDoc('users', uid);
         db.rollbackDoc('candidates', uid);
@@ -323,10 +328,7 @@ export async function register(req, res) {
         });
       }
     } else {
-      await syncIfServerless([
-        syncDocToFirestore('users', uid, newUser),
-        syncDocToFirestore('candidates', uid, candidateProfile),
-      ], 4000);
+      await db.flushFirestoreWrites({ timeoutMs: 4000 }).catch(() => {});
     }
 
     logAudit(req, 'REGISTRATION', 'Candidate Management', `New candidate registered: ${fullName.trim()} (${candidateId})`);
@@ -464,10 +466,16 @@ export async function login(req, res) {
         lastLoginAt: nowLoginIso,
       };
     }
-    await syncIfServerless([
-      syncDocToFirestore('users', user.uid || user.id, user),
-      ...(candidateProfile ? [syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)] : []),
-    ], 2500);
+    const [_, examEnrollments, firebaseCustomToken] = await Promise.all([
+      syncIfServerless([
+        syncDocToFirestore('users', user.uid || user.id, user),
+        ...(candidateProfile ? [syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)] : []),
+      ], 2500),
+      user.role === 'Candidate'
+        ? getCandidateExamEnrollments(user.uid, user.candidateId || candidateProfile?.candidateId, user.email)
+        : Promise.resolve([]),
+      mintFirebaseCustomTokenSafe(user),
+    ]);
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
     const token = jwt.sign(
@@ -485,11 +493,6 @@ export async function login(req, res) {
     );
 
     logAudit(req, 'LOGIN', 'Authentication', `User logged in: ${user.email} (${user.role}) on ${incomingDeviceInfo}`);
-
-    const examEnrollments = user.role === 'Candidate'
-      ? await getCandidateExamEnrollments(user.uid, user.candidateId || candidateProfile?.candidateId, user.email)
-      : [];
-    const firebaseCustomToken = await mintFirebaseCustomTokenSafe(user);
 
     return res.json({
       success: true,
@@ -559,7 +562,7 @@ export async function syncFirebaseSession(req, res) {
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
 
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true });
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
 
     let user = db.findOne(
       'users',
@@ -1120,7 +1123,7 @@ export async function googleLogin(req, res) {
     const cleanEmail = email.trim().toLowerCase();
     const incomingDeviceId = deviceId || req.headers['x-device-id'] || '';
     const incomingDeviceInfo = deviceInfo || 'Web Browser';
-    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts'], { force: true });
+    await db.hydrateCollections(['users', 'candidates', 'deletedAccounts']);
     let user = db.findOne('users', u => (firebaseUid && (u.uid === firebaseUid || u.id === firebaseUid)) || u.email?.toLowerCase() === cleanEmail);
     if (isAccountDisabledOrDeleted(user) || await isAccountDeletedTombstone(firebaseUid || user?.uid, cleanEmail)) {
       if (user?.id || user?.uid) db.rollbackDoc('users', user.id || user.uid);

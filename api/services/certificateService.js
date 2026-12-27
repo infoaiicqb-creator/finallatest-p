@@ -425,8 +425,12 @@ export async function generateCertificate({
 /**
  * Ensures candidate receives all certificates for passed exams, schedules, and completed enrollments.
  */
-export async function ensureCandidateCertificates({ uid, email, candidateId, fullName }) {
-  await db.hydrateCollections(['certificates', 'results', 'examSchedules', 'enrollments', 'examEnrollments', 'certifications', 'systemSettings']);
+export async function ensureCandidateCertificates({ uid, email, candidateId, fullName, skipFullHydration = false }) {
+  await db.hydrateCollections(
+    skipFullHydration
+      ? ['certifications', 'examLevels', 'systemSettings']
+      : ['certificates', 'results', 'examSchedules', 'enrollments', 'examEnrollments', 'certifications', 'examLevels', 'systemSettings']
+  );
   const cleanEmail = email ? email.toLowerCase().trim() : '';
 
   // 1. Current certificates

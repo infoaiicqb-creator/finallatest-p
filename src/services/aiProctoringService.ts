@@ -1,14 +1,40 @@
-import * as faceapi from '@vladmandic/face-api';
-import * as tf from '@tensorflow/tfjs';
-import * as cocoSsd from '@tensorflow-models/coco-ssd';
+type FaceApiModule = typeof import('@vladmandic/face-api');
+type TfModule = typeof import('@tensorflow/tfjs');
+type CocoSsdModule = typeof import('@tensorflow-models/coco-ssd');
+type CocoObjectDetection = import('@tensorflow-models/coco-ssd').ObjectDetection;
 
 const FACE_API_MODEL_URL = '/models/face-api';
 
+let faceApiModulePromise: Promise<FaceApiModule> | null = null;
+let tfModulePromise: Promise<TfModule> | null = null;
+let cocoSsdModulePromise: Promise<CocoSsdModule> | null = null;
+
 let faceModelsLoaded = false;
 let faceModelsLoadingPromise: Promise<boolean> | null = null;
-let personModel: cocoSsd.ObjectDetection | null = null;
+let personModel: CocoObjectDetection | null = null;
 let personModelLoadingPromise: Promise<boolean> | null = null;
 let lastInitError: string | null = null;
+
+async function getFaceApi(): Promise<FaceApiModule> {
+  if (!faceApiModulePromise) {
+    faceApiModulePromise = import('@vladmandic/face-api');
+  }
+  return faceApiModulePromise;
+}
+
+async function getTf(): Promise<TfModule> {
+  if (!tfModulePromise) {
+    tfModulePromise = import('@tensorflow/tfjs');
+  }
+  return tfModulePromise;
+}
+
+async function getCocoSsd(): Promise<CocoSsdModule> {
+  if (!cocoSsdModulePromise) {
+    cocoSsdModulePromise = import('@tensorflow-models/coco-ssd');
+  }
+  return cocoSsdModulePromise;
+}
 
 export interface ProctoringModelState {
   faceModelReady: boolean;
@@ -44,6 +70,7 @@ export async function initProctoringModels(): Promise<ProctoringModelState> {
     if (!faceModelsLoadingPromise) {
       faceModelsLoadingPromise = (async () => {
         try {
+          const [tf, faceapi] = await Promise.all([getTf(), getFaceApi()]);
           await tf.ready().catch(() => {});
           await Promise.all([
             faceapi.nets.tinyFaceDetector.loadFromUri(FACE_API_MODEL_URL),
@@ -67,6 +94,7 @@ export async function initProctoringModels(): Promise<ProctoringModelState> {
   if (!personModel && !personModelLoadingPromise) {
     personModelLoadingPromise = (async () => {
       try {
+        const [tf, cocoSsd] = await Promise.all([getTf(), getCocoSsd()]);
         await tf.ready().catch(() => {});
         personModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
         return true;
@@ -112,10 +140,11 @@ export async function analyzeFrameForProctoring(
 
   if (faceModelsLoaded) {
     try {
+      const faceapi = await getFaceApi();
       const detections = await faceapi
         .detectAllFaces(
           input as any,
-          new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 })
+          new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.35 })
         )
         .withFaceLandmarks(true)
         .withFaceDescriptors();
@@ -172,7 +201,12 @@ export function compareFaceDescriptors(
   if (!a.length || a.length !== b.length) {
     return { matched: false, distance: 1, similarityPercent: 0 };
   }
-  const distance = Number(faceapi.euclideanDistance(a, b).toFixed(4));
+  let sumSq = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const diff = a[i] - b[i];
+    sumSq += diff * diff;
+  }
+  const distance = Number(Math.sqrt(sumSq).toFixed(4));
   // Standard Dlib/FaceNet 128-D threshold: <= 0.60-0.62 indicates same person
   const matched = distance <= maxDistanceThreshold;
   const similarityPercent = Math.max(0, Math.min(100, Math.round((1 - Math.min(distance, 0.95) / 0.95) * 100)));

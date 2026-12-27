@@ -243,12 +243,7 @@ export const AdminLMS: React.FC = () => {
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="py-16 text-center">
-            <Loader2 className="w-7 h-7 animate-spin text-[#F47716] mx-auto" />
-            <p className="text-xs text-gray-500 mt-2">Loading learning content...</p>
-          </div>
-        ) : filteredCourses.length === 0 ? (
+        {!loading && filteredCourses.length === 0 ? (
           <div className="py-16 text-center space-y-2 px-4">
             <BookOpen className="w-10 h-10 text-gray-300 mx-auto" />
             <p className="text-sm font-bold text-[#10264B]">No LMS courses or study materials yet</p>
@@ -256,7 +251,7 @@ export const AdminLMS: React.FC = () => {
               Click &ldquo;Add Course&rdquo; to publish real learning materials to the database.
             </p>
           </div>
-        ) : (
+        ) : filteredCourses.length > 0 ? (
           <div className="w-full">
             <table className="w-full table-fixed text-left text-xs">
               <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
@@ -311,7 +306,7 @@ export const AdminLMS: React.FC = () => {
               </tbody>
             </table>
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* Add / Edit Modal */}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { AuthLeftBanner } from '../../components/AuthLeftBanner';
@@ -51,6 +51,8 @@ export const Login: React.FC = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const loginSubmittingRef = useRef(false);
+  const googleSubmittingRef = useRef(false);
   const [error, setError] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState('');
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -99,7 +101,7 @@ export const Login: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loginSubmittingRef.current) return;
     setError('');
     setForgotSuccess('');
 
@@ -120,6 +122,7 @@ export const Login: React.FC = () => {
     }
 
     try {
+      loginSubmittingRef.current = true;
       setLoading(true);
       const res = await login({ email: cleanInput, password, rememberMe });
       if (res && res.success) {
@@ -131,12 +134,15 @@ export const Login: React.FC = () => {
     } catch (err: any) {
       setError(err.message || 'Invalid email or password. Please check your credentials.');
     } finally {
+      loginSubmittingRef.current = false;
       setLoading(false);
     }
   };
 
   const handleGoogleSignIn = async () => {
+    if (googleSubmittingRef.current) return;
     try {
+      googleSubmittingRef.current = true;
       setGoogleLoading(true);
       setError('');
       const res = await googleLogin({ rememberMe });
@@ -148,6 +154,7 @@ export const Login: React.FC = () => {
     } catch (err: any) {
       setError(err?.message || 'Google sign-in failed. Please try again.');
     } finally {
+      googleSubmittingRef.current = false;
       setGoogleLoading(false);
     }
   };
@@ -469,20 +476,12 @@ export const Login: React.FC = () => {
               </button>
             </div>
 
-            {/* Login Primary Button - Exact vibrant orange pill button with standard web height (h-14 on lg) */}
+            {/* Login Primary Button - Instant click feel without button loading spinner */}
             <button
               type="submit"
-              disabled={loading}
-              className="w-full h-12 lg:h-14 bg-[#F47716] hover:bg-[#E35D00] active:bg-[#C95000] text-white font-bold text-base lg:text-lg rounded-xl lg:rounded-2xl shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-2 transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed mt-3 lg:mt-4"
+              className="w-full h-12 lg:h-14 bg-[#F47716] hover:bg-[#E35D00] active:bg-[#C95000] text-white font-bold text-base lg:text-lg rounded-xl lg:rounded-2xl shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-2 transition-all cursor-pointer mt-3 lg:mt-4"
             >
-              {loading ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Signing in...</span>
-                </>
-              ) : (
-                <span>Login</span>
-              )}
+              <span>Login</span>
             </button>
           </form>
 
@@ -500,26 +499,16 @@ export const Login: React.FC = () => {
           <div>
             <button
               type="button"
-              disabled={googleLoading}
               onClick={handleGoogleSignIn}
-              className="w-full h-12 lg:h-14 flex items-center justify-center space-x-2.5 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 rounded-xl lg:rounded-2xl text-sm lg:text-base font-bold text-[#10264B] shadow-2xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full h-12 lg:h-14 flex items-center justify-center space-x-2.5 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 rounded-xl lg:rounded-2xl text-sm lg:text-base font-bold text-[#10264B] shadow-2xs transition-all cursor-pointer"
             >
-              {googleLoading ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin text-[#4285F4]" />
-                  <span>Connecting Google Account...</span>
-                </>
-              ) : (
-                <>
-                  <svg className="w-5 h-5 lg:w-5.5 lg:h-5.5 flex-shrink-0" viewBox="0 0 24 24">
-                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.04h3.88c2.27-2.09 3.665-5.17 3.665-9.14z" />
-                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.04c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.13C3.26 21.36 7.33 24 12 24z" />
-                    <path fill="#FBBC05" d="M5.28 14.28c-.25-.72-.38-1.49-.38-2.28s.14-1.56.38-2.28V6.59H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.41l4.03-3.13z" />
-                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.59l4.03 3.13c.95-2.83 3.6-4.97 6.72-4.97z" />
-                  </svg>
-                  <span>Continue with Google</span>
-                </>
-              )}
+              <svg className="w-5 h-5 lg:w-5.5 lg:h-5.5 flex-shrink-0" viewBox="0 0 24 24">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.04h3.88c2.27-2.09 3.665-5.17 3.665-9.14z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.04c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.13C3.26 21.36 7.33 24 12 24z" />
+                <path fill="#FBBC05" d="M5.28 14.28c-.25-.72-.38-1.49-.38-2.28s.14-1.56.38-2.28V6.59H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.41l4.03-3.13z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.59l4.03 3.13c.95-2.83 3.6-4.97 6.72-4.97z" />
+              </svg>
+              <span>Continue with Google</span>
             </button>
           </div>
 

@@ -932,12 +932,7 @@ export const AdminFinance: React.FC = () => {
 
         {/* Mobile & Tablet Card Layout (Zero Horizontal Scroll on screens < lg) */}
         <div className="lg:hidden divide-y divide-gray-100">
-          {loading ? (
-            <div className="py-12 text-center text-gray-400">
-              <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto mb-2" />
-              <p className="text-xs font-semibold">Loading real payment records...</p>
-            </div>
-          ) : filteredPayments.length === 0 ? (
+          {!loading && filteredPayments.length === 0 ? (
             <div className="py-12 text-center text-gray-400">
               <p className="text-sm font-semibold">No payment records matching this filter.</p>
             </div>
@@ -1097,14 +1092,7 @@ export const AdminFinance: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={11} className="py-12 text-center text-gray-400">
-                    <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto mb-2" />
-                    <p className="text-xs font-semibold">Loading real payment records...</p>
-                  </td>
-                </tr>
-              ) : filteredPayments.length === 0 ? (
+              {!loading && filteredPayments.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="py-12 text-center text-gray-400">
                     <p className="text-sm font-semibold">No payment records matching this filter.</p>

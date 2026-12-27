@@ -548,7 +548,9 @@ export async function createOrder(req, res) {
     if (matchingExamEnrollment && isVerifiedPaidEnrollmentRecord(matchingExamEnrollment)) {
       const eeMaxAtts = paidCycleQuota;
       const eeAttemptsUsed = Math.max(completedAttempts.length, Number(matchingExamEnrollment.attemptsCompleted || 0));
-      const eeFailed = isExamFailedStatus(matchingExamEnrollment) || eeAttemptsUsed >= eeMaxAtts;
+      const eeFailed =
+        eeAttemptsUsed >= eeMaxAtts ||
+        (isExamFailedStatus(matchingExamEnrollment) && Number(matchingExamEnrollment.totalAttemptsAllowed || 1) >= eeMaxAtts);
       const eeRemaining = eeFailed ? 0 : Math.max(0, eeMaxAtts - eeAttemptsUsed);
 
       if (isExamPassedStatus(matchingExamEnrollment)) {
@@ -598,7 +600,9 @@ export async function createOrder(req, res) {
 
       const maxAtts = paidCycleQuota;
       const attUsed = Math.max(completedAttempts.length, Number(existingEnrollment.attemptsCompleted || 0));
-      const hasFailedEnr = isExamFailedStatus(existingEnrollment) || attUsed >= maxAtts;
+      const hasFailedEnr =
+        attUsed >= maxAtts ||
+        (isExamFailedStatus(existingEnrollment) && Number(existingEnrollment.totalAttemptsAllowed || 1) >= maxAtts);
       const attRemaining = hasFailedEnr ? 0 : Math.max(0, maxAtts - attUsed);
 
       if (hasFailedEnr || attRemaining === 0) {

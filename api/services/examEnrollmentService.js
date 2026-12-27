@@ -72,6 +72,11 @@ export function isVerifiedPaidEnrollmentRecord(rec) {
 
 export function isExamFailedStatus(rec) {
   if (!rec) return false;
+  const totalAllowed = Math.max(3, Number(rec.totalAttemptsAllowed || rec.allowedAttempts || 3));
+  const compCount = rec.attemptsCompleted !== undefined && rec.attemptsCompleted !== null ? Number(rec.attemptsCompleted) : null;
+  if (compCount !== null && compCount > 0 && compCount < totalAllowed && Number(rec.totalAttemptsAllowed || 1) < 3) {
+    return false;
+  }
   if (rec.reEnrollRequired === true || rec.isExhausted === true) return true;
   if (rec.attemptsRemaining !== undefined && rec.attemptsRemaining !== null && Number(rec.attemptsRemaining) === 0 && !rec.passed && String(rec.examStatus || '').toUpperCase() !== 'PASSED' && String(rec.examStatus || '').toUpperCase() !== 'COMPLETED') {
     return true;
@@ -571,8 +576,11 @@ export async function getCandidateExamEnrollments(uid, candidateId, email, { str
       enrStatusLower === 'completed' ||
       enrExUpper === 'PASSED' ||
       (enrExUpper === 'COMPLETED' && !enr.reEnrollRequired);
+    const legacyComp = enr.attemptsCompleted !== undefined && enr.attemptsCompleted !== null ? Number(enr.attemptsCompleted) : null;
+    const isLegacyPrematureFail = legacyComp !== null && legacyComp > 0 && legacyComp < 3 && Number(enr.totalAttemptsAllowed || 1) < 3;
     const isFailedEnr =
       !isDone &&
+      !isLegacyPrematureFail &&
       (isExamFailedStatus(enr) || enrStatusLower === 'exhausted' || enrStatusLower === 'exam_failed');
     const isInProg = !isDone && !isFailedEnr && enrExUpper === 'IN_PROGRESS';
     const isReEnr = Boolean(enr.isReEnrollment || enr.reEnrolled || Number(enr.reEnrollmentCount || 0) > 0);

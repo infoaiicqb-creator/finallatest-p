@@ -49,7 +49,6 @@ export const ExamFeedbackPage: React.FC = () => {
   const isAutoSubmitted = Boolean(navState?.autoSubmitted || searchParams.get('auto') === '1');
 
   const [contextMeta, setContextMeta] = useState<FeedbackContextMeta | null>(navState?.examMeta || null);
-  const [loadingContext, setLoadingContext] = useState(!navState?.examMeta);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [overallExperience, setOverallExperience] = useState<number>(0);
@@ -93,8 +92,6 @@ export const ExamFeedbackPage: React.FC = () => {
       } catch (err: any) {
         if (!active) return;
         setLoadError(err?.message || 'Unable to load examination feedback form.');
-      } finally {
-        if (active) setLoadingContext(false);
       }
     })();
 
@@ -202,13 +199,8 @@ export const ExamFeedbackPage: React.FC = () => {
           </div>
         )}
 
-        {/* Loading or Error Fallback */}
-        {loadingContext ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-600">
-            <Loader2 className="w-8 h-8 animate-spin text-[#0B2C66]" />
-            <p className="text-sm font-semibold">Preparing examination feedback...</p>
-          </div>
-        ) : loadError ? (
+        {/* Error Fallback or Immediate Feedback Form */}
+        {loadError ? (
           <div className="p-6 sm:p-8 text-center space-y-4">
             <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
             <p className="text-sm sm:text-base font-bold text-[#10264B]">{loadError}</p>

@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api, getAuthToken } from '../../services/api';
-import { ExamEngineModal } from '../../components/ExamEngineModal';
+const ExamEngineModal = React.lazy(() =>
+  import('../../components/ExamEngineModal').then((m) => ({ default: m.ExamEngineModal }))
+);
 import { CertificateModal } from '../../components/CertificateModal';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
@@ -760,13 +762,14 @@ export const CandidateExams: React.FC = () => {
                               ) : String(exam.enrollmentStatus || exam.examStatus || '').toUpperCase().includes('RE-ENROLLED') ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-50 text-purple-800 font-extrabold text-[10px] rounded-full border border-purple-200">
                                   <RotateCcw className="w-2.5 h-2.5 flex-shrink-0" />
-                                  <span>Re-Enrolled • Attempt Ready</span>
+                                  <span>Re-Enrolled • {Number(exam.attemptsRemaining ?? 3)} Attempts Ready</span>
                                 </span>
                               ) : exam.examStatus === 'IN_PROGRESS' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-300">
                                   <Clock className="w-2.5 h-2.5 flex-shrink-0" />
                                   <span>
-                                    In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved)` : ''}
+                                    In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved) • ` : '• '}
+                                    {Number(exam.attemptsRemaining ?? 3)} {Number(exam.attemptsRemaining ?? 3) === 1 ? 'Attempt' : 'Attempts'} Left
                                   </span>
                                 </span>
                               ) : Number(exam.attemptsCompleted || 0) > 0 && Number(exam.attemptsRemaining || 0) > 0 ? (
@@ -858,11 +861,13 @@ export const CandidateExams: React.FC = () => {
                           >
                             <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
                             <span>
-                              {exam.examStatus === 'IN_PROGRESS'
-                                ? 'Resume Test'
-                                : Number(exam.attemptsCompleted || 0) > 0
-                                  ? `Retake Test (${Number(exam.attemptsRemaining ?? 0)} Left)`
-                                  : 'Start Test'}
+                              {(() => {
+                                const rem = Number(exam.attemptsRemaining ?? 3);
+                                const remText = `${rem} ${rem === 1 ? 'Attempt' : 'Attempts'} Left`;
+                                if (exam.examStatus === 'IN_PROGRESS') return `Resume Test (${remText})`;
+                                if (Number(exam.attemptsCompleted || 0) > 0) return `Retake Test (${remText})`;
+                                return `Start Test (${remText})`;
+                              })()}
                             </span>
                           </button>
                         </>
@@ -1176,11 +1181,12 @@ export const CandidateExams: React.FC = () => {
                         </span>
                       ) : String(exam.enrollmentStatus || exam.examStatus || '').toUpperCase().includes('RE-ENROLLED') ? (
                         <span className="px-2.5 py-0.5 bg-purple-50 text-purple-800 font-extrabold text-[10px] rounded-full border border-purple-200 shadow-xs">
-                          Re-Enrolled • Attempt Ready
+                          Re-Enrolled • {Number(exam.attemptsRemaining ?? 3)} Attempts Ready
                         </span>
                       ) : exam.examStatus === 'IN_PROGRESS' ? (
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-300">
-                          Status: In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved)` : ''}
+                          Status: In Progress {exam.savedAnswersCount ? `(${exam.savedAnswersCount} Saved) • ` : '• '}
+                          {Number(exam.attemptsRemaining ?? 3)} {Number(exam.attemptsRemaining ?? 3) === 1 ? 'Attempt' : 'Attempts'} Left
                         </span>
                       ) : Number(exam.attemptsCompleted || 0) > 0 && Number(exam.attemptsRemaining || 0) > 0 ? (
                         <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 font-bold text-[10px] rounded-full border border-amber-200">
@@ -1265,11 +1271,13 @@ export const CandidateExams: React.FC = () => {
                       >
                         <Play className="w-3.5 h-3.5 fill-current flex-shrink-0" />
                         <span>
-                          {exam.examStatus === 'IN_PROGRESS'
-                            ? 'Resume Test'
-                            : Number(exam.attemptsCompleted || 0) > 0
-                              ? `Retake Test (${Number(exam.attemptsRemaining ?? 0)} Left)`
-                              : 'Start Test'}
+                          {(() => {
+                            const rem = Number(exam.attemptsRemaining ?? 3);
+                            const remText = `${rem} ${rem === 1 ? 'Attempt' : 'Attempts'} Left`;
+                            if (exam.examStatus === 'IN_PROGRESS') return `Resume Test (${remText})`;
+                            if (Number(exam.attemptsCompleted || 0) > 0) return `Retake Test (${remText})`;
+                            return `Start Test (${remText})`;
+                          })()}
                         </span>
                       </button>
                     </>
@@ -1883,16 +1891,18 @@ export const CandidateExams: React.FC = () => {
       {/* 6. PROCTORED EXAM ENGINE (FULL SCREEN SINGLE WINDOW) */}
       {/* ========================================================================= */}
       {activeExamSession && (
-        <ExamEngineModal
-          scheduleId={activeExamSession.id}
-          examLevel={activeExamSession.level}
-          certificationId={activeExamSession.certificationId}
-          onClose={() => setActiveExamSession(null)}
-          onExamCompleted={() => {
-            setActiveExamSession(null);
-            loadSchedules();
-          }}
-        />
+        <React.Suspense fallback={null}>
+          <ExamEngineModal
+            scheduleId={activeExamSession.id}
+            examLevel={activeExamSession.level}
+            certificationId={activeExamSession.certificationId}
+            onClose={() => setActiveExamSession(null)}
+            onExamCompleted={() => {
+              setActiveExamSession(null);
+              loadSchedules();
+            }}
+          />
+        </React.Suspense>
       )}
       {/* ========================================================================= */}
       {/* 7. RE-ENROLLMENT RAZORPAY MODAL (AFTER 3 FAILED ATTEMPTS) */}

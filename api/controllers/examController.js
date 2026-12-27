@@ -440,6 +440,10 @@ export async function getCandidateSchedules(req, res) {
           durationMinutes: Number(pay.examDuration || (cert?.duration ? parseInt(cert.duration) : 90)),
           status: 'scheduled',
           paymentId: pay.paymentId || pay.id,
+          totalAttemptsAllowed: 3,
+          allowedAttempts: 3,
+          attemptsCompleted: 0,
+          attemptsRemaining: 3,
           instructions: [
             'Ensure a stable high-speed internet connection.',
             'Keep your camera and microphone enabled for AI proctoring.',
@@ -511,6 +515,10 @@ export async function getCandidateSchedules(req, res) {
           durationMinutes: Number(enr.examDuration || (cert?.duration ? parseInt(cert.duration) : 90)),
           status: 'scheduled',
           enrollmentId: enr.id || enr.enrollment_id,
+          totalAttemptsAllowed: 3,
+          allowedAttempts: 3,
+          attemptsCompleted: 0,
+          attemptsRemaining: 3,
           instructions: [
             'Ensure a stable high-speed internet connection.',
             'Keep your camera and microphone enabled for AI proctoring.',
@@ -815,8 +823,15 @@ export async function getCandidateSchedules(req, res) {
         Number(s.totalAttemptsAllowed || s.allowedAttempts || matchedEeCycle?.totalAttemptsAllowed || 3)
       );
       const attemptsCompleted = Math.min(totalAttemptsAllowed, completedCertAttempts.length);
-      const eeExplicitFailed = Boolean(matchedEeCycle && (isExamFailedStatus(matchedEeCycle) || matchedEeCycle.reEnrollRequired));
-      const sExplicitFailed = !eeIsFreshPaidCycle && isExamFailedStatus(s);
+      const hasLegacyLowQuota =
+        Number(s.totalAttemptsAllowed || matchedEeCycle?.totalAttemptsAllowed || 1) < 3 ||
+        (attemptsCompleted > 0 && attemptsCompleted < totalAttemptsAllowed);
+      const eeExplicitFailed = Boolean(
+        !hasLegacyLowQuota &&
+        matchedEeCycle &&
+        (isExamFailedStatus(matchedEeCycle) || matchedEeCycle.reEnrollRequired)
+      );
+      const sExplicitFailed = !eeIsFreshPaidCycle && !hasLegacyLowQuota && isExamFailedStatus(s);
       const attemptsRemaining = (sExplicitFailed || eeExplicitFailed)
         ? 0
         : Math.max(0, totalAttemptsAllowed - attemptsCompleted);
@@ -1465,11 +1480,13 @@ export async function startExam(req, res) {
     const inProgressAttemptsForCert = allAttemptsForCert.filter(a => a.status !== 'completed' && a.submitted !== true);
     const forceNewAttempt = req.query?.forceNewAttempt === 'true' || req.query?.forceNewAttempt === '1' || Boolean(req.body?.forceNewAttempt);
 
-    const scheduleFailedInCurrentCycle = !eeHasFreshRetakeCycle && isExamFailedStatus(schedule);
+    const scheduleFailedInCurrentCycle = !eeHasFreshRetakeCycle && isExamFailedStatus(schedule) && completedAttemptsForCert.length >= allowedAttempts;
+    const eeFailedExhausted = isExamFailedStatus(accessState.examEnrollmentRecord) && completedAttemptsForCert.length >= allowedAttempts;
+    const enrFailedExhausted = !eeHasFreshRetakeCycle && isExamFailedStatus(accessState.enrollment) && completedAttemptsForCert.length >= allowedAttempts;
     if (
       completedAttemptsForCert.length >= allowedAttempts ||
-      isExamFailedStatus(accessState.examEnrollmentRecord) ||
-      (!eeHasFreshRetakeCycle && isExamFailedStatus(accessState.enrollment)) ||
+      eeFailedExhausted ||
+      enrFailedExhausted ||
       scheduleFailedInCurrentCycle
     ) {
       const latestCompleted = completedAttemptsForCert[completedAttemptsForCert.length - 1] || null;
@@ -1660,6 +1677,10 @@ export async function startExam(req, res) {
       if (Number(attempt.passingPercentage) !== Number(passingPercentage)) {
         attempt.passingPercentage = passingPercentage;
         updates.passingPercentage = passingPercentage;
+      }
+      if (Number(attempt.allowedAttempts || 0) < allowedAttempts) {
+        attempt.allowedAttempts = allowedAttempts;
+        updates.allowedAttempts = allowedAttempts;
       }
       if (Object.keys(updates).length > 0) {
         db.updateDoc('examAttempts', attempt.id, updates);

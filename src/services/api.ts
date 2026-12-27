@@ -115,17 +115,20 @@ export function getDeviceInfo(): string {
   }
 }
 
-// In-flight GET request deduplication + short micro-TTL cache (immediately cleared on any mutation)
+// In-flight GET request deduplication + short micro-TTL cache (immediately cleared on any mutation or SSE sync)
 const inFlightGets = new Map<string, Promise<any>>();
 const getResponseCache = new Map<string, { data: any; expiresAt: number }>();
-const GET_CACHE_TTL_MS = 3500;
+const GET_CACHE_TTL_MS = 10000;
 
 function isCacheableGet(endpoint: string): boolean {
+  if (endpoint.startsWith('/exams/session') || endpoint.startsWith('/exams/attempt')) {
+    return false;
+  }
   return endpoint.startsWith('/admin/') ||
     endpoint.startsWith('/certifications') ||
     endpoint.startsWith('/exams') ||
-    endpoint.startsWith('/payments/admin') ||
-    endpoint.startsWith('/certificates/admin') ||
+    endpoint.startsWith('/payments/') ||
+    endpoint.startsWith('/certificates/') ||
     endpoint.startsWith('/content/');
 }
 
@@ -138,8 +141,11 @@ export function clearApiCache() {
   invalidateAdminCache();
 }
 
-async function request(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<any> {
-  const method = (options.method || 'GET').toUpperCase();
+type ApiRequestInit = RequestInit & { timeoutMs?: number };
+
+async function request(endpoint: string, options: ApiRequestInit = {}, isRetry = false): Promise<any> {
+  const { timeoutMs = 15000, ...fetchOptions } = options;
+  const method = (fetchOptions.method || 'GET').toUpperCase();
   const token = getAuthToken();
   const sessionId = getSessionId();
   const deviceId = getOrCreateDeviceId();
@@ -170,7 +176,7 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
     'Accept': 'application/json',
     'x-device-id': deviceId,
     ...(cacheable ? {} : { 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' }),
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.headers as Record<string, string>),
   };
 
   if (token) {
@@ -182,11 +188,44 @@ async function request(endpoint: string, options: RequestInit = {}, isRetry = fa
   headers['x-device-id'] = getOrCreateDeviceId();
 
   const fetchPromise = (async () => {
-    const res = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      cache: options.cache || (cacheable ? 'default' : 'no-store'),
-      headers,
-    });
+    const controller = new AbortController();
+    const externalSignal = fetchOptions.signal;
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}${endpoint}`, {
+        ...fetchOptions,
+        signal: controller.signal,
+        cache: fetchOptions.cache || (cacheable ? 'default' : 'no-store'),
+        headers,
+      });
+    } catch (fetchErr: any) {
+      if (fetchErr?.name === 'AbortError') {
+        const timeoutErr: any = new Error(
+          externalSignal?.aborted
+            ? 'Request cancelled'
+            : 'Server request timed out. Please check your connection and try again.'
+        );
+        timeoutErr.name = 'AbortError';
+        timeoutErr.isTimeout = !externalSignal?.aborted;
+        throw timeoutErr;
+      }
+      throw fetchErr;
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {

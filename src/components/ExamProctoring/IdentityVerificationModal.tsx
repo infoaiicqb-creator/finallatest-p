@@ -68,9 +68,13 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const verifiedCompletedRef = useRef<boolean>(false);
 
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [videoReady, setVideoReady] = useState<boolean>(false);
   const [step, setStep] = useState<'device_check' | 'camera_permission' | 'capture_face' | 'capture_id' | 'screen_permission' | 'completed'>('device_check');
   const [candidatePhoto, setCandidatePhoto] = useState<string>('');
   const [idCardPhoto, setIdCardPhoto] = useState<string>('');
@@ -123,15 +127,33 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     inspectDisplayEnvironment({ requestPermission: false }).then(({ snapshot }) => {
       setDisplaySnapshot(snapshot);
     }).catch(() => {});
+
+    return () => {
+      if (!verifiedCompletedRef.current) {
+        streamRef.current?.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+        screenStreamRef.current?.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+      }
+    };
   }, []);
+
+  // Keep <video> element bound to active MediaStream whenever stream or step updates
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !stream) return;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    video.play().catch(() => {});
+  }, [stream, step]);
 
   // Require real camera/mic stream for proctoring verification (no synthetic video stream)
   const startCamera = async () => {
     try {
       setPermissionError(null);
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
       }
+      setVideoReady(false);
 
       let media: MediaStream | null = null;
       if (navigator?.mediaDevices?.getUserMedia) {
@@ -159,10 +181,15 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
         return;
       }
 
+      streamRef.current = media;
       setStream(media);
       if (videoRef.current) {
         videoRef.current.srcObject = media;
         videoRef.current.play().catch(() => {});
+      }
+      const liveTrack = media.getVideoTracks().find((t) => t.readyState === 'live');
+      if (liveTrack) {
+        setVideoReady(true);
       }
       setStep('capture_face');
       setStatus('capturing_candidate');
@@ -174,26 +201,65 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     }
   };
 
-  // Capture live face and run real AI face detection + identity comparison
-  const captureCandidatePhoto = async (proceedDirectly: boolean = false) => {
+  const captureVideoFrameToCanvas = async (): Promise<boolean> => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
+    if (!canvas) return false;
+
+    if (video && stream && video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    if (video && (video.readyState < 2 || video.videoWidth <= 0)) {
+      await video.play().catch(() => {});
+      // Allow active webcam stream up to 900ms to render first frame before fallback
+      for (let i = 0; i < 9; i++) {
+        if (video.readyState >= 2 && video.videoWidth > 0) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+
+    if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        return true;
+      }
+    }
+
+    // Fallback via ImageCapture API when video track is live even if <video> metadata lagged
+    const track = stream?.getVideoTracks().find((t) => t.readyState === 'live');
+    if (track && typeof (window as any).ImageCapture === 'function') {
+      try {
+        const ic = new (window as any).ImageCapture(track);
+        const bitmap = await ic.grabFrame();
+        canvas.width = bitmap.width || 640;
+        canvas.height = bitmap.height || 480;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          try { bitmap.close(); } catch {}
+          return true;
+        }
+      } catch {}
+    }
+    return false;
+  };
+
+  // Capture live face and run real AI face detection + identity comparison
+  const captureCandidatePhoto = async (proceedDirectly: boolean = false) => {
+    const canvas = canvasRef.current;
     if (!canvas) return;
-    if (!video || video.readyState < 2 || video.videoWidth <= 0) {
-      setPermissionError('Live webcam feed is not active yet. Please wait for your camera stream.');
+    const captured = await captureVideoFrameToCanvas();
+    if (!captured) {
+      setPermissionError('Live webcam feed is not active yet. Please wait a moment for your camera stream.');
       return;
     }
 
     setStatus('analyzing');
     setStatusMessage('Running AI face detection and identity verification...');
     setPermissionError(null);
-
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    }
 
     const analysis = await analyzeFrameForProctoring(canvas);
     if (aiModelReady && analysis.faceCount === 0) {
@@ -250,19 +316,14 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
 
   // Capture ID card photo from live camera & run optional ID face comparison
   const captureIdCard = async () => {
-    const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!canvas || !video || video.readyState < 2 || video.videoWidth <= 0) {
+    if (!canvas) return;
+    const captured = await captureVideoFrameToCanvas();
+    if (!captured) {
       setPermissionError('Live webcam feed is required to capture your ID document.');
       return;
     }
-
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    }
+    setPermissionError(null);
     const idData = canvas.toDataURL('image/jpeg', 0.9);
     setIdCardPhoto(idData);
     await performFaceMatching(candidatePhoto, idData);
@@ -321,6 +382,7 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
           video: { displaySurface: 'monitor' },
           audio: false,
         });
+        screenStreamRef.current = scr;
         setScreenStream(scr);
         setStep('completed');
         setStatus('Identity Verified');
@@ -345,6 +407,7 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
       return;
     }
 
+    verifiedCompletedRef.current = true;
     onVerified({
       candidatePhoto,
       idCardPhoto: idCardPhoto || candidatePhoto,
@@ -374,10 +437,10 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-[#0A1D37]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-fadeIn">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col my-auto max-h-[95vh]">
+    <div className="fixed inset-0 z-[9999] bg-[#0A1D37]/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-hidden animate-fadeIn">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[94vh]">
         {/* Header */}
-        <div className="bg-[#10264B] text-white px-6 py-4 flex items-center justify-between border-b border-slate-700 flex-shrink-0">
+        <div className="bg-[#10264B] text-white px-5 py-3 flex items-center justify-between border-b border-slate-700 flex-shrink-0">
           <div className="flex items-center space-x-3">
             <div className="w-9 h-9 rounded-xl bg-orange-500/20 text-[#F47716] flex items-center justify-center ring-1 ring-orange-500/40">
               <ShieldCheck className="w-5 h-5" />
@@ -401,7 +464,7 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-5">
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3">
           {/* Mobile Blocker Notice */}
           {isMobileDevice && (
             <div className="p-6 bg-red-50 rounded-2xl border-2 border-red-200 text-center space-y-3">
@@ -554,16 +617,40 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
               </div>
 
               {/* Live Video Camera Box with Face Target Guide */}
-              <div className="relative rounded-2xl overflow-hidden bg-black aspect-video flex items-center justify-center shadow-inner">
-                <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+              <div className="relative rounded-2xl overflow-hidden bg-black h-52 sm:h-64 max-h-[36vh] flex items-center justify-center shadow-inner">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  onLoadedMetadata={() => {
+                    setVideoReady(true);
+                    setPermissionError((prev) =>
+                      prev && prev.includes('Live webcam feed') ? null : prev
+                    );
+                  }}
+                  onCanPlay={() => {
+                    setVideoReady(true);
+                    setPermissionError((prev) =>
+                      prev && prev.includes('Live webcam feed') ? null : prev
+                    );
+                  }}
+                  onPlaying={() => {
+                    setVideoReady(true);
+                    setPermissionError((prev) =>
+                      prev && prev.includes('Live webcam feed') ? null : prev
+                    );
+                  }}
+                  className="w-full h-full object-cover"
+                />
 
                 {/* Face Guide Overlay */}
                 {step === 'capture_face' && (
                   <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
-                    <div className="w-48 h-60 border-2 border-dashed border-emerald-400/90 rounded-full flex items-center justify-center shadow-xs">
+                    <div className="w-36 h-44 sm:w-44 sm:h-52 border-2 border-dashed border-emerald-400/90 rounded-full flex items-center justify-center shadow-xs">
                       <div className="w-full h-full rounded-full border border-emerald-300/40 animate-pulse" />
                     </div>
-                    <span className="text-[11px] font-bold text-white bg-black/60 px-3 py-1 rounded-full mt-3 backdrop-blur-xs">
+                    <span className="text-[11px] font-bold text-white bg-black/60 px-3 py-1 rounded-full mt-2 backdrop-blur-xs">
                       Align face inside oval
                     </span>
                   </div>
@@ -572,10 +659,10 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                 {/* ID Card Guide Overlay */}
                 {step === 'capture_id' && (
                   <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
-                    <div className="w-72 h-44 border-2 border-dashed border-amber-400 rounded-xl flex items-center justify-center">
+                    <div className="w-60 h-36 sm:w-72 sm:h-40 border-2 border-dashed border-amber-400 rounded-xl flex items-center justify-center">
                       <CreditCard className="w-8 h-8 text-amber-300/60" />
                     </div>
-                    <span className="text-[11px] font-bold text-white bg-black/60 px-3 py-1 rounded-full mt-3 backdrop-blur-xs">
+                    <span className="text-[11px] font-bold text-white bg-black/60 px-3 py-1 rounded-full mt-2 backdrop-blur-xs">
                       Hold PAN Card / ID flat inside rectangle
                     </span>
                   </div>
@@ -597,7 +684,17 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                         status === 'Identity Verified' ? 'bg-white' : 'bg-emerald-400 animate-pulse'
                       }`}
                     />
-                    <span>{status === 'idle' ? 'Camera Active' : status}</span>
+                    <span>
+                      {status === 'idle' || status === 'capturing_candidate'
+                        ? videoReady
+                          ? 'Camera Active'
+                          : 'Connecting Camera...'
+                        : status === 'capturing_id'
+                        ? 'Ready for ID'
+                        : status === 'analyzing'
+                        ? 'AI Analyzing...'
+                        : status}
+                    </span>
                   </span>
                 </div>
               </div>
@@ -656,67 +753,72 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                 </div>
               )}
 
-              {/* Action Buttons */}
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                <button
-                  onClick={handleResetVerification}
-                  className="text-xs font-semibold text-gray-500 hover:text-[#10264B] transition-colors flex items-center space-x-1 cursor-pointer order-2 sm:order-1"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Retake Photos</span>
-                </button>
-
-                <div className="flex items-center space-x-2.5 w-full sm:w-auto order-1 sm:order-2">
-                  {step === 'capture_face' && (
-                    <button
-                      type="button"
-                      onClick={() => captureCandidatePhoto(false)}
-                      className="w-full sm:w-auto px-6 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>Capture Face + Scan ID</span>
-                    </button>
-                  )}
-
-                  {step === 'capture_id' && (
-                    <button
-                      onClick={captureIdCard}
-                      className="w-full sm:w-auto px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
-                    >
-                      <CreditCard className="w-4 h-4" />
-                      <span>Capture PAN / ID Document</span>
-                    </button>
-                  )}
-
-                  {(step === 'screen_permission') && (
-                    <button
-                      type="button"
-                      onClick={requestScreenShare}
-                      className="w-full sm:w-auto px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
-                    >
-                      <Monitor className="w-4 h-4 text-[#F47716]" />
-                      <span>Verify Displays &amp; Share Screen</span>
-                    </button>
-                  )}
-
-                  {step === 'completed' && status === 'Identity Verified' && (
-                    <button
-                      type="button"
-                      onClick={handleProceedToExam}
-                      className="w-full sm:w-auto px-8 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>{isReverification ? 'Complete Reverification' : 'Enter Examination Room'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
             </div>
           )}
 
           {/* Hidden Canvas for Frame Processing */}
           <canvas ref={canvasRef} className="hidden" />
         </div>
+
+        {/* Pinned Footer Action Buttons */}
+        {!isMobileDevice && step !== 'camera_permission' && (
+          <div className="flex-shrink-0 bg-white border-t border-slate-100 px-5 py-3 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={handleResetVerification}
+              className="text-xs font-semibold text-gray-500 hover:text-[#10264B] transition-colors flex items-center space-x-1 cursor-pointer order-2 sm:order-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retake Photos</span>
+            </button>
+
+            <div className="flex items-center space-x-2.5 w-full sm:w-auto order-1 sm:order-2">
+              {step === 'capture_face' && (
+                <button
+                  type="button"
+                  onClick={() => captureCandidatePhoto(false)}
+                  className="w-full sm:w-auto px-6 py-2.5 bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Capture Face + Scan ID</span>
+                </button>
+              )}
+
+              {step === 'capture_id' && (
+                <button
+                  type="button"
+                  onClick={captureIdCard}
+                  className="w-full sm:w-auto px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>Capture PAN / ID Document</span>
+                </button>
+              )}
+
+              {step === 'screen_permission' && (
+                <button
+                  type="button"
+                  onClick={requestScreenShare}
+                  className="w-full sm:w-auto px-6 py-2.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                >
+                  <Monitor className="w-4 h-4 text-[#F47716]" />
+                  <span>Verify Displays &amp; Share Screen</span>
+                </button>
+              )}
+
+              {step === 'completed' && status === 'Identity Verified' && (
+                <button
+                  type="button"
+                  onClick={handleProceedToExam}
+                  className="w-full sm:w-auto px-8 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{isReverification ? 'Complete Reverification' : 'Enter Examination Room'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

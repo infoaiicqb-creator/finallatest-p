@@ -66,12 +66,12 @@ export const Footer: React.FC = () => {
               </div>
               <ul className="space-y-1.5 text-[10px] font-medium text-slate-700">
                 {[
-                  { label: 'AI & Machine Learning', to: '/certifications?domain=AI+%26+Machine+Learning' },
-                  { label: 'Software Testing & QA', to: '/certifications?domain=Software+Testing' },
-                  { label: 'Data Science & Analytics', to: '/certifications?domain=Data+Science' },
-                  { label: 'Cybersecurity Defense', to: '/certifications?domain=Cybersecurity' },
-                  { label: 'Cloud & DevOps', to: '/certifications?domain=Cloud+Computing' },
-                  { label: 'Business Analysis & PM', to: '/certifications?domain=Business+Analysis' },
+                  { label: 'AI & Machine Learning', to: '/certifications?domain=Artificial+Intelligence+%26+Machine+Learning' },
+                  { label: 'AI & Automation', to: '/certifications?domain=AI+%26+Intelligent+Automation' },
+                  { label: 'Data Science & Analytics', to: '/certifications?domain=Data+Science+%26+Analytics' },
+                  { label: 'Cloud Computing', to: '/certifications?domain=Cloud+Computing' },
+                  { label: 'Software Testing & QA', to: '/certifications?domain=Software+Testing+%26+Quality+Assurance' },
+                  { label: 'Software Development', to: '/certifications?domain=Software+Development' },
                 ].map((item) => (
                   <li key={item.label}>
                     <Link
@@ -233,33 +233,33 @@ export const Footer: React.FC = () => {
             </h4>
             <ul className="space-y-2 text-xs text-slate-300 w-full text-center md:text-left">
               <li>
-                <Link to="/certifications?domain=AI+%26+Machine+Learning" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  AI & Machine Learning
+                <Link to="/certifications?domain=Artificial+Intelligence+%26+Machine+Learning" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
+                  Artificial Intelligence &amp; ML
                 </Link>
               </li>
               <li>
-                <Link to="/certifications?domain=Software+Testing" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  Software Testing & QA
+                <Link to="/certifications?domain=Software+Testing+%26+Quality+Assurance" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
+                  Software Testing &amp; QA
                 </Link>
               </li>
               <li>
-                <Link to="/certifications?domain=Data+Science" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  Data Science & Analytics
+                <Link to="/certifications?domain=Data+Science+%26+Analytics" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
+                  Data Science &amp; Analytics
                 </Link>
               </li>
               <li>
-                <Link to="/certifications?domain=Cybersecurity" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  Cybersecurity Defense
+                <Link to="/certifications?domain=Software+Development" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
+                  Software Development
                 </Link>
               </li>
               <li>
                 <Link to="/certifications?domain=Cloud+Computing" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  Cloud & DevOps
+                  Cloud Computing
                 </Link>
               </li>
               <li>
-                <Link to="/certifications?domain=Business+Analysis" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
-                  Business Analysis & PM
+                <Link to="/certifications?domain=Business+%26+Management" onClick={scrollToTop} className="hover:text-[#F47716] transition-colors">
+                  Business &amp; Management
                 </Link>
               </li>
             </ul>

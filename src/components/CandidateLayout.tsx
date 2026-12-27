@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { prefetchCandidatePortalChunks } from '../utils/portalDataCache';
+import { api, getAuthToken } from '../services/api';
+import { prefetchCandidatePortalChunks, setPortalCache, getPortalCache } from '../utils/portalDataCache';
 import {
   LayoutDashboard,
   User,
@@ -37,6 +38,31 @@ export const CandidateLayout: React.FC = () => {
   useEffect(() => {
     prefetchCandidatePortalChunks();
   }, []);
+
+  // Quietly pre-warm Candidate portal endpoints once authenticated so tab transitions show data immediately
+  useEffect(() => {
+    const scope = user?.uid || (user as any)?.id;
+    if (!scope || !getAuthToken()) return;
+    const warm = () => {
+      Promise.allSettled([
+        getPortalCache(scope, 'candidate_certs') ? Promise.resolve() : api.getCertifications({ publicOnly: 'true' }).then((res) => {
+          if (res?.success && Array.isArray(res.certifications)) setPortalCache(scope, 'candidate_certs', res.certifications);
+        }),
+        getPortalCache(scope, 'candidate_exams') ? Promise.resolve() : api.getMySchedules().then((res) => {
+          if (res?.success) setPortalCache(scope, 'candidate_exams', { upcoming: res.upcoming || [], completed: res.completed || [], attempts: res.attempts || [] });
+        }),
+        api.getCandidateCertificationStatus().catch(() => null),
+        api.getMyCertificates().catch(() => null),
+        (candidate?.candidateId || scope) ? api.getCandidatePayments(candidate?.candidateId || scope).catch(() => null) : Promise.resolve(null),
+      ]).catch(() => {});
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const id = (window as any).requestIdleCallback(warm, { timeout: 1000 });
+      return () => (window as any).cancelIdleCallback?.(id);
+    }
+    const t = setTimeout(warm, 120);
+    return () => clearTimeout(t);
+  }, [user?.uid]);
 
   useEffect(() => {
     sidebarOpenRef.current = sidebarOpen;

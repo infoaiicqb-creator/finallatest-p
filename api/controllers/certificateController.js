@@ -128,7 +128,7 @@ export async function getCandidateCertificates(req, res) {
     const candidateId = req.user.candidateId;
     const email = req.user.email?.toLowerCase();
     await Promise.all([
-      db.hydrateCollections(['systemSettings']),
+      db.hydrateCollections(['certifications', 'examLevels', 'systemSettings']),
       hydrateCandidateStateFromFirestore(uid, candidateId, email),
     ]);
 
@@ -137,6 +137,7 @@ export async function getCandidateCertificates(req, res) {
       email,
       candidateId,
       fullName: req.user.fullName,
+      skipFullHydration: true,
     });
 
     const normalized = list.map(c => ({

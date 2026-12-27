@@ -186,7 +186,7 @@ export const AdminReports: React.FC = () => {
               </div>
               <div>
                 <p className="text-2xl sm:text-3xl font-black text-[#10264B] leading-none font-mono tracking-tight">
-                  {loading ? '...' : m.value}
+                  {m.value}
                 </p>
                 <p className="text-xs text-gray-500 font-semibold mt-1">{m.label}</p>
               </div>
@@ -206,17 +206,12 @@ export const AdminReports: React.FC = () => {
             </div>
             <div className="flex items-center space-x-2">
               <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-black rounded-lg">
-                {loading ? '...' : `${data?.averagePassRate ?? 0}% Average Pass Rate`}
+                {`${data?.averagePassRate ?? 0}% Average Pass Rate`}
               </span>
             </div>
           </div>
 
-          {loading ? (
-            <div className="h-56 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-[#F47716]" />
-            </div>
-          ) : (
-            <div className="space-y-2">
+          <div className="space-y-2">
               {/* Relative tooltip bar */}
               <div className="h-6 text-xs text-center font-mono">
                 {hoveredBar ? (
@@ -261,7 +256,6 @@ export const AdminReports: React.FC = () => {
                 })}
               </div>
             </div>
-          )}
         </div>
 
         {/* Right Chart: Top Domains Enrollment (100% Dynamic) */}
@@ -276,11 +270,7 @@ export const AdminReports: React.FC = () => {
             </span>
           </div>
 
-          {loading ? (
-            <div className="h-56 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-[#F47716]" />
-            </div>
-          ) : (data?.topDomains || []).length === 0 ? (
+          {!loading && (data?.topDomains || []).length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-400">
               No domain enrollment data available
             </div>

@@ -1199,12 +1199,7 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Mobile Card View (< md) */}
           <div className="block md:hidden space-y-3">
-            {loading ? (
-              <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-gray-400">
-                <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-                <p className="font-semibold text-xs">Loading scheduled exams...</p>
-              </div>
-            ) : filteredExams.length === 0 ? (
+            {!loading && filteredExams.length === 0 ? (
               <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-gray-500">
                 <p className="font-bold text-sm text-[#10264B]">No scheduled exams found</p>
                 <p className="text-xs text-gray-400 mt-1">Click "Schedule New Exam" to schedule an assessment window.</p>
@@ -1276,14 +1271,7 @@ export const AdminExaminations: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {loading ? (
-                    <tr>
-                      <td colSpan={10} className="py-12 text-center text-gray-400">
-                        <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-                        <p className="font-semibold text-xs">Loading scheduled exams...</p>
-                      </td>
-                    </tr>
-                  ) : filteredExams.length === 0 ? (
+                  {!loading && filteredExams.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="py-12 text-center text-gray-500">
                         <p className="font-bold text-sm text-[#10264B]">No scheduled exams found</p>
@@ -1538,12 +1526,7 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Mobile Question Cards (< md) */}
           <div className="block md:hidden space-y-3">
-            {loading ? (
-              <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-gray-400">
-                <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-                <p className="font-semibold text-xs">Loading questions...</p>
-              </div>
-            ) : filteredQuestions.length === 0 ? (
+            {!loading && filteredQuestions.length === 0 ? (
               <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-gray-500">
                 <p className="font-bold text-sm text-[#10264B]">No questions matched your search</p>
                 <p className="text-xs text-gray-400 mt-1">Use "Bulk Import via JSON" to add assessment questions.</p>
@@ -1618,14 +1601,7 @@ export const AdminExaminations: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {loading ? (
-                    <tr>
-                      <td colSpan={5} className="py-12 text-center text-gray-400">
-                        <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-                        <p className="font-semibold text-xs">Loading Question Bank items...</p>
-                      </td>
-                    </tr>
-                  ) : filteredQuestions.length === 0 ? (
+                  {!loading && filteredQuestions.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-12 text-center text-gray-500">
                         <p className="font-bold text-sm text-[#10264B]">No questions found</p>

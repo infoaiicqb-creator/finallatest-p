@@ -1314,6 +1314,13 @@ export async function getDomains(req, res) {
       );
     }
 
+    domains = [...domains].sort((a, b) => {
+      const ao = Number(a.displayOrder ?? 999);
+      const bo = Number(b.displayOrder ?? 999);
+      if (ao !== bo) return ao - bo;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
     return res.json({ success: true, count: domains.length, domains });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Failed to fetch domains' });

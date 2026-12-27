@@ -1,6 +1,7 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { prefetchAdminPortalChunks } from '../utils/adminDataCache';
 import {
   LayoutDashboard,
   Award,
@@ -60,6 +61,7 @@ export const AdminLayout: React.FC = () => {
         localStorage.setItem('aicqb_admin_cache_version', CACHE_VERSION);
       }
     } catch (_) {}
+    prefetchAdminPortalChunks();
   }, []);
 
   // On-demand hover/focus route prefetching (avoids saturating bandwidth right after login)
@@ -227,7 +229,7 @@ export const AdminLayout: React.FC = () => {
 
         {/* Admin Page Content */}
         <main className="flex-1 p-4 sm:p-6 lg:px-8 lg:pt-6 lg:pb-14 relative">
-          <Suspense fallback={<div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#F47716] to-transparent animate-pulse" />}>
+          <Suspense fallback={null}>
             <Outlet />
           </Suspense>
         </main>

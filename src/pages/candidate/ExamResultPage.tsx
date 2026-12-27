@@ -300,12 +300,7 @@ export const ExamResultPage: React.FC = () => {
           />
         </div>
 
-        {loading ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-600">
-            <Loader2 className="w-8 h-8 animate-spin text-[#0B2C66]" />
-            <p className="text-sm font-semibold">Loading verified examination result...</p>
-          </div>
-        ) : errorMsg || !result ? (
+        {loading && !result && !errorMsg ? null : errorMsg || !result ? (
           <div className="p-8 text-center space-y-4">
             <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
             <p className="text-sm sm:text-base font-bold text-[#10264B]">

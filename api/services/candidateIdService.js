@@ -128,7 +128,7 @@ export async function resolveOrCreateCanonicalCandidateId({ uid, email, preferre
   }
 
   return withSerializedQueue(async () => {
-    await db.hydrateCollections(['users', 'candidates', 'payments', 'enrollments', 'examEnrollments'], { force: false });
+    await db.hydrateCollections(['users', 'candidates', 'counters'], { force: false });
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanUid = uid ? String(uid).trim() : '';
 

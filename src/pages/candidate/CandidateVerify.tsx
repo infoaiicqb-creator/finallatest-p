@@ -446,10 +446,10 @@ export const CandidateVerify: React.FC = () => {
 
             <button
               type="submit"
-              disabled={loading || !certId.trim()}
+              disabled={!certId.trim()}
               className="w-full py-2.5 px-4 rounded-full bg-gradient-to-r from-[#FF9A1F] via-[#F47716] to-[#DE5400] text-white font-black text-[13.5px] shadow-[0_6px_14px_rgba(244,119,22,0.3)] active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-65 cursor-pointer"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4.5 h-4.5" />}
+              <ShieldCheck className="w-4.5 h-4.5" />
               <span>Verify Credential</span>
             </button>
           </form>
@@ -803,14 +803,10 @@ export const CandidateVerify: React.FC = () => {
 
                   <button
                     type="submit"
-                    disabled={loading || !certId.trim()}
+                    disabled={!certId.trim()}
                     className="px-6 py-3 bg-gradient-to-r from-[#FF8F24] via-[#F47716] to-[#E35D00] hover:brightness-105 text-white font-extrabold text-sm rounded-xl shadow-[0_6px_18px_rgba(244,119,22,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer whitespace-nowrap flex-shrink-0"
                   >
-                    {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4 stroke-[2.3]" />
-                    )}
+                    <CheckCircle2 className="w-4 h-4 stroke-[2.3]" />
                     <span>Verify Credential</span>
                   </button>
                 </div>

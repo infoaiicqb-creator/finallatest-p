@@ -433,12 +433,7 @@ export const AdminCertificates: React.FC = () => {
 
       {/* MOBILE CARD VIEW (< md screens) */}
       <div className="block md:hidden space-y-3">
-        {loading ? (
-          <div className="bg-white p-8 rounded-2xl border border-gray-200 text-center text-gray-400">
-            <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-            <p className="font-semibold text-xs">Loading real certificates...</p>
-          </div>
-        ) : filteredCertificates.length === 0 ? (
+        {!loading && filteredCertificates.length === 0 ? (
           <div className="bg-white p-8 rounded-2xl border border-gray-200 text-center text-gray-500">
             <p className="font-bold text-sm text-[#10264B]">No certificates matched</p>
             <p className="text-xs text-gray-400 mt-1">Try clearing your search query</p>
@@ -597,14 +592,7 @@ export const AdminCertificates: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="py-12 text-center text-gray-400">
-                    <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#F47716]" />
-                    <p className="font-semibold text-xs">Loading real certificates from AIICQB database...</p>
-                  </td>
-                </tr>
-              ) : filteredCertificates.length === 0 ? (
+              {!loading && filteredCertificates.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-gray-500">
                     <p className="font-bold text-sm text-[#10264B]">No certificates matched your criteria</p>

@@ -421,12 +421,7 @@ export const AdminPartners: React.FC = () => {
 
       {/* Main Partners Table */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center space-y-3">
-            <Loader2 className="w-8 h-8 animate-spin text-[#F47716] mx-auto" />
-            <p className="text-xs text-gray-500 font-medium">Loading training partners...</p>
-          </div>
-        ) : filteredPartners.length === 0 ? (
+        {!loading && filteredPartners.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <Building2 className="w-12 h-12 text-gray-300 mx-auto" />
             <h4 className="text-sm font-bold text-gray-700">No training partners found</h4>
@@ -441,7 +436,7 @@ export const AdminPartners: React.FC = () => {
               <span>Add Partner Now</span>
             </button>
           </div>
-        ) : (
+        ) : filteredPartners.length > 0 ? (
           <div className="w-full">
             <table className="w-full table-fixed text-left text-xs">
               <thead className="bg-slate-50 text-gray-600 font-semibold uppercase tracking-wider text-[10.5px] border-b border-gray-200">
@@ -548,7 +543,7 @@ export const AdminPartners: React.FC = () => {
               </tbody>
             </table>
           </div>
-        )}
+        ) : null}
 
         <AdminPagination
           currentPage={currentPage}

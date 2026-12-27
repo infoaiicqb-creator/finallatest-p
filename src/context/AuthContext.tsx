@@ -767,26 +767,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const firebaseUser = userCredential.user;
     const firebaseUid = firebaseUser.uid;
 
-    // Step 2: Set user display name in Firebase Auth
+    // Step 2: Set user display name in Firebase Auth without blocking signup navigation
     if (formData.fullName) {
-      await updateProfile(firebaseUser, { displayName: formData.fullName.trim() }).catch((upErr) => {
+      updateProfile(firebaseUser, { displayName: formData.fullName.trim() }).catch((upErr) => {
         console.warn('[Firebase Auth] updateProfile warning:', upErr?.message);
       });
     }
 
-    // Step 3: Resolve or obtain canonical unique Candidate ID from backend / Firestore
+    // Step 3: Persist candidate directly via backend (resolves canonical Candidate ID in one roundtrip)
     const cleanRegEmail = email.trim().toLowerCase();
-    const { userData: preUser, candData: preCand } = await withTimeout(
-      resolveFirestoreIdentityByEmail(firebaseUid, cleanRegEmail),
-      2000,
-      { userData: null, candData: null }
-    ).catch(() => ({ userData: null, candData: null }));
-    const existingCanonicalCandId = preUser?.candidateId || preCand?.candidateId;
-
     const deviceId = getOrCreateDeviceId();
     const deviceInfo = getDeviceInfo();
     const initialSessionId = createClientSessionId();
-    const nowIso = new Date().toISOString();
     const token = await firebaseUser.getIdToken();
     const formattedPhone = formData.phoneNumber ? `${formData.countryCode || '+91'} ${formData.phoneNumber.trim()}` : '';
 
@@ -797,7 +789,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...formData,
         uid: firebaseUid,
         id: firebaseUid,
-        ...(existingCanonicalCandId ? { candidateId: existingCanonicalCandId } : {}),
         firebaseUid,
         deviceId,
         deviceInfo,
@@ -813,10 +804,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error(regRes?.message || 'Unable to save registration in Firestore. Please try again.');
     }
 
-    const candidateId =
-      regRes?.user?.candidateId ||
-      existingCanonicalCandId ||
-      '';
+    const candidateId = regRes?.user?.candidateId || '';
 
     const newUser: User = regRes?.user || {
       id: firebaseUid,

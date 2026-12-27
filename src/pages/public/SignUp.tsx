@@ -1,9 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
 import { AuthLeftBanner } from '../../components/AuthLeftBanner';
-import { NetworkStarsBackground } from '../../components/NetworkStarsBackground';
 import {
   User,
   Mail,
@@ -13,9 +11,12 @@ import {
   EyeOff,
   ArrowRight,
   AlertCircle,
-  Loader2,
   CheckCircle2,
 } from 'lucide-react';
+
+const NetworkStarsBackground = lazy(() =>
+  import('../../components/NetworkStarsBackground').then((m) => ({ default: m.NetworkStarsBackground }))
+);
 
 const COUNTRY_CODES = [
   { code: '+91', country: 'India', flag: '🇮🇳' },
@@ -49,7 +50,7 @@ export const SignUp: React.FC = () => {
   const [agreeTerms, setAgreeTerms] = useState(true);
 
   // Status & Validation State
-  const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
@@ -99,16 +100,17 @@ export const SignUp: React.FC = () => {
     return true;
   };
 
-  // Direct Account Registration without OTP requirement
+  // Direct Account Registration without OTP or button loading spinner
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError('');
     setSuccessMessage('');
 
     if (!validateForm()) return;
 
     try {
-      setLoading(true);
+      submittingRef.current = true;
 
       const regRes = await register({
         fullName: fullName.trim(),
@@ -134,7 +136,6 @@ export const SignUp: React.FC = () => {
           }
         } catch (_) { }
         setSuccessMessage('Congratulations! Your AIICQB account has been created successfully.');
-        // Show dashboard directly
         navigate('/portal/dashboard', { replace: true });
         return;
       } else {
@@ -144,7 +145,7 @@ export const SignUp: React.FC = () => {
       console.error('[Registration Error]:', err);
       setError(err?.message || 'Registration failed. Please check your information and try again.');
     } finally {
-      setLoading(false);
+      submittingRef.current = false;
     }
   };
 
@@ -156,8 +157,12 @@ export const SignUp: React.FC = () => {
       {/* Dark Subtle Backdrop Overlay for Perfect Contrast */}
       <div className="absolute inset-0 bg-[#06142A]/30 pointer-events-none z-0" />
 
-      {/* Animated Moving Stars & Interconnected International Network Background */}
-      <NetworkStarsBackground />
+      {/* Animated Moving Stars & Interconnected International Network Background (Lazy Loaded on Desktop) */}
+      <div className="hidden lg:block">
+        <Suspense fallback={null}>
+          <NetworkStarsBackground />
+        </Suspense>
+      </div>
 
       {/* LEFT COLUMN: Hero Content (Hidden on Mobile/Tablet, Displayed on Large Screens) */}
       <AuthLeftBanner />
@@ -388,23 +393,13 @@ export const SignUp: React.FC = () => {
               </label>
             </div>
 
-            {/* Submit Button */}
+            {/* Submit Button - Instant submit without spinner/loading state */}
             <button
               type="submit"
-              disabled={loading}
-              className="w-full h-11 sm:h-12 bg-[#10264B] hover:bg-[#1B365D] active:bg-[#0A1A33] text-white font-bold text-sm sm:text-base rounded-xl shadow-md flex items-center justify-center space-x-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed mt-2"
+              className="w-full h-11 sm:h-12 bg-[#10264B] hover:bg-[#1B365D] active:bg-[#0A1A33] text-white font-bold text-sm sm:text-base rounded-xl shadow-md flex items-center justify-center space-x-2 transition-all cursor-pointer mt-2"
             >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Creating Account...</span>
-                </>
-              ) : (
-                <>
-                  <span>Create Account</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
+              <span>Create Account</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
           </form>
 

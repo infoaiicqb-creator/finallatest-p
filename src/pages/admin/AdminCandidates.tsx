@@ -460,10 +460,9 @@ export const AdminCandidates: React.FC = () => {
         {/* Mobile & Tablet Card View (Zero Horizontal Scroll) */}
         <div className="lg:hidden divide-y divide-slate-100">
           {displayCandidates.length === 0 ? (
+            loading ? null : (
             <div className="py-12 text-center text-gray-400 px-4">
-              {loading ? (
-                <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#F47716]" />
-              ) : loadError ? (
+              {loadError ? (
                 <div className="space-y-2 text-rose-600">
                   <AlertTriangle className="w-8 h-8 mx-auto text-rose-500" />
                   <p className="font-bold text-sm">Failed to load candidates from database</p>
@@ -483,6 +482,7 @@ export const AdminCandidates: React.FC = () => {
                 </>
               )}
             </div>
+            )
           ) : (
             displayCandidates
               .slice((currentPage - 1) * pageSize, currentPage * pageSize)
@@ -624,11 +624,10 @@ export const AdminCandidates: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {displayCandidates.length === 0 ? (
+                loading ? null : (
                 <tr>
                   <td colSpan={10} className="py-12 text-center text-gray-400">
-                    {loading ? (
-                      <Loader2 className="w-7 h-7 animate-spin mx-auto text-[#F47716]" />
-                    ) : loadError ? (
+                    {loadError ? (
                       <div className="space-y-2 text-rose-600">
                         <AlertTriangle className="w-8 h-8 mx-auto text-rose-500" />
                         <p className="font-bold text-sm">Failed to load candidates from database</p>
@@ -652,6 +651,7 @@ export const AdminCandidates: React.FC = () => {
                     )}
                   </td>
                 </tr>
+                )
               ) : (
                 displayCandidates
                   .slice((currentPage - 1) * pageSize, currentPage * pageSize)

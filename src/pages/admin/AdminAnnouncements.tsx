@@ -260,14 +260,7 @@ export const AdminAnnouncements: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={5} className="py-12 text-center text-gray-400">
-                    <Loader2 className="w-6 h-6 animate-spin mx-auto text-[#F47716] mb-2" />
-                    <span>Loading announcements...</span>
-                  </td>
-                </tr>
-              ) : paginatedAnnouncements.length === 0 ? (
+              {!loading && paginatedAnnouncements.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-gray-400">
                     <Megaphone className="w-8 h-8 mx-auto text-gray-300 mb-2" />
