@@ -142,6 +142,27 @@ export const CandidateExams: React.FC = () => {
   const [reEnrollLoadingId, setReEnrollLoadingId] = useState<string | null>(null);
   const [systemCheckPassed, setSystemCheckPassed] = useState(false);
 
+  // Idle-warm proctoring chunk & local face AI weights when candidate has upcoming exams ready to launch
+  useEffect(() => {
+    if (upcoming.length === 0) return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      void import('../../components/ExamEngineModal');
+      void import('../../services/aiProctoringService').then((m) => m.preloadProctoringAssets());
+    };
+    const ric = (window as any).requestIdleCallback;
+    const id = typeof ric === 'function' ? ric(warm, { timeout: 2500 }) : window.setTimeout(warm, 900);
+    return () => {
+      cancelled = true;
+      if (typeof ric === 'function' && (window as any).cancelIdleCallback) {
+        (window as any).cancelIdleCallback(id);
+      } else {
+        window.clearTimeout(id);
+      }
+    };
+  }, [upcoming.length]);
+
   const handleViewResultOrFeedback = (item: any) => {
     const targetAttemptId = String(item?.attemptId || item?.lastAttemptId || '').trim();
     if (targetAttemptId) {

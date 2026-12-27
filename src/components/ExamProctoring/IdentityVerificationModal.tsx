@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 import {
   analyzeFrameForProctoring,
   compareFaceDescriptors,
+  detectLiveFacePreview,
   extractFaceFromImageUrl,
   initProctoringModels,
 } from '../../services/aiProctoringService';
@@ -75,6 +76,19 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [videoReady, setVideoReady] = useState<boolean>(false);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('aiicqb_fast_cam_id') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [livePreviewFace, setLivePreviewFace] = useState<{
+    faceCount: number;
+    centered: boolean;
+    active: boolean;
+  }>({ faceCount: 0, centered: false, active: false });
   const [step, setStep] = useState<'device_check' | 'camera_permission' | 'capture_face' | 'capture_id' | 'screen_permission' | 'completed'>('device_check');
   const [candidatePhoto, setCandidatePhoto] = useState<string>('');
   const [idCardPhoto, setIdCardPhoto] = useState<string>('');
@@ -146,31 +160,96 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
     video.play().catch(() => {});
   }, [stream, step]);
 
-  // Require real camera/mic stream for proctoring verification (no synthetic video stream)
-  const startCamera = async () => {
+  // Real-time fast live face tracking during Step 1 for instant visual alignment lock
+  useEffect(() => {
+    if (isMobileDevice || step !== 'capture_face' || !videoReady || !stream) {
+      return;
+    }
+    let cancelled = false;
+    let busy = false;
+
+    const tick = async () => {
+      if (cancelled || busy) return;
+      const v = videoRef.current;
+      if (!v || v.readyState < 2 || v.videoWidth <= 0) return;
+      busy = true;
+      try {
+        const res = await detectLiveFacePreview(v);
+        if (!cancelled && res.ready) {
+          setLivePreviewFace({
+            faceCount: res.faceCount,
+            centered: res.centered,
+            active: true,
+          });
+        }
+      } finally {
+        busy = false;
+      }
+    };
+
+    const firstTimer = window.setTimeout(tick, 180);
+    const interval = window.setInterval(tick, 420);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(firstTimer);
+      window.clearInterval(interval);
+    };
+  }, [isMobileDevice, step, videoReady, stream]);
+
+  // Acquire fast 640x480 webcam video first (<350ms), then attach microphone lazily without stalling camera
+  const startCamera = async (overrideDeviceId?: string) => {
     try {
       setPermissionError(null);
       if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
       }
       setVideoReady(false);
+      setLivePreviewFace({ faceCount: 0, centered: false, active: false });
 
+      if (!navigator?.mediaDevices?.getUserMedia) {
+        setPermissionError('Camera API is unavailable in this browser context.');
+        setStatus('Camera Not Working');
+        setStatusMessage('Please open the examination in a supported desktop browser with webcam access.');
+        return;
+      }
+
+      const preferredId = overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
       let media: MediaStream | null = null;
-      if (navigator?.mediaDevices?.getUserMedia) {
-        try {
-          media = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-            audio: true,
-          });
-        } catch {
-          try {
-            media = await navigator.mediaDevices.getUserMedia({
-              video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+
+      // Stage 1: Fast video-only capture (no audio DSP wait)
+      const videoConstraintCandidates: MediaStreamConstraints[] = [
+        ...(preferredId
+          ? [{
+              video: {
+                deviceId: { exact: preferredId },
+                width: { ideal: 640 },
+                height: { ideal: 480 },
+                frameRate: { ideal: 30, max: 30 },
+              },
               audio: false,
-            });
-          } catch {
-            media = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          }
+            }]
+          : []),
+        {
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 30, max: 30 },
+            facingMode: 'user',
+          },
+          audio: false,
+        },
+        { video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+        { video: true, audio: false },
+      ];
+
+      for (const constraints of videoConstraintCandidates) {
+        try {
+          media = await navigator.mediaDevices.getUserMedia(constraints);
+          if (media) break;
+        } catch {
+          // Try next lighter constraint immediately
         }
       }
 
@@ -187,13 +266,42 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
         videoRef.current.srcObject = media;
         videoRef.current.play().catch(() => {});
       }
-      const liveTrack = media.getVideoTracks().find((t) => t.readyState === 'live');
-      if (liveTrack) {
+
+      const activeTrack = media.getVideoTracks()[0];
+      const activeSettingsId = activeTrack?.getSettings?.()?.deviceId || '';
+      if (activeSettingsId) {
+        setSelectedDeviceId(activeSettingsId);
+        try { sessionStorage.setItem('aiicqb_fast_cam_id', activeSettingsId); } catch {}
+      }
+
+      if (activeTrack?.readyState === 'live') {
         setVideoReady(true);
       }
+
       setStep('capture_face');
       setStatus('capturing_candidate');
-      setStatusMessage('Camera authorized. Position your face inside the green guide frame.');
+      setStatusMessage('Camera ready. Center your face inside the green oval and capture.');
+
+      // Stage 2: Enumerate cameras & attach mic lazily in parallel so camera renders instantaneously
+      navigator.mediaDevices.enumerateDevices?.().then((devs) => {
+        const cams = devs.filter((d) => d.kind === 'videoinput');
+        setVideoDevices(cams);
+      }).catch(() => {});
+
+      navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then((audStream) => {
+        if (verifiedCompletedRef.current || !streamRef.current) {
+          audStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const aTrack = audStream.getAudioTracks()[0];
+        if (aTrack && streamRef.current === media) {
+          media.addTrack(aTrack);
+        } else if (aTrack) {
+          aTrack.stop();
+        }
+      }).catch(() => {
+        // Microphone is optional during frame verification if hardware has video-only webcam
+      });
     } catch (err: any) {
       setPermissionError(err?.message || 'Camera permission denied. Enable camera access to continue verification.');
       setStatus('Camera Not Working');
@@ -647,12 +755,52 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                 {/* Face Guide Overlay */}
                 {step === 'capture_face' && (
                   <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
-                    <div className="w-36 h-44 sm:w-44 sm:h-52 border-2 border-dashed border-emerald-400/90 rounded-full flex items-center justify-center shadow-xs">
-                      <div className="w-full h-full rounded-full border border-emerald-300/40 animate-pulse" />
+                    <div
+                      className={`w-36 h-44 sm:w-44 sm:h-52 border-2 rounded-full flex items-center justify-center transition-all duration-200 ${
+                        livePreviewFace.faceCount > 1
+                          ? 'border-rose-400 shadow-[0_0_24px_rgba(244,63,94,0.45)]'
+                          : livePreviewFace.faceCount === 1
+                          ? 'border-emerald-400 shadow-[0_0_26px_rgba(52,211,153,0.45)]'
+                          : 'border-dashed border-emerald-400/80'
+                      }`}
+                    >
+                      <div className="w-full h-full rounded-full border border-white/25" />
                     </div>
-                    <span className="text-[11px] font-bold text-white bg-black/60 px-3 py-1 rounded-full mt-2 backdrop-blur-xs">
-                      Align face inside oval
+                    <span
+                      className={`text-[11px] font-bold px-3 py-1 rounded-full mt-2 backdrop-blur-xs transition-colors ${
+                        livePreviewFace.faceCount > 1
+                          ? 'text-white bg-rose-600/85'
+                          : livePreviewFace.faceCount === 1
+                          ? 'text-white bg-emerald-600/85'
+                          : 'text-white bg-black/60'
+                      }`}
+                    >
+                      {!videoReady
+                        ? 'Initializing camera stream...'
+                        : livePreviewFace.faceCount > 1
+                        ? 'Multiple people detected — stay alone'
+                        : livePreviewFace.faceCount === 1
+                        ? 'Face Detected • Ready to Capture'
+                        : 'Align face inside oval'}
                     </span>
+                  </div>
+                )}
+
+                {/* Camera Selector when multiple webcams are available */}
+                {videoDevices.length > 1 && (step === 'capture_face' || step === 'capture_id') && (
+                  <div className="absolute top-3 right-3 z-10">
+                    <select
+                      aria-label="Switch Camera"
+                      value={selectedDeviceId}
+                      onChange={(e) => startCamera(e.target.value)}
+                      className="text-[10px] font-semibold bg-black/70 text-white border border-white/25 rounded-lg px-2 py-1 backdrop-blur-md cursor-pointer focus:outline-none max-w-[165px] truncate"
+                    >
+                      {videoDevices.map((dev, i) => (
+                        <option key={dev.deviceId || i} value={dev.deviceId} className="text-slate-900 bg-white">
+                          {dev.label || `Camera ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
 
@@ -686,9 +834,13 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
                     />
                     <span>
                       {status === 'idle' || status === 'capturing_candidate'
-                        ? videoReady
-                          ? 'Camera Active'
-                          : 'Connecting Camera...'
+                        ? !videoReady
+                          ? 'Connecting Camera...'
+                          : livePreviewFace.faceCount === 1
+                          ? 'Face Locked (1 Face)'
+                          : livePreviewFace.faceCount > 1
+                          ? 'Multiple Faces Detected'
+                          : 'Camera Active'
                         : status === 'capturing_id'
                         ? 'Ready for ID'
                         : status === 'analyzing'

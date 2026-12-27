@@ -11,9 +11,17 @@ let cocoSsdModulePromise: Promise<CocoSsdModule> | null = null;
 
 let faceModelsLoaded = false;
 let faceModelsLoadingPromise: Promise<boolean> | null = null;
+let detectorLoaded = false;
+let detectorLoadingPromise: Promise<boolean> | null = null;
 let personModel: CocoObjectDetection | null = null;
 let personModelLoadingPromise: Promise<boolean> | null = null;
 let lastInitError: string | null = null;
+
+export interface LivePreviewDetection {
+  faceCount: number;
+  centered: boolean;
+  ready: boolean;
+}
 
 async function getFaceApi(): Promise<FaceApiModule> {
   if (!faceApiModulePromise) {
@@ -59,9 +67,31 @@ export interface FaceMatchResult {
   similarityPercent: number;
 }
 
+async function ensureFastDetector(): Promise<boolean> {
+  if (detectorLoaded) return true;
+  if (!detectorLoadingPromise) {
+    detectorLoadingPromise = (async () => {
+      try {
+        const [tf, faceapi] = await Promise.all([getTf(), getFaceApi()]);
+        await tf.ready().catch(() => {});
+        await faceapi.nets.tinyFaceDetector.loadFromUri(FACE_API_MODEL_URL);
+        detectorLoaded = true;
+        return true;
+      } catch (err: any) {
+        lastInitError = err?.message || 'Failed to load fast face detector.';
+        detectorLoaded = false;
+        return false;
+      } finally {
+        if (!detectorLoaded) detectorLoadingPromise = null;
+      }
+    })();
+  }
+  return detectorLoadingPromise;
+}
+
 /**
  * Initialize genuine face detection/recognition (local weights) and optional coco-ssd person model.
- * Never fabricates "active" status if a model fails to load.
+ * Resolves immediately once face models are ready; COCO-SSD warms in the background without blocking startup.
  */
 export async function initProctoringModels(): Promise<ProctoringModelState> {
   lastInitError = null;
@@ -72,8 +102,8 @@ export async function initProctoringModels(): Promise<ProctoringModelState> {
         try {
           const [tf, faceapi] = await Promise.all([getTf(), getFaceApi()]);
           await tf.ready().catch(() => {});
+          await ensureFastDetector();
           await Promise.all([
-            faceapi.nets.tinyFaceDetector.loadFromUri(FACE_API_MODEL_URL),
             faceapi.nets.faceLandmark68TinyNet.loadFromUri(FACE_API_MODEL_URL),
             faceapi.nets.faceRecognitionNet.loadFromUri(FACE_API_MODEL_URL),
           ]);
@@ -105,18 +135,51 @@ export async function initProctoringModels(): Promise<ProctoringModelState> {
       }
     })();
   }
-  if (personModelLoadingPromise) {
-    await Promise.race([
-      personModelLoadingPromise,
-      new Promise((resolve) => setTimeout(resolve, 2500)),
-    ]);
-  }
 
   return {
     faceModelReady: faceModelsLoaded,
     personModelReady: Boolean(personModel),
     error: lastInitError,
   };
+}
+
+/**
+ * Silently warms AI proctoring weights in background before verification modal opens.
+ */
+export function preloadProctoringAssets(): void {
+  void ensureFastDetector();
+  void initProctoringModels();
+}
+
+/**
+ * Ultra-fast (~12ms) live webcam preview detection using TinyFaceDetector only (160px input).
+ */
+export async function detectLiveFacePreview(
+  input: HTMLVideoElement | HTMLCanvasElement
+): Promise<LivePreviewDetection> {
+  const ready = await ensureFastDetector();
+  if (!ready) return { faceCount: 0, centered: false, ready: false };
+
+  try {
+    const faceapi = await getFaceApi();
+    const detections = await faceapi.detectAllFaces(
+      input as any,
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.35 })
+    );
+    const faceCount = detections.length;
+    let centered = false;
+    if (faceCount === 1 && detections[0]?.box) {
+      const b = detections[0].box;
+      const vidW = (input as HTMLVideoElement).videoWidth || (input as HTMLCanvasElement).width || 640;
+      const vidH = (input as HTMLVideoElement).videoHeight || (input as HTMLCanvasElement).height || 480;
+      const cx = (b.x + b.width / 2) / vidW;
+      const cy = (b.y + b.height / 2) / vidH;
+      centered = cx >= 0.22 && cx <= 0.78 && cy >= 0.15 && cy <= 0.85;
+    }
+    return { faceCount, centered, ready: true };
+  } catch {
+    return { faceCount: 0, centered: false, ready: false };
+  }
 }
 
 export function getProctoringModelState(): ProctoringModelState {

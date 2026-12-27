@@ -10,6 +10,7 @@ import {
   analyzeFrameForProctoring,
   compareFaceDescriptors,
   initProctoringModels,
+  preloadProctoringAssets,
 } from '../services/aiProctoringService';
 import {
   DisplayEnvironmentSnapshot,
@@ -987,8 +988,14 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       triggerTimeExpiredAutoSubmit(answersRef.current);
       return;
     }
+    preloadProctoringAssets();
     setShowIdentityVerification(true);
   };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => preloadProctoringAssets(), 250);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Called when IdentityVerificationModal successfully verifies candidate
   const handleVerificationSuccess = (data: {
