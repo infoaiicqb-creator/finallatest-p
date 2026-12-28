@@ -65,6 +65,8 @@ const CandidateCertifications = lazyRetry(() => import('./pages/candidate/Candid
 const CandidateExams = lazyRetry(() => import('./pages/candidate/CandidateExams').then(m => ({ default: m.CandidateExams })));
 const ExamFeedbackPage = lazyRetry(() => import('./pages/candidate/ExamFeedbackPage').then(m => ({ default: m.ExamFeedbackPage })));
 const ExamResultPage = lazyRetry(() => import('./pages/candidate/ExamResultPage').then(m => ({ default: m.ExamResultPage })));
+const LiveFaceVerificationPage = lazyRetry(() => import('./pages/candidate/LiveFaceVerificationPage').then(m => ({ default: m.LiveFaceVerificationPage })));
+const SystemCheckPage = lazyRetry(() => import('./pages/candidate/SystemCheckPage').then(m => ({ default: m.SystemCheckPage })));
 const CandidateCertificates = lazyRetry(() => import('./pages/candidate/CandidateCertificates').then(m => ({ default: m.CandidateCertificates })));
 const CandidateVerify = lazyRetry(() => import('./pages/candidate/CandidateVerify').then(m => ({ default: m.CandidateVerify })));
 const CandidatePayments = lazyRetry(() => import('./pages/candidate/CandidatePayments').then(m => ({ default: m.CandidatePayments })));
@@ -347,6 +349,22 @@ export const App: React.FC = () => {
           <Route path="/exam" element={<Navigate to="/exams" replace />} />
 
           {/* Post-Exam Feedback & Score Gate Pages (Full-width branded layout) */}
+          <Route
+            path="/portal/exams/:scheduleId/live-face-verification"
+            element={
+              <ProtectedCandidateRoute>
+                <LiveFaceVerificationPage />
+              </ProtectedCandidateRoute>
+            }
+          />
+          <Route
+            path="/portal/exams/:scheduleId/system-check"
+            element={
+              <ProtectedCandidateRoute>
+                <SystemCheckPage />
+              </ProtectedCandidateRoute>
+            }
+          />
           <Route
             path="/portal/exams/:attemptId/feedback"
             element={

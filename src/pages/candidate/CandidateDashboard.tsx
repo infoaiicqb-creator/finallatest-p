@@ -6,7 +6,7 @@ import { CertificateModal } from '../../components/CertificateModal';
 import { Certificate, ExamSchedule } from '../../types';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync } from '../../utils/portalDataCache';
 import {
   fetchCandidateCertificatesFromClientFirestore,
   fetchCandidateEnrollmentsFromClientFirestore,
@@ -25,7 +25,6 @@ import {
   ShieldCheck,
   Clock,
   Sparkles,
-  RotateCcw,
   User,
   MonitorPlay,
   ClipboardCheck,
@@ -50,7 +49,15 @@ export const CandidateDashboard: React.FC = () => {
   }>(cacheScope, 'dashboard');
 
   const initialSeed = React.useMemo(() => {
-    if (cachedDash) return cachedDash;
+    if (cachedDash && Array.isArray(cachedDash.certs) && Array.isArray(cachedDash.upcoming)) {
+      return {
+        certs: cachedDash.certs,
+        upcoming: cachedDash.upcoming,
+        completed: Array.isArray(cachedDash.completed) ? cachedDash.completed : [],
+        enrolledIds: Array.isArray(cachedDash.enrolledIds) ? cachedDash.enrolledIds : [],
+        seedEes: Array.isArray(cachedDash.seedEes) ? cachedDash.seedEes : [],
+      };
+    }
     const seedEes = Array.isArray(authExamEnrollments) ? authExamEnrollments : [];
     const certs: Certificate[] = [];
     const upcoming: ExamSchedule[] = [];
@@ -271,11 +278,13 @@ export const CandidateDashboard: React.FC = () => {
     if (authLoading || !(user || getAuthToken())) return;
     const seq = ++fetchSeqRef.current;
     try {
-      const [certRes, examRes, statusRes] = await Promise.all([
-        api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
-        api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [] })),
-        api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [], enrollments: [] })),
-      ]);
+      const [certRes, examRes, statusRes] = await trackBackgroundSync(
+        Promise.all([
+          api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
+          api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [] })),
+          api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [], enrollments: [] })),
+        ])
+      );
 
       if (seq !== fetchSeqRef.current) return;
 
@@ -582,15 +591,6 @@ export const CandidateDashboard: React.FC = () => {
   const upcomingCount = eligibleUpcomingExams.length;
   const completedExamsCount = Math.max(completedExamKeysCount, validCertificates.length);
   const earnedCertsCount = validCertificates.length;
-  const reEnrollRequiredItems = examEnrollments.filter((ee: any) => {
-    const eSt = String(ee?.examStatus || '').toUpperCase();
-    const enrSt = String(ee?.enrollmentStatus || '').toUpperCase();
-    const eeKey = `${ee?.certificationId || (ee?.certificationCode || '').replace(/®/g, '').trim().toLowerCase()}__${normalizeLevelKey(ee?.examLevel || ee?.certificationLevel)}`;
-    const isCompletedAlready = activeCertificates.some(
-      (c: any) => `${c?.certificationId || (c?.certificationCode || '').replace(/®/g, '').trim().toLowerCase()}__${normalizeLevelKey(c?.credentialLevel || c?.certificationLevel)}` === eeKey
-    );
-    return !isCompletedAlready && (ee?.reEnrollRequired === true || ee?.attemptsRemaining === 0 || ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS', 'EXHAUSTED'].includes(eSt) || ['EXAM FAILED', 'EXAM_FAILED', 'FAILED_MAX_ATTEMPTS'].includes(enrSt));
-  });
 
   const totalTracked = activeCertsCount + completedExamsCount;
   const progressPercent = totalTracked > 0 ? Math.min(100, Math.round((completedExamsCount / totalTracked) * 100)) : 0;
@@ -841,33 +841,6 @@ export const CandidateDashboard: React.FC = () => {
             </div>
           </div>
         </Link>
-
-        {/* Mobile Re-Enrollment Required Banner for Failed Exams */}
-        {reEnrollRequiredItems.length > 0 && (
-          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
-            {reEnrollRequiredItems.map((ee: any) => (
-              <div key={ee.examId || ee.id} className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-black text-rose-900 truncate">
-                      {ee.examName || ee.certificationName} ({ee.examLevel || ee.certificationLevel || 'Standard'})
-                    </p>
-                    <p className="text-[10px] font-bold text-rose-700 mt-0.5">
-                      Result: Exam Failed • Re-Enrollment Payment Required for Next Attempt
-                    </p>
-                  </div>
-                </div>
-                <Link
-                  to={`/portal/certifications?reenroll=1&focusExam=${encodeURIComponent(ee.examId || '')}`}
-                  className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#F47716] to-[#DC5800] text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Re-Enroll / Retake Exam</span>
-                </Link>
-              </div>
-            ))}
-          </div>
-        )}
 
         {/* 4. Quick Action Tiles (3 columns x 2 rows) Fills Remaining Vertical Space Cleanly */}
         <div className="grid grid-cols-3 grid-rows-2 gap-2.5 sm:gap-3 flex-1">
@@ -1139,36 +1112,6 @@ export const CandidateDashboard: React.FC = () => {
             </div>
           </div>
         </div>
-
-        {/* Desktop Re-Enrollment Required Banner for Failed Exams */}
-        {reEnrollRequiredItems.length > 0 && (
-          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
-            {reEnrollRequiredItems.map((ee: any) => (
-              <div key={ee.examId || ee.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
-                      Result: Exam Failed
-                    </span>
-                    <h4 className="text-sm font-black text-rose-950">
-                      {ee.examName || ee.certificationName} • {ee.examLevel || ee.certificationLevel || 'Standard'}
-                    </h4>
-                  </div>
-                  <p className="text-xs font-semibold text-rose-800">
-                    Complete the re-enrollment payment to unlock your next examination attempt.
-                  </p>
-                </div>
-                <Link
-                  to={`/portal/certifications?reenroll=1&focusExam=${encodeURIComponent(ee.examId || '')}`}
-                  className="px-5 py-2.5 rounded-xl bg-[#F47716] hover:bg-[#DC660E] text-white text-xs font-extrabold shadow-sm flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Re-Enroll / Retake Exam</span>
-                </Link>
-              </div>
-            ))}
-          </div>
-        )}
 
         {/* Middle Row: Progress and Upcoming Exam (Dynamic for New & Existing Candidates) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

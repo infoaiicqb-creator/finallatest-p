@@ -10,7 +10,7 @@ import { RazorpayModal } from '../../components/RazorpayModal';
 import { getLevelExamCode, normalizeLevelKey } from '../../utils/examLevels';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import { fetchCandidateEnrollmentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync } from '../../utils/portalDataCache';
 import {
   Calendar,
   CalendarCheck,
@@ -51,15 +51,29 @@ export const CandidateExams: React.FC = () => {
   const candidateName = user?.fullName || candidate?.fullName || 'Candidate';
   const candidateId = user?.candidateId || candidate?.candidateId || '';
   const cacheScope = user?.uid || user?.id || candidate?.candidateId || 'anon';
-  const cachedExams = getPortalCache<{ upList: any[]; compList: any[]; attempts: any[] }>(cacheScope, 'exams');
+  const cachedExams = getPortalCache<{ upList?: any[]; compList?: any[]; upcoming?: any[]; completed?: any[]; attempts?: any[] }>(cacheScope, 'exams');
 
   const initialSeed = React.useMemo(() => {
     const stateSchedule = (location.state as any)?.newSchedule;
-    if (cachedExams) {
-      const upList = stateSchedule && !cachedExams.upList.some((u) => u.id === stateSchedule.id)
-        ? [stateSchedule, ...cachedExams.upList]
-        : cachedExams.upList;
-      return { upList, compList: cachedExams.compList, attempts: cachedExams.attempts || [] };
+    const cachedUp = Array.isArray(cachedExams?.upList)
+      ? cachedExams.upList
+      : Array.isArray(cachedExams?.upcoming)
+        ? cachedExams.upcoming
+        : null;
+    const cachedComp = Array.isArray(cachedExams?.compList)
+      ? cachedExams.compList
+      : Array.isArray(cachedExams?.completed)
+        ? cachedExams.completed
+        : [];
+    if (cachedUp) {
+      const upList = stateSchedule && !cachedUp.some((u) => u?.id === stateSchedule.id)
+        ? [stateSchedule, ...cachedUp]
+        : cachedUp;
+      return {
+        upList,
+        compList: cachedComp,
+        attempts: Array.isArray(cachedExams?.attempts) ? cachedExams.attempts : [],
+      };
     }
     const upList: any[] = stateSchedule ? [stateSchedule] : [];
     const compList: any[] = [];
@@ -133,7 +147,17 @@ export const CandidateExams: React.FC = () => {
   const [completed, setCompleted] = useState<any[]>(initialSeed.compList);
   const [attemptHistory, setAttemptHistory] = useState<any[]>(initialSeed.attempts || []);
   const [loading, setLoading] = useState(() => !cachedExams && initialSeed.upList.length === 0 && initialSeed.compList.length === 0);
-  const [activeExamSession, setActiveExamSession] = useState<{ id: string; level?: string; certificationId?: string } | null>(null);
+  const [activeExamSession, setActiveExamSession] = useState<{
+    id: string;
+    level?: string;
+    certificationId?: string;
+    preVerified?: {
+      verificationId: string;
+      verificationToken: string;
+      matchScore: number;
+      displaySnapshot?: any;
+    };
+  } | null>(null);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
   const [selectedExamForGuidelines, setSelectedExamForGuidelines] = useState<any>(null);
   const [showScoreModal, setShowScoreModal] = useState<any>(null);
@@ -226,19 +250,97 @@ export const CandidateExams: React.FC = () => {
     );
   };
 
+  const consumedVerifiedTokenRef = useRef<string | null>(null);
+
   const handleJoinExam = (exam: any) => {
+    const isPendingFb = Boolean(exam?.feedbackPending || (exam?.feedbackRequired && !exam?.feedbackSubmitted));
+    const pendingAttemptId = String(exam?.attemptId || exam?.lastAttemptId || '').trim();
+    if (isPendingFb && pendingAttemptId) {
+      navigate(`/portal/exams/${encodeURIComponent(pendingAttemptId)}/feedback`);
+      return;
+    }
     const examId = typeof exam === 'string' ? exam : (exam?.scheduleId || exam?.id || exam?.certificationId || exam?.examId);
     const lvl = (typeof exam === 'object' && exam)
       ? (exam.level || exam.examLevel || exam.certificationLevel || 'Professional Level')
       : 'Professional Level';
-    const certId = typeof exam === 'object' && exam ? (exam.certificationId || exam.certificationCode) : undefined;
-    setActiveExamSession({ id: examId, level: lvl, certificationId: certId });
-    try {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(() => { });
-      }
-    } catch (e) { }
+    const certId = typeof exam === 'object' && exam ? (exam.certificationId || exam.certificationCode || '') : '';
+    // Step 2: Mandatory Live Face Verification -> Step 3: System Check -> Step 4: Start Exam
+    navigate(
+      `/portal/exams/${encodeURIComponent(examId)}/live-face-verification?level=${encodeURIComponent(lvl)}&certId=${encodeURIComponent(certId)}`
+    );
   };
+
+  // Launch Step 4 Proctored Exam Engine automatically once Step 2 (Live Face) & Step 3 (System Check) pass
+  useEffect(() => {
+    const verifiedExam = (location.state as any)?.startVerifiedExam;
+    if (!verifiedExam?.scheduleId || !verifiedExam?.verificationToken || authLoading) return;
+    if (consumedVerifiedTokenRef.current === verifiedExam.verificationToken) return;
+
+    // Never open active MCQ if this exam already has a submitted attempt awaiting mandatory feedback
+    const pendingAttemptMatch = [...upcoming, ...completed, ...attemptHistory].find((item: any) => {
+      const isPending = Boolean(item?.feedbackPending || (item?.feedbackRequired && !item?.feedbackSubmitted));
+      if (!isPending || !(item?.attemptId || item?.lastAttemptId)) return false;
+      if (verifiedExam.scheduleId && (item.id === verifiedExam.scheduleId || item.scheduleId === verifiedExam.scheduleId)) {
+        return true;
+      }
+      if (verifiedExam.certificationId && item.certificationId === verifiedExam.certificationId) {
+        return !verifiedExam.level || normalizeLevelKey(item.level || item.examLevel || item.certificationLevel) === normalizeLevelKey(verifiedExam.level);
+      }
+      return false;
+    });
+
+    if (pendingAttemptMatch) {
+      consumedVerifiedTokenRef.current = verifiedExam.verificationToken;
+      const targetAttemptId = String(pendingAttemptMatch.attemptId || pendingAttemptMatch.lastAttemptId);
+      navigate(`/portal/exams/${encodeURIComponent(targetAttemptId)}/feedback`, { replace: true });
+      return;
+    }
+
+    let active = true;
+    api
+      .getVerificationStatus(verifiedExam.scheduleId, verifiedExam.verificationToken)
+      .then((res) => {
+        if (!active) return;
+        consumedVerifiedTokenRef.current = verifiedExam.verificationToken;
+        // Clear startVerifiedExam from browser history state so reload/back never replays stale verification
+        try {
+          const curHist = window.history.state || {};
+          if (curHist?.usr?.startVerifiedExam) {
+            const nextUsr = { ...curHist.usr };
+            delete nextUsr.startVerifiedExam;
+            window.history.replaceState({ ...curHist, usr: nextUsr }, '');
+          }
+        } catch {}
+
+        if (res?.verified) {
+          setActiveExamSession({
+            id: verifiedExam.scheduleId,
+            level: verifiedExam.level,
+            certificationId: verifiedExam.certificationId,
+            preVerified: {
+              verificationId: res.verificationId || verifiedExam.verificationId,
+              verificationToken: verifiedExam.verificationToken,
+              matchScore: Number(res.matchScore ?? verifiedExam.matchScore ?? 0),
+              displaySnapshot: verifiedExam.displaySnapshot,
+            },
+          });
+          try {
+            if (!document.fullscreenElement) {
+              document.documentElement.requestFullscreen().catch(() => {});
+            }
+          } catch {}
+        } else {
+          navigate(
+            `/portal/exams/${encodeURIComponent(verifiedExam.scheduleId)}/live-face-verification?level=${encodeURIComponent(verifiedExam.level || 'Professional Level')}&certId=${encodeURIComponent(verifiedExam.certificationId || '')}`,
+            { replace: true }
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [location.state, authLoading, navigate, upcoming, completed, attemptHistory]);
 
   useEffect(() => {
     // If navigated right after payment with newSchedule in router state, show immediately before fetch settles
@@ -327,7 +429,7 @@ export const CandidateExams: React.FC = () => {
       if (upcoming.length === 0 && completed.length === 0 && attemptHistory.length === 0) {
         setLoading(true);
       }
-      const res = await api.getMySchedules();
+      const res = await trackBackgroundSync(api.getMySchedules());
       if (seq !== fetchSeqRef.current) return;
       if (res && res.success) {
         setSyncNotice(null);
@@ -1917,6 +2019,7 @@ export const CandidateExams: React.FC = () => {
             scheduleId={activeExamSession.id}
             examLevel={activeExamSession.level}
             certificationId={activeExamSession.certificationId}
+            preVerified={activeExamSession.preVerified}
             onClose={() => setActiveExamSession(null)}
             onExamCompleted={() => {
               setActiveExamSession(null);

@@ -13,6 +13,9 @@ import {
   logProctoringEvent,
   saveIdentityVerification,
   getCandidateProctoringBaseline,
+  getCandidateRegisteredPhotoProxy,
+  verifyLiveFaceWithBackend,
+  getLiveFaceVerificationStatus,
   upsertProctoringSessionHeartbeat,
   reportNativeDisplayAgent,
   exitExamSession,
@@ -54,6 +57,9 @@ router.get('/result/:attemptId', authenticate, getExamAttemptResult);
 router.post('/proctoring/log-event', authenticate, logProctoringEvent);
 router.post('/proctoring/identity-verification', authenticate, saveIdentityVerification);
 router.get('/proctoring/baseline', authenticate, getCandidateProctoringBaseline);
+router.get('/proctoring/registered-photo', authenticate, getCandidateRegisteredPhotoProxy);
+router.post('/proctoring/verify-live-face', authenticate, verifyLiveFaceWithBackend);
+router.get('/proctoring/verification-status/:scheduleId', authenticate, getLiveFaceVerificationStatus);
 router.post('/proctoring/heartbeat', authenticate, upsertProctoringSessionHeartbeat);
 router.post('/proctoring/display-agent/report', authenticate, reportNativeDisplayAgent);
 router.post('/exit', authenticate, exitExamSession);

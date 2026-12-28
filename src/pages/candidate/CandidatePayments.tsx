@@ -19,13 +19,13 @@ import { downloadInvoicePdf } from '../../utils/generateInvoicePdf';
 import { formatUsd } from '../../utils/currency';
 import { fetchCandidatePaymentsFromClientFirestore } from '../../utils/firestoreEnrollmentSync';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync, invalidatePortalCache } from '../../utils/portalDataCache';
 
 export const CandidatePayments: React.FC = () => {
   const { user, candidate } = useAuth();
   const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
   const cachedPayments = getPortalCache<Payment[]>(cacheScope, 'payments');
-  const [payments, setPayments] = useState<Payment[]>(() => cachedPayments || []);
+  const [payments, setPayments] = useState<Payment[]>(() => (Array.isArray(cachedPayments) ? cachedPayments : []));
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'history' | 'invoices' | 'methods'>('history');
   const [companyInfo, setCompanyInfo] = useState<{ gstin?: string; verificationEmail?: string; boardName?: string }>({});
@@ -63,7 +63,9 @@ export const CandidatePayments: React.FC = () => {
 
   const loadPayments = async () => {
     try {
-      const res = await api.getCandidatePayments(candidateId).catch(() => ({ success: false, payments: [] }));
+      const res = await trackBackgroundSync(
+        api.getCandidatePayments(candidateId).catch(() => ({ success: false, payments: [] }))
+      );
       const fsPays = res?.success
         ? []
         : await fetchCandidatePaymentsFromClientFirestore(user?.uid, user?.email, candidateId);
@@ -75,13 +77,12 @@ export const CandidatePayments: React.FC = () => {
         mergedMap.set(pKey, p);
       }
       const mergedList = Array.from(mergedMap.values());
-      if (res?.success || mergedList.length > 0) {
+      if (mergedList.length > 0 || res?.success === true) {
         setPayments(mergedList);
         setPortalCache(cacheScope, 'payments', mergedList);
-      } else {
-        setPayments([]);
-        setPortalCache(cacheScope, 'payments', []);
+        invalidatePortalCache(cacheScope, ['dashboard', 'exams', 'my_certifications']);
       }
+      // On network/Firestore failure when cached payments already exist, retain cached display
     } catch (err) {
       console.error('Failed to load payments:', err);
     } finally {

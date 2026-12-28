@@ -4,8 +4,12 @@ import bcrypt from 'bcryptjs';
 import db from '../config/db.js';
 import { logAudit, verifyFirebaseTokenWithPublicKeys, invalidateAuthUserCache } from '../middleware/auth.js';
 import { getAuth, getFirestore, getFirebaseStatus, syncDocToFirestore } from '../config/firebase.js';
-import { getCandidateExamEnrollments } from '../services/examEnrollmentService.js';
-import { resolveOrCreateCanonicalCandidateId } from '../services/candidateIdService.js';
+import {
+  getCandidateExamEnrollments,
+  hydrateCandidateStateFromFirestore,
+  matchesCandidateEnrollment,
+} from '../services/examEnrollmentService.js';
+import { resolveOrCreateCanonicalCandidateId, isValidCanonicalCandidateId } from '../services/candidateIdService.js';
 
 function getJwtSecret() {
   return process.env.JWT_SECRET || 'aicqb_production_jwt_secret_key_2026_international_auth';
@@ -35,21 +39,26 @@ async function isAccountDeletedTombstone(uid, email) {
     d => d && ((cleanUid && (d.uid === cleanUid || d.id === cleanUid)) || (cleanEmail && d.email?.toLowerCase() === cleanEmail))
   );
   if (localHit) return localHit;
+  if (db.isCollectionHydrated('deletedAccounts')) return null;
   const fsDb = getFirestore();
   if (!fsDb) return null;
   try {
-    if (cleanUid) {
-      const snap = await fsDb.collection('deletedAccounts').doc(cleanUid).get();
-      if (snap.exists) {
-        const data = { id: snap.id, ...snap.data() };
-        db.hydrateDoc('deletedAccounts', snap.id, data);
+    const queries = [];
+    if (cleanUid) queries.push(fsDb.collection('deletedAccounts').doc(cleanUid).get());
+    if (cleanEmail) queries.push(fsDb.collection('deletedAccounts').where('email', '==', cleanEmail).limit(1).get());
+    if (queries.length === 0) return null;
+    const results = await Promise.race([
+      Promise.all(queries),
+      new Promise((resolve) => setTimeout(() => resolve([]), 700)),
+    ]);
+    for (const res of results) {
+      if (res && typeof res.exists === 'boolean' && res.exists) {
+        const data = { id: res.id, ...res.data() };
+        db.hydrateDoc('deletedAccounts', res.id, data);
         return data;
       }
-    }
-    if (cleanEmail) {
-      const q = await fsDb.collection('deletedAccounts').where('email', '==', cleanEmail).limit(1).get();
-      if (!q.empty) {
-        const d = q.docs[0];
+      if (res && res.empty === false && Array.isArray(res.docs) && res.docs[0]) {
+        const d = res.docs[0];
         const data = { id: d.id, ...d.data() };
         db.hydrateDoc('deletedAccounts', d.id, data);
         return data;
@@ -76,6 +85,10 @@ async function mintFirebaseCustomTokenSafe(user) {
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
 
 async function syncIfServerless(promises, timeoutMs = 1000) {
+  if (!IS_SERVERLESS) {
+    Promise.allSettled(promises).catch(() => {});
+    return;
+  }
   await Promise.race([
     Promise.allSettled(promises),
     new Promise((resolve) => setTimeout(resolve, timeoutMs)),
@@ -370,19 +383,19 @@ export async function login(req, res) {
     const cleanInput = email.trim().toLowerCase();
     const cleanDigits = cleanInput.replace(/\D/g, '');
 
-    await db.hydrateCollections(['users']);
+    const findLocalUser = () =>
+      db.findOne('users', u => {
+        if (u.email && u.email.toLowerCase() === cleanInput) return true;
+        if (cleanDigits.length >= 10 && u.phoneNumber) {
+          const userPhoneDigits = u.phoneNumber.replace(/\D/g, '');
+          if (userPhoneDigits === cleanDigits || userPhoneDigits.endsWith(cleanDigits)) return true;
+        }
+        return false;
+      });
 
-    // Allow login by email or phone number (check Firestore if missing on cold Vercel container)
-    let user = db.findOne('users', u => {
-      if (u.email && u.email.toLowerCase() === cleanInput) return true;
-      if (cleanDigits.length >= 10 && u.phoneNumber) {
-        const userPhoneDigits = u.phoneNumber.replace(/\D/g, '');
-        if (userPhoneDigits === cleanDigits || userPhoneDigits.endsWith(cleanDigits)) return true;
-      }
-      return false;
-    });
-
-    if (!user) {
+    // Fast path: check live hydrated local cache first, then targeted email lookup, then full collection hydrate fallback
+    let user = findLocalUser();
+    if (!user && cleanInput.includes('@')) {
       const firestore = getFirestore();
       if (firestore) {
         try {
@@ -396,13 +409,20 @@ export async function login(req, res) {
         }
       }
     }
+    if (!user) {
+      await db.hydrateCollections(['users', 'candidates']);
+      user = findLocalUser();
+    }
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Invalid credentials. Please check your Email ID/Mobile Number or password.' });
     }
 
-    // Secure password comparison using bcrypt with backward-compatible plain-text fallback
-    const isPasswordValid = await verifyPassword(password, user.password);
+    // Run password verification and deleted-account tombstone check in parallel
+    const [isPasswordValid, deletedTombstone] = await Promise.all([
+      verifyPassword(password, user.password),
+      isAccountDeletedTombstone(user.uid || user.id, user.email),
+    ]);
     if (!isPasswordValid) {
       return res.status(401).json({ success: false, message: 'Invalid email or password. Please check your credentials.' });
     }
@@ -418,7 +438,7 @@ export async function login(req, res) {
     if (isAccountDisabledOrDeleted(user)) {
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
-    if (await isAccountDeletedTombstone(user.uid || user.id, user.email)) {
+    if (deletedTombstone) {
       db.rollbackDoc('users', user.uid || user.id);
       return res.status(403).json({ success: false, code: 'ACCOUNT_DEACTIVATED', message: ACCOUNT_DEACTIVATED_MSG });
     }
@@ -441,16 +461,18 @@ export async function login(req, res) {
     user = db.updateDoc('users', user.id || user.uid, sessionFields) || { ...user, ...sessionFields };
     invalidateAuthUserCache(user.uid || user.id);
 
-    await db.hydrateCollection('candidates');
     let candidateProfile = db.findOne(
       'candidates',
       c => c.uid === user.uid || (user.email && c.email && c.email.toLowerCase() === user.email.toLowerCase())
     );
-    const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
-      uid: user.uid,
-      email: user.email,
-      preferredCandidateId: user.candidateId || candidateProfile?.candidateId,
-    });
+    const existingCandId = user.candidateId || candidateProfile?.candidateId || '';
+    const canonicalCandId = isValidCanonicalCandidateId(existingCandId)
+      ? String(existingCandId).trim()
+      : await resolveOrCreateCanonicalCandidateId({
+          uid: user.uid,
+          email: user.email,
+          preferredCandidateId: existingCandId,
+        });
     if (user.candidateId !== canonicalCandId) {
       user = db.updateDoc('users', user.id || user.uid, { candidateId: canonicalCandId }) || { ...user, candidateId: canonicalCandId };
     }
@@ -466,16 +488,40 @@ export async function login(req, res) {
         lastLoginAt: nowLoginIso,
       };
     }
-    const [_, examEnrollments, firebaseCustomToken] = await Promise.all([
+    let fastExamEnrollments = [];
+    if (user.role === 'Candidate') {
+      const resolvedCid = user.candidateId || candidateProfile?.candidateId;
+      fastExamEnrollments = db.find('examEnrollments', e =>
+        matchesCandidateEnrollment(e, user.uid, resolvedCid, user.email)
+      );
+      if (process.env.VERCEL && fastExamEnrollments.length === 0) {
+        const fsDb = getFirestore();
+        if (fsDb) {
+          try {
+            const eeSnap = await Promise.race([
+              fsDb.collection('examEnrollments').where('candidateUid', '==', user.uid).get(),
+              new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 500)),
+            ]);
+            if (eeSnap && Array.isArray(eeSnap.docs)) {
+              fastExamEnrollments = eeSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+              for (const doc of fastExamEnrollments) {
+                db.hydrateDoc('examEnrollments', doc.id, doc);
+              }
+            }
+          } catch (_) {}
+        }
+      }
+      void hydrateCandidateStateFromFirestore(user.uid, resolvedCid, user.email).catch(() => {});
+    }
+
+    const [_, firebaseCustomToken] = await Promise.all([
       syncIfServerless([
         syncDocToFirestore('users', user.uid || user.id, user),
         ...(candidateProfile ? [syncDocToFirestore('candidates', candidateProfile.uid || candidateProfile.id, candidateProfile)] : []),
-      ], 2500),
-      user.role === 'Candidate'
-        ? getCandidateExamEnrollments(user.uid, user.candidateId || candidateProfile?.candidateId, user.email)
-        : Promise.resolve([]),
+      ], 1500),
       mintFirebaseCustomTokenSafe(user),
     ]);
+    const examEnrollments = fastExamEnrollments;
 
     const jwtTtl = req.body?.rememberMe === false ? '24h' : '30d';
     const token = jwt.sign(
@@ -842,16 +888,18 @@ export async function refreshSession(req, res) {
       }
     }
 
-    await db.hydrateCollection('candidates');
     let candidateProfile = db.findOne(
       'candidates',
       c => c.uid === user.uid || (user.email && c.email && c.email.toLowerCase() === user.email.toLowerCase())
     );
-    const canonicalCandId = await resolveOrCreateCanonicalCandidateId({
-      uid: user.uid,
-      email: user.email,
-      preferredCandidateId: user.candidateId || candidateProfile?.candidateId,
-    });
+    const existingCandId = user.candidateId || candidateProfile?.candidateId || '';
+    const canonicalCandId = isValidCanonicalCandidateId(existingCandId)
+      ? String(existingCandId).trim()
+      : await resolveOrCreateCanonicalCandidateId({
+          uid: user.uid,
+          email: user.email,
+          preferredCandidateId: existingCandId,
+        });
     if (user.candidateId !== canonicalCandId) {
       user = db.updateDoc('users', user.id || user.uid, { candidateId: canonicalCandId }) || { ...user, candidateId: canonicalCandId };
     }
@@ -1036,9 +1084,20 @@ export async function getMe(req, res) {
 export async function updateProfile(req, res) {
   try {
     await db.hydrateCollections(['users', 'candidates'], { force: true });
-    const { fullName, phoneNumber, country, address, gender, dateOfBirth, panNumber, aboutMe, organization, designation, preferences } = req.body;
+    const { fullName, phoneNumber, country, address, gender, dateOfBirth, panNumber, aboutMe, organization, designation, preferences, profilePhoto, photoUrl } = req.body;
     const uid = req.user.uid;
     const cleanPan = panNumber !== undefined ? String(panNumber).trim().toUpperCase() : undefined;
+    const rawPhoto = profilePhoto !== undefined ? profilePhoto : photoUrl;
+    let cleanPhoto = undefined;
+    if (rawPhoto !== undefined && rawPhoto !== null && String(rawPhoto).trim() !== '') {
+      const pStr = String(rawPhoto).trim();
+      const isValidHttps = /^https:\/\/.+/i.test(pStr) && pStr.length <= 2048;
+      const isValidDataImg = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(pStr) && pStr.length <= 750000;
+      if (!isValidHttps && !isValidDataImg) {
+        return res.status(400).json({ success: false, message: 'Invalid profile photograph format or size.' });
+      }
+      cleanPhoto = pStr;
+    }
 
     if (cleanPan) {
       const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -1053,6 +1112,10 @@ export async function updateProfile(req, res) {
     if (organization !== undefined) userUpdates.organization = organization.trim();
     if (cleanPan !== undefined) userUpdates.panNumber = cleanPan;
     if (preferences !== undefined) userUpdates.preferences = preferences;
+    if (cleanPhoto !== undefined) {
+      userUpdates.profilePhoto = cleanPhoto;
+      userUpdates.photoUrl = cleanPhoto;
+    }
 
     db.updateDoc('users', uid, userUpdates);
 
@@ -1082,6 +1145,7 @@ export async function updateProfile(req, res) {
       ...(organization !== undefined && { organization: organization.trim() }),
       ...(designation !== undefined && { designation: designation.trim() }),
       ...(preferences !== undefined && { preferences }),
+      ...(cleanPhoto !== undefined && { profilePhoto: cleanPhoto, photoUrl: cleanPhoto }),
       profileCompletion,
       updatedAt: new Date().toISOString(),
     };

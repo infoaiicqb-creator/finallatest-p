@@ -492,26 +492,43 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
         });
         screenStreamRef.current = scr;
         setScreenStream(scr);
+        const scrTrack = scr.getVideoTracks()[0];
+        if (scrTrack) {
+          scrTrack.addEventListener('ended', () => {
+            screenStreamRef.current = null;
+            setScreenStream(null);
+            setStep('screen_permission');
+            setPermissionError('Screen sharing was stopped. Active screen sharing is required before starting the examination.');
+          });
+        }
         setStep('completed');
         setStatus('Identity Verified');
         setStatusMessage('Camera, AI Face Recognition baseline, and Screen Sharing are active.');
         return;
       } catch (err: any) {
-        setScreenShareSkippedNote(
-          err?.message || 'Screen sharing permission was declined. Examination will log Screen Sharing Interrupted if continued without screen capture.'
+        screenStreamRef.current = null;
+        setScreenStream(null);
+        setPermissionError(
+          err?.message || 'Screen sharing is mandatory before starting the examination. Please grant screen capture permission to proceed.'
         );
-        setStep('completed');
+        setStep('screen_permission');
         return;
       }
     } else {
-      setScreenShareSkippedNote('Screen sharing API is not supported in this browser environment.');
-      setStep('completed');
+      setPermissionError('Screen sharing API is not supported in this browser environment. Desktop screen sharing is required to start the exam.');
+      setStep('screen_permission');
     }
   };
 
   const handleProceedToExam = () => {
+    const hasLiveScreen = Boolean(screenStream?.getVideoTracks()?.some((t) => t.readyState === 'live'));
     if (!stream || !candidatePhoto) {
       setPermissionError('Live camera stream and face capture are required before starting the exam.');
+      return;
+    }
+    if (!isReverification && !hasLiveScreen) {
+      setStep('screen_permission');
+      setPermissionError('Active screen sharing is required before starting the examination.');
       return;
     }
 
@@ -961,8 +978,9 @@ export const IdentityVerificationModal: React.FC<IdentityVerificationModalProps>
               {step === 'completed' && status === 'Identity Verified' && (
                 <button
                   type="button"
+                  disabled={!isReverification && !(screenStream && screenStream.getVideoTracks().some((t) => t.readyState === 'live'))}
                   onClick={handleProceedToExam}
-                  className="w-full sm:w-auto px-8 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                  className="w-full sm:w-auto px-8 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-black rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>{isReverification ? 'Complete Reverification' : 'Enter Examination Room'}</span>

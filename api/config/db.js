@@ -639,6 +639,15 @@ export const db = {
     return Array.isArray(docs) ? docs : loadCollection(name);
   },
 
+  isCollectionHydrated(name, maxAgeMs = 60000) {
+    if (!name) return false;
+    if (watchersStarted && !process.env.VERCEL && firestoreHydratedAt[name]) {
+      return true;
+    }
+    const lastSync = firestoreHydratedAt[name] || 0;
+    return Boolean(lastSync && Date.now() - lastSync < maxAgeMs);
+  },
+
   invalidateCache(name) {
     if (name) {
       delete firestoreHydratedAt[name];

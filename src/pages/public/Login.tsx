@@ -53,6 +53,8 @@ export const Login: React.FC = () => {
   const [googleLoading, setGoogleLoading] = useState(false);
   const loginSubmittingRef = useRef(false);
   const googleSubmittingRef = useRef(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState('');
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -82,10 +84,33 @@ export const Login: React.FC = () => {
     }
   }, [user, navigate, isCandidateSwitchingToAdmin, redirect]);
 
-  // Do not prefill hardcoded admin credentials in client bundle
+  // Pre-warm destination portal & dashboard chunks so a single click on Login transitions instantaneously
   useEffect(() => {
-    // Redirect target is handled after real database authentication
-  }, [searchParams, redirect]);
+    if (user && !isCandidateSwitchingToAdmin) return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      if (roleParam === 'admin') {
+        void import('../../components/AdminLayout');
+        void import('../admin/AdminDashboard');
+      } else {
+        void import('../../components/CandidateLayout');
+        void import('../candidate/CandidateDashboard');
+        void import('../candidate/CandidateExams');
+        void import('../candidate/CandidateCertifications');
+      }
+    };
+    const ric = (window as any).requestIdleCallback;
+    const id = typeof ric === 'function' ? ric(warm, { timeout: 600 }) : window.setTimeout(warm, 120);
+    return () => {
+      cancelled = true;
+      if (typeof ric === 'function' && (window as any).cancelIdleCallback) {
+        (window as any).cancelIdleCallback(id);
+      } else {
+        window.clearTimeout(id);
+      }
+    };
+  }, [user, isCandidateSwitchingToAdmin, roleParam]);
 
   // Prevent flash of login screen if session is already active
   if (user && !isCandidateSwitchingToAdmin) {
@@ -105,7 +130,12 @@ export const Login: React.FC = () => {
     setError('');
     setForgotSuccess('');
 
-    const cleanInput = email.trim();
+    const rawEmail = emailInputRef.current?.value ?? email;
+    const rawPassword = passwordInputRef.current?.value ?? password;
+    if (rawEmail !== email) setEmail(rawEmail);
+    if (rawPassword !== password) setPassword(rawPassword);
+
+    const cleanInput = rawEmail.trim();
     if (!cleanInput) {
       setError('Please enter your email address or mobile number.');
       return;
@@ -116,7 +146,7 @@ export const Login: React.FC = () => {
       return;
     }
 
-    if (!password) {
+    if (!rawPassword) {
       setError('Please enter your account password.');
       return;
     }
@@ -124,9 +154,9 @@ export const Login: React.FC = () => {
     try {
       loginSubmittingRef.current = true;
       setLoading(true);
-      const res = await login({ email: cleanInput, password, rememberMe });
+      const res = await login({ email: cleanInput, password: rawPassword, rememberMe });
       if (res && res.success) {
-        saveBrowserCredential(cleanInput, password, res.user?.fullName);
+        saveBrowserCredential(cleanInput, rawPassword, res.user?.fullName);
         navigate(resolveDestination(res.user), { replace: true });
       } else {
         setError(res?.message || 'Invalid email or password. Please check your credentials.');
@@ -331,6 +361,8 @@ export const Login: React.FC = () => {
               <img
                 src="/aiicqb-full-logo.png"
                 alt="AIICQB – AI International Certification & Qualification Board"
+                loading="eager"
+                decoding="async"
                 className="h-14 sm:h-16 w-auto object-contain drop-shadow-xs"
               />
             </Link>
@@ -404,6 +436,7 @@ export const Login: React.FC = () => {
                   <Mail className="w-5 h-5 lg:w-5.5 lg:h-5.5 stroke-[1.8]" />
                 </div>
                 <input
+                  ref={emailInputRef}
                   id="login-email"
                   name="email"
                   type="email"
@@ -431,6 +464,7 @@ export const Login: React.FC = () => {
                   <Lock className="w-5 h-5 lg:w-5.5 lg:h-5.5 stroke-[1.8]" />
                 </div>
                 <input
+                  ref={passwordInputRef}
                   id="login-password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
@@ -476,12 +510,20 @@ export const Login: React.FC = () => {
               </button>
             </div>
 
-            {/* Login Primary Button - Instant click feel without button loading spinner */}
+            {/* Login Primary Button - Instant inline spinner feedback while authenticating */}
             <button
               type="submit"
-              className="w-full h-12 lg:h-14 bg-[#F47716] hover:bg-[#E35D00] active:bg-[#C95000] text-white font-bold text-base lg:text-lg rounded-xl lg:rounded-2xl shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-2 transition-all cursor-pointer mt-3 lg:mt-4"
+              disabled={loading}
+              className="w-full h-12 lg:h-14 bg-[#F47716] hover:bg-[#E35D00] active:bg-[#C95000] active:scale-[0.99] text-white font-bold text-base lg:text-lg rounded-xl lg:rounded-2xl shadow-md hover:shadow-orange-500/25 flex items-center justify-center space-x-2 transition-colors transition-transform cursor-pointer disabled:opacity-90 disabled:cursor-wait mt-3 lg:mt-4"
             >
-              <span>Login</span>
+              {loading ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin flex-shrink-0" />
+                  <span>Signing in...</span>
+                </>
+              ) : (
+                <span>Login</span>
+              )}
             </button>
           </form>
 
@@ -499,16 +541,21 @@ export const Login: React.FC = () => {
           <div>
             <button
               type="button"
+              disabled={googleLoading}
               onClick={handleGoogleSignIn}
-              className="w-full h-12 lg:h-14 flex items-center justify-center space-x-2.5 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 rounded-xl lg:rounded-2xl text-sm lg:text-base font-bold text-[#10264B] shadow-2xs transition-all cursor-pointer"
+              className="w-full h-12 lg:h-14 flex items-center justify-center space-x-2.5 bg-white border border-gray-300 hover:border-gray-400 hover:bg-gray-50 rounded-xl lg:rounded-2xl text-sm lg:text-base font-bold text-[#10264B] shadow-2xs transition-all cursor-pointer disabled:opacity-80 disabled:cursor-wait"
             >
-              <svg className="w-5 h-5 lg:w-5.5 lg:h-5.5 flex-shrink-0" viewBox="0 0 24 24">
-                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.04h3.88c2.27-2.09 3.665-5.17 3.665-9.14z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.04c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.13C3.26 21.36 7.33 24 12 24z" />
-                <path fill="#FBBC05" d="M5.28 14.28c-.25-.72-.38-1.49-.38-2.28s.14-1.56.38-2.28V6.59H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.41l4.03-3.13z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.59l4.03 3.13c.95-2.83 3.6-4.97 6.72-4.97z" />
-              </svg>
-              <span>Continue with Google</span>
+              {googleLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-[#F47716] flex-shrink-0" />
+              ) : (
+                <svg className="w-5 h-5 lg:w-5.5 lg:h-5.5 flex-shrink-0" viewBox="0 0 24 24">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.04h3.88c2.27-2.09 3.665-5.17 3.665-9.14z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.04c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.13C3.26 21.36 7.33 24 12 24z" />
+                  <path fill="#FBBC05" d="M5.28 14.28c-.25-.72-.38-1.49-.38-2.28s.14-1.56.38-2.28V6.59H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.41l4.03-3.13z" />
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.59l4.03 3.13c.95-2.83 3.6-4.97 6.72-4.97z" />
+                </svg>
+              )}
+              <span>{googleLoading ? 'Connecting...' : 'Continue with Google'}</span>
             </button>
           </div>
 

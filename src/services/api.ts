@@ -575,6 +575,40 @@ export const api = {
     events?: any[];
   }) => request('/exams/proctoring/log-event', { method: 'POST', body: JSON.stringify(body) }),
   getCandidateProctoringBaseline: () => request('/exams/proctoring/baseline'),
+  verifyLiveFace: (body: {
+    scheduleId: string;
+    certificationId?: string;
+    examLevel?: string;
+    cameraPermissionGranted: boolean;
+    faceDetected: boolean;
+    peopleDetected: number;
+    lightingOk: boolean;
+    blurOk: boolean;
+    centeredOk: boolean;
+    liveDescriptor: number[];
+    registeredDescriptor: number[];
+    aiModelUsed?: string;
+  }) => request('/exams/proctoring/verify-live-face', { method: 'POST', body: JSON.stringify(body) }),
+  getVerificationStatus: (scheduleId: string, token?: string | null) => {
+    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+    return request(`/exams/proctoring/verification-status/${encodeURIComponent(scheduleId)}${qs}`, {
+      cache: 'no-store',
+    });
+  },
+  fetchRegisteredPhotoBlobUrl: async (): Promise<string | null> => {
+    const tok = getAuthToken();
+    const sid = getSessionId();
+    const res = await fetch(`${API_BASE}/exams/proctoring/registered-photo?_t=${Date.now()}`, {
+      headers: {
+        ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        ...(sid ? { 'x-session-id': sid } : {}),
+        'x-device-id': getOrCreateDeviceId(),
+      },
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
   sendProctoringHeartbeat: (body: any) =>
     request('/exams/proctoring/heartbeat', { method: 'POST', body: JSON.stringify(body) }),
   reportDisplayAgentTelemetry: (body: any) =>

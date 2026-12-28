@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { CertificateModal } from '../../components/CertificateModal';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync } from '../../utils/portalDataCache';
 import {
   ShieldCheck,
   Search,
@@ -90,9 +90,9 @@ export const CandidateVerify: React.FC = () => {
   const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
   const [myCertificates, setMyCertificates] = useState<any[]>(() => {
     const verifyHit = getPortalCache<any[]>(cacheScope, 'verify_my_certs');
-    if (verifyHit) return verifyHit;
+    if (Array.isArray(verifyHit)) return verifyHit;
     const certsHit = getPortalCache<{ earned?: any[] }>(cacheScope, 'certificates');
-    return certsHit?.earned || [];
+    return Array.isArray(certsHit?.earned) ? certsHit.earned : [];
   });
   const [recentLookups, setRecentLookups] = useState<RecentVerification[]>(() => {
     try {
@@ -121,7 +121,9 @@ export const CandidateVerify: React.FC = () => {
 
     const fetchInitialData = async () => {
       try {
-        const certRes = await api.getMyCertificates().catch(() => ({ success: false, certificates: [] }));
+        const certRes = await trackBackgroundSync(
+          api.getMyCertificates().catch(() => ({ success: false, certificates: [] }))
+        );
         if (!isMounted) return;
 
         if (certRes && certRes.success && Array.isArray(certRes.certificates)) {

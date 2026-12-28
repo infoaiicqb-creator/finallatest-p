@@ -73,8 +73,7 @@ export const AdminCertifications: React.FC = () => {
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingCert, setEditingCert] = useState<Certification | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; code: string; name: string } | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Form States (matching Image 1)
   const [name, setName] = useState('');
@@ -367,19 +366,18 @@ export const AdminCertifications: React.FC = () => {
     }
   };
 
-  // Confirm & Execute Permanent Delete Certification
-  const handleConfirmDeleteCertification = async () => {
-    if (!deleteTarget || deleting) return;
-    const { id, code: certCode } = deleteTarget;
+  // Direct Permanent Delete Certification (No Confirmation Popup)
+  const handleDeleteCertificationDirect = async (target: { id: string; code: string }) => {
+    if (!target?.id || deletingId) return;
+    const { id, code: certCode } = target;
     try {
-      setDeleting(true);
+      setDeletingId(id);
       const res = await api.deleteCertification(id);
       if (!res || !res.success) {
         showFeedback(res?.message || 'Failed to delete certification', 'error');
         return;
       }
 
-      setDeleteTarget(null);
       setCertifications((prev) => prev.filter((c) => c.id !== id && c.code !== certCode));
       showFeedback(`Certification "${certCode}" permanently deleted.`);
       await loadCertifications();
@@ -387,7 +385,7 @@ export const AdminCertifications: React.FC = () => {
       showFeedback(err.message || 'Failed to delete certification', 'error');
       await loadCertifications();
     } finally {
-      setDeleting(false);
+      setDeletingId(null);
     }
   };
 
@@ -993,11 +991,16 @@ export const AdminCertifications: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setDeleteTarget({ id: cert.id, code: cert.code, name: cert.name })}
-                                className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                disabled={deletingId === cert.id}
+                                onClick={() => handleDeleteCertificationDirect({ id: cert.id, code: cert.code })}
+                                className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 hover:bg-rose-100 inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
                                 title="Delete Certification"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                {deletingId === cert.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
                               </button>
                             </div>
                           </td>
@@ -1481,45 +1484,6 @@ export const AdminCertifications: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Permanent Delete Confirmation Modal */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-start space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
-                <AlertCircle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-black text-[#0A1D37]">Delete Certification Program</h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Are you sure you want to permanently delete <strong>{deleteTarget.name}</strong> ({deleteTarget.code})?
-                  This action cannot be undone and removes it from the database.
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={handleConfirmDeleteCertification}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{deleting ? 'Deleting...' : 'Delete Permanently'}</span>
-              </button>
-            </div>
           </div>
         </div>
       )}

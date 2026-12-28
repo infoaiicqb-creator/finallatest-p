@@ -28,6 +28,7 @@ import { ExamPostFlowShell } from '../../components/ExamPostFlowShell';
 import { CertificateModal } from '../../components/CertificateModal';
 import { RazorpayModal } from '../../components/RazorpayModal';
 import { normalizeLevelKey } from '../../utils/examLevels';
+import { getPortalCache, setPortalCache, trackBackgroundSync, invalidatePortalCache } from '../../utils/portalDataCache';
 
 export interface FormattedExamResult {
   attemptId: string;
@@ -86,11 +87,14 @@ export const ExamResultPage: React.FC = () => {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, candidate } = useAuth();
+  const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
+  const resultCacheKey = attemptId ? `exam_result_${String(attemptId).trim()}` : '';
+  const cachedResult = resultCacheKey ? getPortalCache<FormattedExamResult>(cacheScope, resultCacheKey) : null;
 
   const navState = (location.state as { unlockedResult?: FormattedExamResult } | null) || {};
-  const [result, setResult] = useState<FormattedExamResult | null>(navState?.unlockedResult || null);
-  const [loading, setLoading] = useState<boolean>(!navState?.unlockedResult);
+  const [result, setResult] = useState<FormattedExamResult | null>(navState?.unlockedResult || cachedResult || null);
+  const [loading, setLoading] = useState<boolean>(!(navState?.unlockedResult || cachedResult));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedCert, setSelectedCert] = useState<any | null>(null);
   const [reEnrollModalData, setReEnrollModalData] = useState<any | null>(null);
@@ -106,11 +110,22 @@ export const ExamResultPage: React.FC = () => {
 
     (async () => {
       try {
-        const res = await api.getExamAttemptResult(targetAttemptId);
+        // Always perform fresh server-side result & feedback-gate validation
+        const res = await trackBackgroundSync(api.getExamAttemptResult(targetAttemptId));
         if (!active) return;
         if (res?.result) {
           setResult(res.result);
           setErrorMsg(null);
+          if (resultCacheKey) {
+            setPortalCache(cacheScope, resultCacheKey, res.result);
+          }
+          invalidatePortalCache(cacheScope, [
+            'dashboard',
+            'exams',
+            'my_certifications',
+            'certificates',
+            'verify_my_certs',
+          ]);
           if (res.result.certificate) {
             window.dispatchEvent(
               new CustomEvent('aicqb:exam-completed', {

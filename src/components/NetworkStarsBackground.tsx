@@ -53,7 +53,7 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
       { r: 167, g: 139, b: 250 }, // Purple/Violet
     ];
 
-    const starCount = Math.min(Math.floor((width * height) / 12000), 85);
+    const starCount = Math.min(Math.floor((width * height) / 28000), 36);
     const stars: StarNode[] = [];
     const packets: PulsePacket[] = [];
     const shootingStars: ShootingStar[] = [];
@@ -112,13 +112,23 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
     };
     window.addEventListener('resize', handleResize);
 
-    // Main animation loop
-    const render = () => {
+    // Main animation loop (throttled to ~30fps cleanly without expensive shadowBlur software filters)
+    let lastFrameAt = 0;
+    const connectionDist = 130;
+    const connectionDistSq = connectionDist * connectionDist;
+    const mouseDistSq = 160 * 160;
+
+    const render = (rafTime: number = 0) => {
+      animationFrameId = requestAnimationFrame(render);
+      if (document.hidden) return;
+      if (lastFrameAt && rafTime - lastFrameAt < 33) return;
+      lastFrameAt = rafTime;
+
       ctx.clearRect(0, 0, width, height);
 
       // Periodically trigger shooting star
       const now = Date.now();
-      if (now - lastShootingStarTime > 4500 && Math.random() < 0.03) {
+      if (now - lastShootingStarTime > 5500 && Math.random() < 0.03) {
         spawnShootingStar();
         lastShootingStarTime = now;
       }
@@ -143,25 +153,28 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
           s.pulseSpeed = -s.pulseSpeed;
         }
 
-        // Draw glowing star node
+        const clampedAlpha = Math.max(0.1, Math.min(1, s.alpha));
+        // Soft outer glow halo + crisp core (GPU-friendly replacement for shadowBlur)
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius * 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = `${s.color}, ${clampedAlpha * 0.22})`;
+        ctx.fill();
+
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
-        ctx.fillStyle = `${s.color}, ${Math.max(0.1, Math.min(1, s.alpha))})`;
-        ctx.shadowBlur = s.radius * 4;
-        ctx.shadowColor = `${s.color}, 0.8)`;
+        ctx.fillStyle = `${s.color}, ${clampedAlpha})`;
         ctx.fill();
-        ctx.shadowBlur = 0; // reset
       }
 
       // Draw Network Constellation Lines between nearby stars
-      const connectionDist = 130;
       for (let i = 0; i < stars.length; i++) {
         for (let j = i + 1; j < stars.length; j++) {
           const dx = stars[i].x - stars[j].x;
           const dy = stars[i].y - stars[j].y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
+          const distSq = dx * dx + dy * dy;
 
-          if (dist < connectionDist) {
+          if (distSq < connectionDistSq) {
+            const dist = Math.sqrt(distSq);
             const lineAlpha = (1 - dist / connectionDist) * 0.28;
             ctx.beginPath();
             ctx.moveTo(stars[i].x, stars[i].y);
@@ -171,12 +184,12 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
             ctx.stroke();
 
             // Occasionally spawn a glowing data packet along this connection
-            if (Math.random() < 0.0004 && packets.length < 8) {
+            if (Math.random() < 0.0005 && packets.length < 6) {
               packets.push({
                 fromIndex: i,
                 toIndex: j,
                 progress: 0,
-                speed: 0.015 + Math.random() * 0.015,
+                speed: 0.02 + Math.random() * 0.015,
                 color: Math.random() > 0.5 ? 'rgba(245, 158, 11, 0.95)' : 'rgba(56, 189, 248, 0.95)',
               });
             }
@@ -186,8 +199,9 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
         // Connect star to mouse if near
         const mdx = stars[i].x - mouseX;
         const mdy = stars[i].y - mouseY;
-        const mdist = Math.sqrt(mdx * mdx + mdy * mdy);
-        if (mdist < 160) {
+        const mdistSq = mdx * mdx + mdy * mdy;
+        if (mdistSq < mouseDistSq) {
+          const mdist = Math.sqrt(mdistSq);
           const mAlpha = (1 - mdist / 160) * 0.45;
           ctx.beginPath();
           ctx.moveTo(stars[i].x, stars[i].y);
@@ -217,10 +231,7 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
         ctx.beginPath();
         ctx.arc(px, py, 2.2, 0, Math.PI * 2);
         ctx.fillStyle = packet.color;
-        ctx.shadowBlur = 8;
-        ctx.shadowColor = packet.color;
         ctx.fill();
-        ctx.shadowBlur = 0;
       }
 
       // Update & Draw Shooting Stars
@@ -257,11 +268,9 @@ export const NetworkStarsBackground: React.FC<{ className?: string }> = ({ class
           ss.active = false;
         }
       }
-
-      animationFrameId = requestAnimationFrame(render);
     };
 
-    render();
+    animationFrameId = requestAnimationFrame(render);
 
     return () => {
       cancelAnimationFrame(animationFrameId);

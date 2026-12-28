@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import db from '../config/db.js';
 import { getFirestore, syncDocToFirestore } from '../config/firebase.js';
 import { generateCertificate } from '../services/certificateService.js';
@@ -1479,6 +1481,38 @@ export async function startExam(req, res) {
     const completedAttemptsForCert = allAttemptsForCert.filter(a => a.status === 'completed' || a.submitted === true);
     const inProgressAttemptsForCert = allAttemptsForCert.filter(a => a.status !== 'completed' && a.submitted !== true);
     const forceNewAttempt = req.query?.forceNewAttempt === 'true' || req.query?.forceNewAttempt === '1' || Boolean(req.body?.forceNewAttempt);
+
+    // If the latest completed attempt still has pending mandatory feedback and no active attempt is open,
+    // never start a new MCQ attempt or flash the exam dashboard — redirect straight to Exam Feedback.
+    if (
+      inProgressAttemptsForCert.length === 0 &&
+      !forceNewAttempt &&
+      completedAttemptsForCert.length > 0
+    ) {
+      const latestCompletedAttempt = completedAttemptsForCert[completedAttemptsForCert.length - 1];
+      if (isFeedbackPendingForAttempt(latestCompletedAttempt, null)) {
+        const latestAttemptId = latestCompletedAttempt.id || latestCompletedAttempt.attemptId;
+        return res.status(403).json({
+          success: false,
+          code: 'FEEDBACK_PENDING',
+          alreadySubmitted: true,
+          submitted: true,
+          attemptId: latestAttemptId,
+          feedbackRequired: true,
+          feedbackSubmitted: false,
+          examMeta: {
+            attemptId: latestAttemptId,
+            candidateName,
+            candidateId,
+            examName: cert?.name || schedule?.certificationName || 'AIICQB Certification Examination',
+            certificationName: cert?.name || schedule?.certificationName || '',
+            certificationLevel: targetLevel,
+            submitTime: latestCompletedAttempt.endTime || latestCompletedAttempt.submittedAt || null,
+          },
+          message: 'This examination has already been submitted. Please submit your feedback to view your result.',
+        });
+      }
+    }
 
     const scheduleFailedInCurrentCycle = !eeHasFreshRetakeCycle && isExamFailedStatus(schedule) && completedAttemptsForCert.length >= allowedAttempts;
     const eeFailedExhausted = isExamFailedStatus(accessState.examEnrollmentRecord) && completedAttemptsForCert.length >= allowedAttempts;
@@ -3418,7 +3452,17 @@ function resolveCandidatePhotoFromStores(uid, candidateId, email) {
   ) || db.findOne('identityVerifications', v =>
     (uid && v.candidateUid === uid) || (candidateId && v.candidateId === candidateId)
   );
-  return cand?.profilePhoto || cand?.photoURL || cand?.candidatePhoto || usr?.profilePhoto || usr?.photoURL || idv?.candidatePhoto || null;
+  return (
+    cand?.profilePhoto ||
+    cand?.photoUrl ||
+    cand?.photoURL ||
+    cand?.candidatePhoto ||
+    usr?.profilePhoto ||
+    usr?.photoUrl ||
+    usr?.photoURL ||
+    idv?.candidatePhoto ||
+    null
+  );
 }
 
 async function upsertProctoringSessionState(sessionKey, patch = {}) {
@@ -3473,12 +3517,45 @@ async function upsertProctoringSessionState(sessionKey, patch = {}) {
   return merged;
 }
 
+async function hydrateCandidateProctoringContext(uid, candidateId, email) {
+  const fsDb = getFirestore();
+  if (!fsDb || !uid) return;
+  try {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const ops = [
+      fsDb.collection('candidates').doc(String(uid)).get().then((snap) => {
+        if (snap.exists) db.hydrateDoc('candidates', snap.id, { id: snap.id, ...snap.data() });
+      }).catch(() => {}),
+      fsDb.collection('users').doc(String(uid)).get().then((snap) => {
+        if (snap.exists) db.hydrateDoc('users', snap.id, { id: snap.id, ...snap.data() });
+      }).catch(() => {}),
+      fsDb.collection('identity_verifications').where('candidateUid', '==', String(uid)).limit(20).get().then((snap) => {
+        snap.docs.forEach((d) => db.hydrateDoc('identity_verifications', d.id, { id: d.id, ...d.data() }));
+      }).catch(() => {}),
+    ];
+    if (!db.findOne('candidates', c => (uid && c.uid === uid) || (cleanEmail && c.email?.toLowerCase() === cleanEmail)) && cleanEmail) {
+      ops.push(
+        fsDb.collection('candidates').where('email', '==', cleanEmail).limit(1).get().then((snap) => {
+          snap.docs.forEach((d) => db.hydrateDoc('candidates', d.id, { id: d.id, ...d.data() }));
+        }).catch(() => {})
+      );
+    }
+    await Promise.race([
+      Promise.allSettled(ops),
+      new Promise((resolve) => setTimeout(resolve, 1800)),
+    ]);
+  } catch (_) {}
+}
+
 export async function getCandidateProctoringBaseline(req, res) {
   try {
-    await db.hydrateCollections(['candidates', 'users', 'identity_verifications', 'identityVerifications', 'systemSettings']);
     const uid = req.user?.uid;
     const candidateId = req.user?.candidateId || '';
     const email = req.user?.email || '';
+    await Promise.allSettled([
+      db.hydrateCollections(['systemSettings']),
+      hydrateCandidateProctoringContext(uid, candidateId, email),
+    ]);
     const registeredPhoto = resolveCandidatePhotoFromStores(uid, candidateId, email);
     const settings = db.findOne('systemSettings', s => s.id === 'proctoring_policy') || {};
     return res.json({
@@ -5019,6 +5096,471 @@ export async function getExamAttemptResult(req, res) {
   } catch (err) {
     console.error('[Get Exam Result Error]:', err?.message || err);
     return res.status(500).json({ success: false, message: 'Failed to load examination result.' });
+  }
+}
+
+function getVerificationTokenSecret() {
+  return process.env.JWT_SECRET || 'aicqb_production_jwt_secret_key_2026_international_auth';
+}
+
+function computeServerEuclideanDistance(vecA, vecB) {
+  if (!Array.isArray(vecA) || !Array.isArray(vecB) || vecA.length !== 128 || vecB.length !== 128) {
+    return null;
+  }
+  let sumSq = 0;
+  for (let i = 0; i < 128; i += 1) {
+    const a = Number(vecA[i]);
+    const b = Number(vecB[i]);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const diff = a - b;
+    sumSq += diff * diff;
+  }
+  return Math.sqrt(sumSq);
+}
+
+/**
+ * Authenticated same-origin proxy for the candidate's own registered profile photograph
+ * so browser face extraction works cleanly even if the source photo URL lacks CORS headers.
+ */
+export async function getCandidateRegisteredPhotoProxy(req, res) {
+  try {
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const email = req.user?.email || '';
+    let photo = resolveCandidatePhotoFromStores(uid, candidateId, email);
+    if (!photo) {
+      await hydrateCandidateProctoringContext(uid, candidateId, email);
+      photo = resolveCandidatePhotoFromStores(uid, candidateId, email);
+    }
+    if (!photo) {
+      return res.status(404).json({ success: false, code: 'REGISTERED_PHOTO_MISSING', message: 'Registered candidate photograph not found.' });
+    }
+
+    if (String(photo).startsWith('data:image/')) {
+      const m = String(photo).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!m) {
+        return res.status(400).json({ success: false, message: 'Stored photograph data is malformed.' });
+      }
+      const buf = Buffer.from(m[2], 'base64');
+      res.setHeader('Content-Type', m[1]);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      return res.send(buf);
+    }
+
+    if (/^https?:\/\//i.test(String(photo))) {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 8000);
+      try {
+        const upstream = await fetch(String(photo), { signal: controller.signal });
+        clearTimeout(t);
+        if (!upstream.ok) {
+          return res.status(502).json({ success: false, message: 'Unable to retrieve stored registered photograph.' });
+        }
+        const ct = upstream.headers.get('content-type') || 'image/jpeg';
+        if (!ct.startsWith('image/')) {
+          return res.status(400).json({ success: false, message: 'Stored registered photograph is not an image.' });
+        }
+        const ab = await upstream.arrayBuffer();
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        return res.send(Buffer.from(ab));
+      } catch (fetchErr) {
+        clearTimeout(t);
+        return res.status(502).json({ success: false, message: 'Timeout retrieving registered candidate photograph.' });
+      }
+    }
+
+    return res.status(404).json({ success: false, message: 'Unsupported registered photograph format.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to retrieve registered photograph.' });
+  }
+}
+
+/**
+ * Authoritative backend Live Face Verification handler.
+ * Validates session ownership, camera & quality checks, presence of registered photo,
+ * and computes biometric 128D similarity server-side (never trusting client match scores).
+ */
+export async function verifyLiveFaceWithBackend(req, res) {
+  try {
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const candidateName = req.user?.fullName || 'Candidate';
+    const candidateEmail = (req.user?.email || '').toLowerCase().trim();
+    if (!uid) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    const {
+      scheduleId,
+      certificationId,
+      examLevel,
+      cameraPermissionGranted = false,
+      faceDetected = false,
+      peopleDetected = 0,
+      lightingOk = false,
+      blurOk = false,
+      centeredOk = false,
+      liveDescriptor,
+      registeredDescriptor,
+      aiModelUsed = 'TinyFaceDetector + 128D FaceRecognition',
+    } = req.body || {};
+
+    if (!scheduleId) {
+      return res.status(400).json({ success: false, message: 'Examination schedule ID is required.' });
+    }
+
+    await Promise.allSettled([
+      hydrateCandidateProctoringContext(uid, candidateId, candidateEmail),
+      hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail),
+    ]);
+
+    let schedule = db.findOne(
+      'examSchedules',
+      s =>
+        (s.id === scheduleId || s.scheduleId === scheduleId || s.examId === scheduleId) &&
+        matchesCandidateEnrollment(s, uid, candidateId, candidateEmail)
+    );
+    let enrollment = db.findOne(
+      'examEnrollments',
+      e =>
+        (e.scheduleId === scheduleId || e.examId === scheduleId || e.id === scheduleId || (certificationId && e.certificationId === certificationId && (!examLevel || matchesRecordLevel(e, examLevel)))) &&
+        matchesCandidateEnrollment(e, uid, candidateId, candidateEmail) &&
+        isVerifiedPaidEnrollmentRecord(e)
+    );
+
+    if (!schedule && !enrollment) {
+      const fsDb = getFirestore();
+      if (fsDb) {
+        try {
+          const [schedSnap, enrSnap] = await Promise.all([
+            fsDb.collection('examSchedules').doc(String(scheduleId)).get().catch(() => null),
+            fsDb.collection('examEnrollments').doc(String(scheduleId)).get().catch(() => null),
+          ]);
+          if (schedSnap?.exists) {
+            const sDoc = { id: schedSnap.id, ...schedSnap.data() };
+            db.hydrateDoc('examSchedules', sDoc.id, sDoc);
+            if (matchesCandidateEnrollment(sDoc, uid, candidateId, candidateEmail)) schedule = sDoc;
+          }
+          if (enrSnap?.exists) {
+            const eDoc = { id: enrSnap.id, ...enrSnap.data() };
+            db.hydrateDoc('examEnrollments', eDoc.id, eDoc);
+            if (matchesCandidateEnrollment(eDoc, uid, candidateId, candidateEmail) && isVerifiedPaidEnrollmentRecord(eDoc)) {
+              enrollment = eDoc;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!schedule && !enrollment) {
+      return res.status(403).json({
+        success: false,
+        code: 'ENROLLMENT_NOT_VERIFIED',
+        message: 'Active verified exam enrollment not found for this candidate.',
+      });
+    }
+
+    const activeSchedId = schedule?.id || enrollment?.scheduleId || scheduleId;
+    const prevAttempts = db.find(
+      'identity_verifications',
+      v =>
+        (v.scheduleId === activeSchedId || v.scheduleId === scheduleId) &&
+        (v.candidateUid === uid || (candidateId && v.candidateId === candidateId))
+    );
+    const attemptCount = prevAttempts.length + 1;
+    const nowIso = new Date().toISOString();
+    const verificationId = `idv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const examSessionId = schedule?.attemptId || schedule?.id || activeSchedId;
+
+    const persistAuditRecord = async (status, scoreVal, distVal, reasonMsg = null) => {
+      const rec = {
+        id: verificationId,
+        verificationId,
+        attemptId: schedule?.attemptId || null,
+        scheduleId: activeSchedId,
+        examSessionId,
+        examinationId: schedule?.examId || enrollment?.examId || certificationId || activeSchedId,
+        candidateUid: uid,
+        candidateId,
+        candidateName,
+        candidateEmail,
+        verificationStatus: status,
+        matchScore: scoreVal,
+        faceDistance: distVal,
+        cameraPermissionStatus: cameraPermissionGranted ? 'Enabled' : 'Failed',
+        faceDetectionStatus: Number(peopleDetected) > 1 ? 'Multiple Faces' : faceDetected ? 'Detected' : 'Not Detected',
+        peopleDetected: Number(peopleDetected || 0),
+        aiModelUsed,
+        registeredPhotoCompared: Boolean(scoreVal !== null),
+        attemptCount,
+        failureReason: reasonMsg,
+        verifiedAt: nowIso,
+        createdAt: nowIso,
+      };
+      db.addDoc('identity_verifications', rec);
+      db.addDoc('identityVerifications', rec);
+      await Promise.allSettled([
+        syncDocToFirestore('identity_verifications', rec.id, rec),
+        syncDocToFirestore('identityVerifications', rec.id, rec),
+      ]);
+      return rec;
+    };
+
+    if (!cameraPermissionGranted) {
+      const rec = await persistAuditRecord('Verification Failed', null, null, 'Camera permission denied or unavailable.');
+      return res.status(400).json({
+        success: false,
+        code: 'CAMERA_DENIED',
+        message: 'Camera access must be enabled for live face verification.',
+        verification: rec,
+      });
+    }
+
+    if (!faceDetected || Number(peopleDetected) !== 1) {
+      const reason = Number(peopleDetected) > 1 ? 'Multiple faces detected in camera frame.' : 'No clear single face detected in frame.';
+      const rec = await persistAuditRecord('Verification Failed', null, null, reason);
+      return res.status(400).json({
+        success: false,
+        code: Number(peopleDetected) > 1 ? 'MULTIPLE_FACES' : 'FACE_NOT_DETECTED',
+        message: reason,
+        verification: rec,
+      });
+    }
+
+    if (!lightingOk || !blurOk || !centeredOk) {
+      const reason = !lightingOk
+        ? 'Insufficient lighting detected. Improve lighting and retry.'
+        : !blurOk
+          ? 'Camera image appears blurred. Hold steady and retry.'
+          : 'Face not centered properly inside frame.';
+      const rec = await persistAuditRecord('Verification Failed', null, null, reason);
+      return res.status(400).json({
+        success: false,
+        code: 'QUALITY_CHECK_FAILED',
+        message: reason,
+        verification: rec,
+      });
+    }
+
+    const registeredPhoto = resolveCandidatePhotoFromStores(uid, candidateId, candidateEmail);
+    if (!registeredPhoto) {
+      const rec = await persistAuditRecord('Verification Failed', null, null, 'Candidate registered profile photograph is missing.');
+      return res.status(400).json({
+        success: false,
+        code: 'REGISTERED_PHOTO_MISSING',
+        message: 'Registered candidate photograph is missing from your profile. Upload a clear profile photograph to complete identity verification.',
+        verification: rec,
+      });
+    }
+
+    const candRecord = db.findOne('candidates', c => c.uid === uid || c.id === uid || (candidateId && c.candidateId === candidateId));
+    const authoritativeRegisteredDesc =
+      Array.isArray(candRecord?.registeredFaceDescriptor) && candRecord.registeredFaceDescriptor.length === 128
+        ? candRecord.registeredFaceDescriptor
+        : registeredDescriptor;
+
+    const distance = computeServerEuclideanDistance(authoritativeRegisteredDesc, liveDescriptor);
+    if (distance === null) {
+      const rec = await persistAuditRecord('Verification Failed', null, null, 'Valid 128D biometric descriptors could not be extracted from both live and registered images.');
+      return res.status(400).json({
+        success: false,
+        code: 'BIOMETRIC_EXTRACTION_FAILED',
+        message: 'Unable to extract biometric face features from registered photograph and live frame. Ensure good lighting and retry.',
+        verification: rec,
+      });
+    }
+
+    const roundedDist = Number(distance.toFixed(4));
+    // Honest similarity mapped cleanly from Euclidean distance (<= 0.62 indicates match on 128D FaceNet/Dlib)
+    const matchScore = Number(Math.max(0, Math.min(100, (1 - Math.min(roundedDist, 1.0) / 1.0) * 100)).toFixed(1));
+    const passedMatch = roundedDist <= 0.62;
+
+    if (!passedMatch) {
+      const reason = `Face mismatch against registered candidate photograph (Match Score: ${matchScore}%).`;
+      const rec = await persistAuditRecord('Verification Failed', matchScore, roundedDist, reason);
+      return res.status(403).json({
+        success: false,
+        code: 'FACE_MISMATCH',
+        verified: false,
+        matchScore,
+        faceDistance: roundedDist,
+        message: reason,
+        verification: rec,
+      });
+    }
+
+    // Store candidate's baseline descriptor cleanly if not saved yet
+    if (candRecord && !candRecord.registeredFaceDescriptor && Array.isArray(authoritativeRegisteredDesc)) {
+      db.updateDoc('candidates', candRecord.id || uid, {
+        registeredFaceDescriptor: authoritativeRegisteredDesc.map((n) => Number(Number(n).toFixed(6))),
+      });
+    }
+
+    const rec = await persistAuditRecord('Identity Verified', matchScore, roundedDist, null);
+
+    if (schedule) {
+      db.updateDoc('examSchedules', schedule.id, {
+        identityVerified: true,
+        identityVerificationStatus: 'Identity Verified',
+        verificationId: rec.verificationId,
+        verificationMatchScore: matchScore,
+        verificationTimestamp: nowIso,
+      });
+      syncDocToFirestore('examSchedules', schedule.id, db.findOne('examSchedules', s => s.id === schedule.id)).catch(() => {});
+    }
+
+    await upsertProctoringSessionState(activeSchedId, {
+      attemptId: schedule?.attemptId || null,
+      scheduleId: activeSchedId,
+      examinationId: rec.examinationId,
+      certificationId: schedule?.certificationId || enrollment?.certificationId || null,
+      certificationName: schedule?.certificationName || enrollment?.examName || 'Certification Exam',
+      certificationCode: schedule?.certificationCode || enrollment?.certificationCode || 'AIICQB',
+      candidateUid: uid,
+      candidateId,
+      candidateName,
+      candidateEmail,
+      identityVerificationStatus: 'Identity Verified',
+      lastIdentityMatchScore: matchScore,
+      peopleDetectedCount: 1,
+      faceVisibilityStatus: 'visible',
+      liveStatus: 'verified_ready',
+    });
+
+    const verificationToken = jwt.sign(
+      {
+        uid,
+        candidateId,
+        scheduleId: activeSchedId,
+        verificationId: rec.verificationId,
+        matchScore,
+        verifiedAt: nowIso,
+      },
+      getVerificationTokenSecret(),
+      { expiresIn: '3h' }
+    );
+
+    logAudit(
+      req,
+      'LIVE_FACE_VERIFIED',
+      'Exam Proctoring',
+      `Live face verified for ${candidateName} (${candidateId}) — Score: ${matchScore}%`
+    );
+
+    return res.json({
+      success: true,
+      verified: true,
+      matchScore,
+      faceDistance: roundedDist,
+      verificationId: rec.verificationId,
+      verificationToken,
+      verification: rec,
+    });
+  } catch (err) {
+    console.error('[Verify Live Face Error]:', err?.message || err);
+    return res.status(500).json({ success: false, message: 'Verification service encountered an error. Please retry.' });
+  }
+}
+
+/**
+ * Validates whether the authenticated candidate has an active server-verified
+ * Live Face Verification for a given examination schedule (prevents URL/state bypass).
+ */
+export async function getLiveFaceVerificationStatus(req, res) {
+  try {
+    const uid = req.user?.uid;
+    const candidateId = req.user?.candidateId || '';
+    const candidateEmail = (req.user?.email || '').toLowerCase().trim();
+    const { scheduleId } = req.params;
+    const tokenParam = String(req.query?.token || req.headers['x-verification-token'] || '').trim();
+
+    if (!uid || !scheduleId) {
+      return res.status(400).json({ success: false, verified: false, message: 'Invalid verification check request.' });
+    }
+
+    const activeSchedHint = db.findOne(
+      'examSchedules',
+      s =>
+        (s.id === scheduleId || s.scheduleId === scheduleId || s.examId === scheduleId) &&
+        matchesCandidateEnrollment(s, uid, candidateId, candidateEmail)
+    );
+    const hintedSchedId = activeSchedHint?.id || scheduleId;
+
+    // Fast path: verify server-signed verification JWT first before any remote lookup
+    if (tokenParam) {
+      try {
+        const decoded = jwt.verify(tokenParam, getVerificationTokenSecret());
+        if (
+          decoded &&
+          decoded.uid === uid &&
+          (decoded.scheduleId === hintedSchedId || decoded.scheduleId === scheduleId)
+        ) {
+          return res.json({
+            success: true,
+            verified: true,
+            verificationId: decoded.verificationId,
+            matchScore: decoded.matchScore,
+            verifiedAt: decoded.verifiedAt,
+            scheduleId: decoded.scheduleId || hintedSchedId,
+          });
+        }
+      } catch (_) {}
+    }
+
+    await Promise.allSettled([
+      hydrateCandidateProctoringContext(uid, candidateId, candidateEmail),
+      hydrateCandidateStateFromFirestore(uid, candidateId, candidateEmail),
+    ]);
+
+    const schedule = db.findOne(
+      'examSchedules',
+      s =>
+        (s.id === scheduleId || s.scheduleId === scheduleId || s.examId === scheduleId) &&
+        matchesCandidateEnrollment(s, uid, candidateId, candidateEmail)
+    );
+    const activeSchedId = schedule?.id || scheduleId;
+
+    const recentVerified = db
+      .find(
+        'identity_verifications',
+        v =>
+          v &&
+          v.verificationStatus === 'Identity Verified' &&
+          (v.scheduleId === activeSchedId || v.scheduleId === scheduleId) &&
+          (v.candidateUid === uid || (candidateId && v.candidateId === candidateId))
+      )
+      .sort((a, b) => new Date(b.verifiedAt || b.createdAt || 0).getTime() - new Date(a.verifiedAt || a.createdAt || 0).getTime())[0];
+
+    if (!recentVerified) {
+      return res.status(403).json({
+        success: false,
+        verified: false,
+        message: 'Live face verification is required before proceeding to System Check.',
+      });
+    }
+
+    // Ensure verification happened within the last 3 hours
+    const ageMs = Date.now() - new Date(recentVerified.verifiedAt || recentVerified.createdAt || 0).getTime();
+    if (Number.isNaN(ageMs) || ageMs > 3 * 60 * 60 * 1000) {
+      return res.status(403).json({
+        success: false,
+        verified: false,
+        expired: true,
+        message: 'Your live face verification expired. Please complete a fresh check.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      verified: true,
+      verificationId: recentVerified.verificationId || recentVerified.id,
+      matchScore: recentVerified.matchScore,
+      verifiedAt: recentVerified.verifiedAt,
+      scheduleId: activeSchedId,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, verified: false, message: 'Unable to validate verification status.' });
   }
 }
 

@@ -2,7 +2,14 @@ import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { api, getAuthToken } from '../services/api';
-import { prefetchCandidatePortalChunks, setPortalCache, getPortalCache } from '../utils/portalDataCache';
+import {
+  prefetchCandidatePortalChunks,
+  setPortalCache,
+  getPortalCache,
+  fetchPortalSWR,
+  invalidatePortalCache,
+  subscribePortalSyncStatus,
+} from '../utils/portalDataCache';
 import {
   LayoutDashboard,
   User,
@@ -28,6 +35,13 @@ export const CandidateLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mobileHeaderVisible, setMobileHeaderVisible] = useState(true);
   const [mobileHeaderCompact, setMobileHeaderCompact] = useState(false);
+  const [isBgSyncing, setIsBgSyncing] = useState(false);
+
+  useEffect(() => {
+    return subscribePortalSyncStatus((syncing) => {
+      setIsBgSyncing(syncing);
+    });
+  }, []);
 
   const mainContentRef = useRef<HTMLElement | null>(null);
   const lastScrollYRef = useRef(0);
@@ -39,30 +53,91 @@ export const CandidateLayout: React.FC = () => {
     prefetchCandidatePortalChunks();
   }, []);
 
-  // Quietly pre-warm Candidate portal endpoints once authenticated so tab transitions show data immediately
+  // Quietly pre-warm ALL Candidate portal module caches once authenticated so every tab opens instantaneously
   useEffect(() => {
-    const scope = user?.uid || (user as any)?.id;
+    const scope = user?.uid || (user as any)?.id || candidate?.candidateId;
     if (!scope || !getAuthToken()) return;
     const warm = () => {
       Promise.allSettled([
-        getPortalCache(scope, 'candidate_certs') ? Promise.resolve() : api.getCertifications({ publicOnly: 'true' }).then((res) => {
-          if (res?.success && Array.isArray(res.certifications)) setPortalCache(scope, 'candidate_certs', res.certifications);
+        fetchPortalSWR('public', 'pricing_all', async () => {
+          const res = await api.getCertificationPricing({ publicOnly: 'true' }).catch(() => null);
+          return res?.success && Array.isArray(res.certifications)
+            ? { certifications: res.certifications, pricingItems: (res as any).items || [] }
+            : null;
         }),
-        getPortalCache(scope, 'candidate_exams') ? Promise.resolve() : api.getMySchedules().then((res) => {
-          if (res?.success) setPortalCache(scope, 'candidate_exams', { upcoming: res.upcoming || [], completed: res.completed || [], attempts: res.attempts || [] });
+        fetchPortalSWR(scope, 'exams', async () => {
+          const res = await api.getMySchedules().catch(() => null);
+          return res?.success
+            ? { upList: res.upcoming || [], compList: res.completed || [], attempts: res.attempts || [] }
+            : null;
         }),
-        api.getCandidateCertificationStatus().catch(() => null),
-        api.getMyCertificates().catch(() => null),
-        (candidate?.candidateId || scope) ? api.getCandidatePayments(candidate?.candidateId || scope).catch(() => null) : Promise.resolve(null),
+        fetchPortalSWR(scope, 'certificates', async () => {
+          const res = await api.getMyCertificates().catch(() => null);
+          if (!res?.success || !Array.isArray(res.certificates)) return null;
+          setPortalCache(scope, 'verify_my_certs', res.certificates);
+          const existing = getPortalCache<{ inProg?: any[] }>(scope, 'certificates');
+          return { earned: res.certificates, inProg: existing?.inProg || [] };
+        }),
+        (candidate?.candidateId || (user as any)?.candidateId)
+          ? fetchPortalSWR(scope, 'payments', async () => {
+              const cid = candidate?.candidateId || (user as any)?.candidateId;
+              const res = await api.getCandidatePayments(cid).catch(() => null);
+              return res?.success && Array.isArray(res.payments) ? res.payments : null;
+            })
+          : Promise.resolve(null),
+        fetchPortalSWR(scope, 'support_tickets', async () => {
+          const res = await api.getMyTickets().catch(() => null);
+          return res?.success && Array.isArray(res.tickets) ? res.tickets : null;
+        }),
       ]).catch(() => {});
     };
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      const id = (window as any).requestIdleCallback(warm, { timeout: 1000 });
-      return () => (window as any).cancelIdleCallback?.(id);
+
+    const onInvalidateAll = () => {
+      invalidatePortalCache(scope, [
+        'dashboard',
+        'exams',
+        'my_certifications',
+        'certificates',
+        'verify_my_certs',
+        'payments',
+        'support_tickets',
+      ]);
+    };
+    window.addEventListener('aicqb:exam-enrolled', onInvalidateAll);
+    window.addEventListener('aicqb:exam-completed', onInvalidateAll);
+    window.addEventListener('aicqb:certificate-earned', onInvalidateAll);
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('aicqb_portal_cache_sync');
+        bc.onmessage = (evt) => {
+          if (evt?.data?.scope === scope) {
+            invalidatePortalCache(scope, evt.data.keys || undefined, false);
+          }
+        };
+      } catch {}
     }
-    const t = setTimeout(warm, 120);
-    return () => clearTimeout(t);
-  }, [user?.uid]);
+
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const id = (window as any).requestIdleCallback(warm, { timeout: 900 });
+      return () => {
+        (window as any).cancelIdleCallback?.(id);
+        window.removeEventListener('aicqb:exam-enrolled', onInvalidateAll);
+        window.removeEventListener('aicqb:exam-completed', onInvalidateAll);
+        window.removeEventListener('aicqb:certificate-earned', onInvalidateAll);
+        try { bc?.close(); } catch {}
+      };
+    }
+    const t = setTimeout(warm, 100);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('aicqb:exam-enrolled', onInvalidateAll);
+      window.removeEventListener('aicqb:exam-completed', onInvalidateAll);
+      window.removeEventListener('aicqb:certificate-earned', onInvalidateAll);
+      try { bc?.close(); } catch {}
+    };
+  }, [user?.uid, candidate?.candidateId]);
 
   useEffect(() => {
     sidebarOpenRef.current = sidebarOpen;
@@ -349,6 +424,15 @@ export const CandidateLayout: React.FC = () => {
             <span className="hidden sm:inline-block text-xs text-slate-500">
               Candidate ID: <span className="font-mono font-bold text-[#F47716]">{candidateId}</span>
             </span>
+            {isBgSyncing && (
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full"
+                aria-live="polite"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#F47716] animate-pulse" />
+                <span>Syncing</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-4">

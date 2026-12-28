@@ -138,7 +138,6 @@ export const AdminLMS: React.FC = () => {
   };
 
   const handleDelete = async (course: LMSCourse) => {
-    if (!window.confirm(`Delete learning material "${course.title}"?`)) return;
     try {
       const res = await api.deleteAdminLMS(course.id);
       if (res && res.success) {

@@ -92,7 +92,9 @@ export async function getCertifications(req, res) {
       req.query.adminView === 'true' ||
       Boolean(req.user && ['super admin', 'admin'].includes(String(req.user.role || '').toLowerCase()));
     const { domain, level, search, status, sortBy, sortOrder } = req.query;
-    const isPublicCandidate = !isAdminView && req.query.publicOnly === 'true';
+    const isPublicCandidate = !isAdminView
+      ? req.query.publicOnly !== 'false'
+      : req.query.publicOnly === 'true';
 
     const snapshot = await getPricingSnapshot({
       domain,
@@ -124,8 +126,15 @@ export async function getCertifications(req, res) {
 export async function getCertificationById(req, res) {
   try {
     const { id } = req.params;
+    const isAdminView =
+      req.query.adminView === 'true' ||
+      Boolean(req.user && ['super admin', 'admin'].includes(String(req.user.role || '').toLowerCase()));
     const [snapshot] = await Promise.all([
-      getPricingSnapshot({ certificationId: id, fresh: true }),
+      getPricingSnapshot({
+        certificationId: id,
+        publicOnly: !isAdminView && req.query.includeInactive !== 'true',
+        fresh: true,
+      }),
       db.hydrateCollections(['syllabi', 'questions']),
     ]);
     const cert = snapshot.certifications[0];

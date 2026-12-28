@@ -3,7 +3,7 @@ import { api } from '../../services/api';
 import { SupportTicket } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync, invalidatePortalCache } from '../../utils/portalDataCache';
 import {
   Headphones,
   MessageSquare,
@@ -26,8 +26,8 @@ export const CandidateSupport: React.FC = () => {
   const { user, candidate } = useAuth();
   const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
   const cachedTickets = getPortalCache<SupportTicket[]>(cacheScope, 'support_tickets');
-  const [tickets, setTickets] = useState<SupportTicket[]>(() => cachedTickets || []);
-  const [loading, setLoading] = useState(() => !cachedTickets);
+  const [tickets, setTickets] = useState<SupportTicket[]>(() => (Array.isArray(cachedTickets) ? cachedTickets : []));
+  const [loading, setLoading] = useState(() => !Array.isArray(cachedTickets));
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState('Exam Support');
@@ -47,12 +47,13 @@ export const CandidateSupport: React.FC = () => {
 
   const loadTickets = async () => {
     try {
-      const res = await api.getMyTickets();
-      if (res.success && res.tickets) {
+      const res = await trackBackgroundSync(api.getMyTickets());
+      if (res?.success && Array.isArray(res.tickets)) {
         setTickets(res.tickets);
         setPortalCache(cacheScope, 'support_tickets', res.tickets);
       }
     } catch (err) {
+      // Preserve previously cached tickets when offline
       console.error('Failed to load tickets:', err);
     } finally {
       setLoading(false);
@@ -73,6 +74,14 @@ export const CandidateSupport: React.FC = () => {
         setShowCreateModal(false);
         setSubject('');
         setMessage('');
+        if (res.ticket) {
+          setTickets((prev) => {
+            const next = [res.ticket, ...prev.filter((t) => t.id !== res.ticket.id)];
+            setPortalCache(cacheScope, 'support_tickets', next);
+            return next;
+          });
+        }
+        invalidatePortalCache(cacheScope, ['support_tickets']);
         await loadTickets();
       } else {
         alert(res?.message || 'Failed to raise ticket.');

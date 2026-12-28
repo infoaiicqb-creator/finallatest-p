@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { api } from '../../services/api';
+import { api, getAuthToken } from '../../services/api';
+import { getPortalCache, setPortalCache, trackBackgroundSync, invalidatePortalCache } from '../../utils/portalDataCache';
 import {
   User,
   Mail,
@@ -31,17 +32,33 @@ export const CandidateProfile: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState('');
   const [copiedId, setCopiedId] = useState(false);
 
-  // Form fields initialized dynamically from active candidate/user profile
-  const [fullName, setFullName] = useState(user?.fullName || candidate?.fullName || '');
-  const [phoneNumber, setPhoneNumber] = useState(user?.phoneNumber || candidate?.phoneNumber || '');
-  const [dateOfBirth, setDateOfBirth] = useState(candidate?.dateOfBirth || '');
-  const [gender, setGender] = useState(candidate?.gender || '');
-  const [country, setCountry] = useState(candidate?.country || '');
+  const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
+  const cachedProfile = getPortalCache<any>(cacheScope, 'profile');
+
+  // Form fields initialized dynamically from cache / active candidate/user profile
+  const [fullName, setFullName] = useState(user?.fullName || candidate?.fullName || cachedProfile?.fullName || '');
+  const [phoneNumber, setPhoneNumber] = useState(user?.phoneNumber || candidate?.phoneNumber || cachedProfile?.phoneNumber || '');
+  const [dateOfBirth, setDateOfBirth] = useState(candidate?.dateOfBirth || cachedProfile?.dateOfBirth || '');
+  const [gender, setGender] = useState(candidate?.gender || cachedProfile?.gender || '');
+  const [country, setCountry] = useState(candidate?.country || cachedProfile?.country || '');
   const [panNumber, setPanNumber] = useState(candidate?.panNumber || '');
-  const [address, setAddress] = useState(candidate?.address || '');
-  const [aboutMe, setAboutMe] = useState(candidate?.aboutMe || '');
-  const [organization, setOrganization] = useState(candidate?.organization || (user as any)?.organization || '');
+  const [address, setAddress] = useState(candidate?.address || cachedProfile?.address || '');
+  const [aboutMe, setAboutMe] = useState(candidate?.aboutMe || cachedProfile?.aboutMe || '');
+  const [organization, setOrganization] = useState(candidate?.organization || (user as any)?.organization || cachedProfile?.organization || '');
   const [formError, setFormError] = useState('');
+
+  // Silent background revalidation on mount so profile updates from other devices/tabs appear automatically
+  useEffect(() => {
+    if (!getAuthToken()) return;
+    trackBackgroundSync(api.getMe())
+      .then((res) => {
+        if (res?.success && res.candidate) {
+          updateCandidateState(res.candidate);
+          setPortalCache(cacheScope, 'profile', res.candidate);
+        }
+      })
+      .catch(() => {});
+  }, [cacheScope]);
 
   const candidateId = candidate?.candidateId || user?.candidateId || '';
   const email = candidate?.email || user?.email || '';
@@ -124,6 +141,9 @@ export const CandidateProfile: React.FC = () => {
       if (res.success) {
         setPanNumber(cleanPan);
         updateCandidateState(res.candidate);
+        setPortalCache(cacheScope, 'profile', res.candidate);
+        invalidatePortalCache(cacheScope, ['profile', 'dashboard']);
+        window.dispatchEvent(new CustomEvent('aicqb:profile-updated', { detail: res.candidate }));
         setSuccessMsg('Profile updated successfully!');
         setShowEditModal(false);
         setTimeout(() => setSuccessMsg(''), 4000);

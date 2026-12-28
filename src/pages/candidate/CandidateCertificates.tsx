@@ -11,7 +11,7 @@ import {
   fetchCandidateEnrollmentsFromClientFirestore,
 } from '../../utils/firestoreEnrollmentSync';
 import { normalizeLevelKey, canonicalLevelName, getLevelExamCode } from '../../utils/examLevels';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync } from '../../utils/portalDataCache';
 
 export const CandidateCertificates: React.FC = () => {
   const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
@@ -19,7 +19,12 @@ export const CandidateCertificates: React.FC = () => {
   const cacheScope = user?.uid || user?.id || candidate?.candidateId || 'anon';
   const cachedCerts = getPortalCache<{ earned: Certificate[]; inProg: any[] }>(cacheScope, 'certificates');
   const initialCertSeed = React.useMemo(() => {
-    if (cachedCerts) return cachedCerts;
+    if (cachedCerts && Array.isArray(cachedCerts.earned)) {
+      return {
+        earned: cachedCerts.earned,
+        inProg: Array.isArray(cachedCerts.inProg) ? cachedCerts.inProg : [],
+      };
+    }
     const earned: Certificate[] = [];
     const inProg: any[] = [];
     for (const ee of Array.isArray(authExamEnrollments) ? authExamEnrollments : []) {
@@ -106,10 +111,12 @@ export const CandidateCertificates: React.FC = () => {
     const seq = ++fetchSeqRef.current;
     try {
       const resolvedCid = candidate?.candidateId || user?.candidateId;
-      const [resCert, resSched] = await Promise.all([
-        api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
-        api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [], examEnrollments: [] })),
-      ]);
+      const [resCert, resSched] = await trackBackgroundSync(
+        Promise.all([
+          api.getMyCertificates().catch(() => ({ success: false, certificates: [] })),
+          api.getMySchedules().catch(() => ({ success: false, upcoming: [], completed: [], examEnrollments: [] })),
+        ])
+      );
 
       let fsCerts: any[] = [];
       let fsEe: any[] = [];

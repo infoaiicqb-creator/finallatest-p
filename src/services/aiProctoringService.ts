@@ -182,6 +182,214 @@ export async function detectLiveFacePreview(
   }
 }
 
+export interface FrameQualityAssessment {
+  ready: boolean;
+  faceCount: number;
+  lightingOk: boolean;
+  blurOk: boolean;
+  centeredOk: boolean;
+  distanceStatus: 'ok' | 'too_far' | 'too_close' | 'off_center' | 'missing';
+  qualityOk: boolean;
+  meanLuminance: number;
+  sharpnessScore: number;
+  normalizedBox: { x: number; y: number; width: number; height: number } | null;
+  guidanceMessage: string;
+}
+
+let qualityCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * Evaluates real lighting brightness, Laplacian edge sharpness (blur check),
+ * face count, distance scale, and center alignment from a live video frame.
+ */
+export async function assessLiveFrameQuality(
+  video: HTMLVideoElement | HTMLCanvasElement
+): Promise<FrameQualityAssessment> {
+  const ready = await ensureFastDetector();
+  const vidW = (video as HTMLVideoElement).videoWidth || (video as HTMLCanvasElement).width || 0;
+  const vidH = (video as HTMLVideoElement).videoHeight || (video as HTMLCanvasElement).height || 0;
+  if (!vidW || !vidH) {
+    return {
+      ready,
+      faceCount: 0,
+      lightingOk: true,
+      blurOk: true,
+      centeredOk: false,
+      distanceStatus: 'missing',
+      qualityOk: false,
+      meanLuminance: 0,
+      sharpnessScore: 0,
+      normalizedBox: null,
+      guidanceMessage: 'Initializing camera…',
+    };
+  }
+
+  // Downsample to 160x120 for fast luminance & Laplacian blur metrics
+  if (!qualityCanvas && typeof document !== 'undefined') {
+    qualityCanvas = document.createElement('canvas');
+  }
+  let meanLuminance = 120;
+  let contrastStd = 35;
+  let sharpnessScore = 30;
+
+  if (qualityCanvas) {
+    const sw = 160;
+    const sh = 120;
+    qualityCanvas.width = sw;
+    qualityCanvas.height = sh;
+    const qCtx = qualityCanvas.getContext('2d', { willReadFrequently: true });
+    if (qCtx) {
+      qCtx.drawImage(video as any, 0, 0, sw, sh);
+      const imgData = qCtx.getImageData(0, 0, sw, sh).data;
+      const luma = new Float32Array(sw * sh);
+      let sum = 0;
+      for (let i = 0, p = 0; i < imgData.length; i += 4, p += 1) {
+        const y = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+        luma[p] = y;
+        sum += y;
+      }
+      meanLuminance = sum / luma.length;
+
+      let varSum = 0;
+      for (let p = 0; p < luma.length; p += 1) {
+        const d = luma[p] - meanLuminance;
+        varSum += d * d;
+      }
+      contrastStd = Math.sqrt(varSum / luma.length);
+
+      // Laplacian operator energy over center ROI (sharpness / blur detector)
+      let lapSum = 0;
+      let lapCount = 0;
+      for (let row = 18; row < sh - 18; row += 2) {
+        for (let col = 24; col < sw - 24; col += 2) {
+          const idx = row * sw + col;
+          const lap = Math.abs(
+            4 * luma[idx] - luma[idx - 1] - luma[idx + 1] - luma[idx - sw] - luma[idx + sw]
+          );
+          lapSum += lap;
+          lapCount += 1;
+        }
+      }
+      sharpnessScore = lapCount > 0 ? lapSum / lapCount : 25;
+    }
+  }
+
+  const lightingOk = meanLuminance >= 42 && meanLuminance <= 240 && contrastStd >= 14;
+  const blurOk = sharpnessScore >= 7.5;
+
+  if (!ready) {
+    return {
+      ready: false,
+      faceCount: 0,
+      lightingOk,
+      blurOk,
+      centeredOk: false,
+      distanceStatus: 'missing',
+      qualityOk: false,
+      meanLuminance: Math.round(meanLuminance),
+      sharpnessScore: Number(sharpnessScore.toFixed(1)),
+      normalizedBox: null,
+      guidanceMessage: 'Camera connected.',
+    };
+  }
+
+  try {
+    const faceapi = await getFaceApi();
+    const detections = await faceapi.detectAllFaces(
+      video as any,
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.35 })
+    );
+    const faceCount = detections.length;
+
+    if (faceCount === 0) {
+      return {
+        ready: true,
+        faceCount: 0,
+        lightingOk,
+        blurOk,
+        centeredOk: false,
+        distanceStatus: 'missing',
+        qualityOk: false,
+        meanLuminance: Math.round(meanLuminance),
+        sharpnessScore: Number(sharpnessScore.toFixed(1)),
+        normalizedBox: null,
+        guidanceMessage: !lightingOk ? 'Improve lighting.' : 'No face detected.',
+      };
+    }
+
+    if (faceCount > 1) {
+      return {
+        ready: true,
+        faceCount,
+        lightingOk,
+        blurOk,
+        centeredOk: false,
+        distanceStatus: 'off_center',
+        qualityOk: false,
+        meanLuminance: Math.round(meanLuminance),
+        sharpnessScore: Number(sharpnessScore.toFixed(1)),
+        normalizedBox: null,
+        guidanceMessage: 'Multiple faces detected.',
+      };
+    }
+
+    const b = detections[0].box;
+    const normBox = {
+      x: b.x / vidW,
+      y: b.y / vidH,
+      width: b.width / vidW,
+      height: b.height / vidH,
+    };
+    const cx = normBox.x + normBox.width / 2;
+    const cy = normBox.y + normBox.height / 2;
+
+    let distanceStatus: FrameQualityAssessment['distanceStatus'] = 'ok';
+    if (normBox.width < 0.14 || normBox.height < 0.18) {
+      distanceStatus = 'too_far';
+    } else if (normBox.width > 0.66 || normBox.height > 0.84) {
+      distanceStatus = 'too_close';
+    } else if (cx < 0.24 || cx > 0.76 || cy < 0.16 || cy > 0.84) {
+      distanceStatus = 'off_center';
+    }
+
+    const centeredOk = distanceStatus === 'ok';
+    const qualityOk = lightingOk && blurOk && centeredOk;
+
+    let guidanceMessage = 'Face detected.';
+    if (!lightingOk) guidanceMessage = 'Improve lighting.';
+    else if (distanceStatus !== 'ok') guidanceMessage = 'Position your face correctly.';
+    else if (!blurOk) guidanceMessage = 'Hold steady — image looks blurry.';
+
+    return {
+      ready: true,
+      faceCount: 1,
+      lightingOk,
+      blurOk,
+      centeredOk,
+      distanceStatus,
+      qualityOk,
+      meanLuminance: Math.round(meanLuminance),
+      sharpnessScore: Number(sharpnessScore.toFixed(1)),
+      normalizedBox: normBox,
+      guidanceMessage,
+    };
+  } catch {
+    return {
+      ready: true,
+      faceCount: 0,
+      lightingOk,
+      blurOk,
+      centeredOk: false,
+      distanceStatus: 'missing',
+      qualityOk: false,
+      meanLuminance: Math.round(meanLuminance),
+      sharpnessScore: Number(sharpnessScore.toFixed(1)),
+      normalizedBox: null,
+      guidanceMessage: 'No face detected.',
+    };
+  }
+}
+
 export function getProctoringModelState(): ProctoringModelState {
   return {
     faceModelReady: faceModelsLoaded,

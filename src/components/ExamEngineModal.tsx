@@ -19,6 +19,13 @@ import {
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
 import { syncCertificateToClientFirestore } from '../utils/firestoreEnrollmentSync';
 import {
+  clearExamVerificationForSchedule,
+  getActiveExamVerification,
+  getExamMediaStreams,
+  setExamMediaStreams,
+  stopAllExamMediaStreams,
+} from '../utils/examMediaSession';
+import {
   Clock,
   CheckCircle,
   CheckCircle2,
@@ -67,17 +74,26 @@ interface ExamEngineModalProps {
   examLevel?: string;
   level?: string;
   certificationId?: string;
+  preVerified?: {
+    verificationId: string;
+    verificationToken: string;
+    matchScore: number;
+    displaySnapshot?: DisplayEnvironmentSnapshot | null;
+  };
   onClose: () => void;
   onExamCompleted: () => void;
 }
 
-export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, examLevel, level, certificationId, onClose, onExamCompleted }) => {
+export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, examLevel, level, certificationId, preVerified, onClose, onExamCompleted }) => {
   const navigate = useNavigate();
   const { user, candidate } = useAuth();
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submissionState, setSubmissionState] = useState<
+    'idle' | 'submitting' | 'submitted' | 'awaiting_feedback' | 'error'
+  >('idle');
   const [sessionData, setSessionData] = useState<any>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, any>>({});
@@ -156,6 +172,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
   const isTimeExpiredLockedRef = useRef(false);
   const submitInFlightRef = useRef(false);
   const hasSubmittedRef = useRef(false);
+  const navigatedPostSubmitRef = useRef(false);
   const serverExpiresAtRef = useRef<number | null>(null);
   const clockOffsetMsRef = useRef<number>(0);
   const answersRef = useRef<Record<string, any>>({});
@@ -845,12 +862,18 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     isAutoMode: boolean,
     examMeta?: any
   ) => {
+    if (navigatedPostSubmitRef.current) return;
+    navigatedPostSubmitRef.current = true;
     hasSubmittedRef.current = true;
+    setSubmissionState(feedbackRequired ? 'awaiting_feedback' : 'submitted');
+    setIsExamStarted(false);
+    setShowSubmitConfirm(false);
+    setShowFinalConfirmPopup(false);
+    setShowIdentityVerification(false);
     try { localStorage.removeItem(pendingExamStorageKey); } catch (_) {}
     if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
     stopProctoringMedia();
     onExamCompleted();
-    onClose();
     const safeAttemptId = encodeURIComponent(String(targetAttemptId));
     if (feedbackRequired) {
       navigate(`/portal/exams/${safeAttemptId}/feedback?submitted=1${isAutoMode ? '&auto=1' : ''}`, {
@@ -873,6 +896,13 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       const rawPending = localStorage.getItem(pendingExamStorageKey);
       if (rawPending) pendingLocal = JSON.parse(rawPending);
     } catch (_) {}
+
+    if (pendingLocal?.status === 'submitting' || pendingLocal?.status === 'pending_submit') {
+      setSubmissionState('submitting');
+      setIsExamStarted(false);
+      setShowSubmitConfirm(false);
+      setShowFinalConfirmPopup(false);
+    }
 
     try {
       setLoading(true);
@@ -904,13 +934,16 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         // Case A: Server already auto-submitted or attempt was already submitted — never reopen exam; redirect to Feedback or Result
         if (res.autoSubmitted || res.alreadySubmitted || res.submitted) {
           const targetAttemptId = res.attemptId || res.examMeta?.attemptId;
+          const needsFeedback = res.feedbackRequired !== false && !res.feedbackSubmitted;
+          setIsExamStarted(false);
+          setSubmissionState(needsFeedback ? 'awaiting_feedback' : 'submitted');
           if (res.results) {
             applyPostSubmissionSideEffects(res, res.results, scheduleId);
           }
           if (targetAttemptId) {
             redirectPostSubmission(
               targetAttemptId,
-              res.feedbackRequired !== false && !res.feedbackSubmitted,
+              needsFeedback,
               Boolean(res.autoSubmitted),
               res.examMeta
             );
@@ -922,6 +955,23 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
           isTimeExpiredLockedRef.current = true;
           setResult(res.results);
           onExamCompleted();
+          return;
+        }
+
+        // Case A.2: Browser refreshed while manual final submission was in-flight — resume submission directly without reopening MCQ
+        const isPendingManualSubmit =
+          pendingLocal?.status === 'submitting' &&
+          (!pendingLocal?.attemptId || pendingLocal.attemptId === res.attemptId);
+        if (isPendingManualSubmit) {
+          const recoveredAnswers = pendingLocal.answers || mergedSavedAnswers;
+          answersRef.current = recoveredAnswers;
+          handleSubmitExam(
+            true,
+            pendingLocal.submissionType === 'auto_timer_expired' ? 'auto_timer_expired' : 'manual',
+            recoveredAnswers,
+            pendingLocal.lockedAt,
+            res
+          );
           return;
         }
 
@@ -951,15 +1001,27 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       if (reqId !== sessionRequestIdRef.current) return;
       console.error('Failed to load exam session:', err);
       const errData = err?.data || err;
-      if (errData?.alreadySubmitted && errData?.attemptId && errData?.feedbackRequired) {
-        redirectPostSubmission(errData.attemptId, true, false);
+      if (errData?.alreadySubmitted && errData?.attemptId) {
+        const needsFeedback = errData.feedbackRequired !== false && !errData.feedbackSubmitted;
+        redirectPostSubmission(errData.attemptId, needsFeedback, false, errData.examMeta);
         return;
       }
-      // If we have a locked pending submission from a time expiry offline state, retry instead of showing Access Restricted
+      // If we have a locked pending submission from an in-flight submit or time expiry offline state, retry instead of showing Access Restricted
+      if (pendingLocal?.status === 'submitting' && pendingLocal?.attemptId) {
+        handleSubmitExam(
+          true,
+          pendingLocal.submissionType === 'auto_timer_expired' ? 'auto_timer_expired' : 'manual',
+          pendingLocal.answers || {},
+          pendingLocal.lockedAt,
+          pendingLocal
+        );
+        return;
+      }
       if (pendingLocal?.status === 'pending_submit' && pendingLocal?.attemptId) {
         triggerTimeExpiredAutoSubmit(pendingLocal.answers || {}, pendingLocal.lockedAt, pendingLocal);
         return;
       }
+      setSubmissionState('idle');
       setAccessError(err?.message || 'Access Restricted: Verified payment and enrollment are required to start this examination.');
     } finally {
       if (reqId === sessionRequestIdRef.current) {
@@ -981,16 +1043,68 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     }
   };
 
-  // Handle clicking "Start Exam Now" -> Opens Identity Verification First!
-  const handleStartExam = () => {
+  const preVerifiedLaunchHandledRef = useRef(false);
+
+  // Handle clicking "Start Exam Now" -> Uses server-verified workflow token if present, else opens Identity Verification
+  const handleStartExam = async () => {
     if (isTimeExpiredLocked || hasSubmittedRef.current) return;
     if (sessionData?.expiresAt && Date.now() + clockOffsetMsRef.current >= new Date(sessionData.expiresAt).getTime()) {
       triggerTimeExpiredAutoSubmit(answersRef.current);
       return;
     }
+
+    if (preVerified?.verificationToken) {
+      try {
+        const verifCheck = await api.getVerificationStatus(scheduleId, preVerified.verificationToken);
+        if (verifCheck?.verified) {
+          let { webcam, screen } = getExamMediaStreams();
+          if (!webcam && navigator?.mediaDevices?.getUserMedia) {
+            webcam = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+              audio: false,
+            }).catch(() => null);
+            if (webcam) setExamMediaStreams(webcam, screen);
+          }
+          const hasLiveScreen = Boolean(screen?.getVideoTracks()?.some((t) => t.readyState === 'live'));
+          if (webcam && hasLiveScreen) {
+            const cachedVerif = getActiveExamVerification(scheduleId);
+            handleVerificationSuccess({
+              candidatePhoto: cachedVerif?.candidatePhoto || '',
+              idCardPhoto: cachedVerif?.candidatePhoto || '',
+              matchScore: Number(verifCheck.matchScore ?? preVerified.matchScore ?? 0),
+              registeredPhotoCompared: true,
+              aiModelUsed: 'TinyFaceDetector + 128D FaceRecognition',
+              baselineDescriptor: cachedVerif?.baselineDescriptor || null,
+              displaySnapshot: preVerified.displaySnapshot || null,
+              stream: webcam,
+              screenStream: screen || undefined,
+            });
+            return;
+          }
+        }
+      } catch {}
+    }
+
     preloadProctoringAssets();
     setShowIdentityVerification(true);
   };
+
+  useEffect(() => {
+    if (
+      !preVerifiedLaunchHandledRef.current &&
+      preVerified?.verificationToken &&
+      sessionData &&
+      !loading &&
+      !isExamStarted &&
+      !result &&
+      !isTimeExpiredLocked
+    ) {
+      preVerifiedLaunchHandledRef.current = true;
+      setIsAgreed(true);
+      void handleStartExam();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preVerified?.verificationToken, sessionData, loading, isExamStarted, result, isTimeExpiredLocked]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => preloadProctoringAssets(), 250);
@@ -1077,21 +1191,23 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       }
     });
 
-    // Send verification data to backend
-    api.saveIdentityVerification({
-      attemptId: sessionData?.attemptId,
-      scheduleId,
-      examinationId: sessionData?.examId || certificationId || certCode,
-      candidatePhoto: data.candidatePhoto,
-      idCardPhoto: data.idCardPhoto,
-      registeredPhotoCompared: Boolean(data.registeredPhotoCompared),
-      matchScore: data.matchScore,
-      faceDistance: data.faceDistance ?? null,
-      aiModelUsed: data.aiModelUsed || 'TinyFaceDetector + 128D FaceRecognition',
-      peopleDetected: 1,
-      isReverification: false,
-      verificationStatus: 'Identity Verified',
-    }).catch(() => {});
+    // Send verification data to backend only when coming from legacy modal (dedicated LiveFaceVerificationPage persists directly)
+    if (!preVerified?.verificationToken) {
+      api.saveIdentityVerification({
+        attemptId: sessionData?.attemptId,
+        scheduleId,
+        examinationId: sessionData?.examId || certificationId || certCode,
+        candidatePhoto: data.candidatePhoto,
+        idCardPhoto: data.idCardPhoto,
+        registeredPhotoCompared: Boolean(data.registeredPhotoCompared),
+        matchScore: data.matchScore,
+        faceDistance: data.faceDistance ?? null,
+        aiModelUsed: data.aiModelUsed || 'TinyFaceDetector + 128D FaceRecognition',
+        peopleDetected: 1,
+        isReverification: false,
+        verificationStatus: 'Identity Verified',
+      }).catch(() => {});
+    }
 
     // Request fullscreen for proctored examination
     if (!document.fullscreenElement) {
@@ -1111,6 +1227,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
     if (isTimeExpiredLocked || submitting) return;
     try {
       stopProctoringMedia();
+      stopAllExamMediaStreams();
       const attemptId = sessionData?.attemptId;
       if (attemptId) {
         await api.exitExamSession({
@@ -1128,7 +1245,9 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
 
   const handleExit = () => {
     stopProctoringMedia();
+    stopAllExamMediaStreams();
     if (result) {
+      clearExamVerificationForSchedule(scheduleId);
       onExamCompleted();
     }
     onClose();
@@ -1313,10 +1432,14 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       submitInFlightRef.current = true;
       setSubmitting(true);
       setSubmitError(null);
+      setSubmissionState('submitting');
+      setIsExamStarted(false);
+      setShowFinalConfirmPopup(false);
+      setShowSubmitConfirm(false);
+      setShowIdentityVerification(false);
       if (mode === 'auto_timer_expired') {
         isTimeExpiredLockedRef.current = true;
         setIsTimeExpiredLocked(true);
-        setShowSubmitConfirm(false);
       }
 
       const activeSess = overrideSession || sessionData;
@@ -1341,6 +1464,22 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       const finalAnswers = overrideAnswers ?? answersRef.current;
       const effectiveLockedAt = lockedAtArg || storedPending?.lockedAt;
 
+      try {
+        localStorage.setItem(
+          pendingExamStorageKey,
+          JSON.stringify({
+            attemptId,
+            scheduleId,
+            certificationId: targetCertId,
+            examLevel: targetLvl,
+            answers: finalAnswers,
+            submissionType: mode,
+            lockedAt: effectiveLockedAt || new Date(Date.now() + clockOffsetMsRef.current).toISOString(),
+            status: 'submitting',
+          })
+        );
+      } catch (_) {}
+
       const res: any = await api.submitExam({
         attemptId,
         answers: finalAnswers,
@@ -1355,12 +1494,14 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       if (res && res.success && (res.results || res.feedbackRequired || res.submitted)) {
         const resolvedAttemptId = String(res.attemptId || attemptId);
         const isAutoMode = mode === 'auto_timer_expired' || Boolean(res.autoSubmitted || res.results?.autoSubmitted);
+        const needsFeedback = res.feedbackRequired !== false && !res.feedbackSubmitted;
+        setSubmissionState(needsFeedback ? 'awaiting_feedback' : 'submitted');
         if (res.results) {
           applyPostSubmissionSideEffects(res, res.results, scheduleId);
         }
         redirectPostSubmission(
           resolvedAttemptId,
-          res.feedbackRequired !== false && !res.feedbackSubmitted,
+          needsFeedback,
           isAutoMode,
           res.examMeta || {
             attemptId: resolvedAttemptId,
@@ -1377,9 +1518,10 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       }
     } catch (err: any) {
       console.error('Exam submission failed:', err);
+      setSubmissionState('error');
       setSubmitError(
         err?.message ||
-          'Unable to reach submission server right now. Your locked answers are safely preserved offline and will automatically retry.'
+          'Unable to reach submission server right now. Your answers are safely preserved offline and will automatically retry.'
       );
     } finally {
       submitInFlightRef.current = false;
@@ -1416,8 +1558,16 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       <div className="fixed inset-0 top-0 left-0 w-screen h-screen z-[999999] bg-[#10264B] flex items-center justify-center text-white m-0 p-0 border-0">
         <div className="text-center space-y-4 bg-white/5 p-8 rounded-2xl border border-white/10 backdrop-blur-md">
           <Loader2 className="w-12 h-12 animate-spin text-[#F47716] mx-auto" />
-          <h3 className="font-extrabold text-lg text-white">Launching Proctored Examination Sandbox</h3>
-          <p className="text-xs text-slate-300">Synchronizing assessment questions and securing runtime environment...</p>
+          <h3 className="font-extrabold text-lg text-white">
+            {submissionState !== 'idle'
+              ? 'Submitting Your Examination…'
+              : 'Launching Proctored Examination Sandbox'}
+          </h3>
+          <p className="text-xs text-slate-300">
+            {submissionState !== 'idle'
+              ? 'Please wait while we securely process your answers.'
+              : 'Synchronizing assessment questions and securing runtime environment...'}
+          </p>
         </div>
       </div>,
       document.body
@@ -1527,7 +1677,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
             <span className="hidden sm:inline">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
           </button>
 
-          {isExamStarted && !result && (
+          {isExamStarted && !result && submissionState === 'idle' && (
             <>
               {/* Countdown Timer */}
               <div
@@ -1572,7 +1722,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
             </>
           )}
 
-          {!isExamStarted && !result && (
+          {!isExamStarted && !result && submissionState === 'idle' && (
             <button
               onClick={handleExitExamDirect}
               className="text-xs font-semibold bg-slate-800/80 hover:bg-red-900/60 hover:text-red-200 text-slate-300 px-4 py-2 rounded-xl border border-slate-700 transition-colors cursor-pointer"
@@ -1584,7 +1734,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       </header>
 
       {/* Sub-Header Metrics Ribbon for Active Proctored Session */}
-      {isExamStarted && !result && (
+      {isExamStarted && !result && submissionState === 'idle' && (
         <div className="bg-[#071326] text-slate-300 px-4 sm:px-8 py-2 border-b border-slate-800/90 text-xs flex flex-wrap items-center justify-between gap-2 z-20">
           <div className="flex flex-wrap items-center gap-3 sm:gap-6 font-mono text-[11px]">
             <span className="flex items-center space-x-1.5 text-slate-200">
@@ -1778,7 +1928,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       )}
 
       {/* Body: Instructions Screen (100% Fits on Screen – No Scrolling Required) */}
-      {!isExamStarted && !result && (
+      {!isExamStarted && !result && submissionState === 'idle' && (
         <div className="flex-1 overflow-y-auto w-full p-2.5 sm:p-4 md:p-6 bg-gradient-to-br from-[#071326] via-[#0D1E3A] to-[#122A54] flex flex-col items-center justify-center relative">
           {/* Ambient luminous glow & curved background waves */}
           <div className="absolute inset-0 pointer-events-none overflow-hidden opacity-35">
@@ -2482,7 +2632,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       })()}
 
       {/* Body: Active Examination Layout in WHITE & NAVY BLUE Theme */}
-      {isExamStarted && !result && currentQuestion && (
+      {isExamStarted && !result && submissionState === 'idle' && currentQuestion && (
         <div className="flex-1 flex flex-col md:flex-row overflow-hidden bg-[#F7F9FC]">
           {/* Main Question & Answer Section (White & Navy Blue Theme) */}
           <main className="flex-1 p-4 sm:p-8 overflow-y-auto space-y-6">
@@ -2793,7 +2943,7 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
       )}
 
       {/* AICQB Proctored Examination Final Submission Dashboard */}
-      {showSubmitConfirm && (() => {
+      {showSubmitConfirm && submissionState === 'idle' && (() => {
         const computedTotalMarks = Number(sessionData?.totalMarks) > 0
           ? Number(sessionData.totalMarks)
           : questions.reduce((sum: number, q: any) => sum + Number(q?.points ?? 2), 0);
@@ -3183,8 +3333,11 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                       </button>
                       <button
                         type="button"
-                        disabled={submitting || isTimeExpiredLocked}
+                        disabled={submitting || submissionState !== 'idle' || isTimeExpiredLocked}
                         onClick={async () => {
+                          if (submitInFlightRef.current || submissionState !== 'idle') return;
+                          setSubmissionState('submitting');
+                          setIsExamStarted(false);
                           setShowFinalConfirmPopup(false);
                           setShowSubmitConfirm(false);
                           await handleSubmitExam(true, 'manual');
@@ -3250,29 +3403,41 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
         />
       )}
 
-      {/* Locked Auto-Submitting Overlay when Timer Hits 00:00 */}
-      {isTimeExpiredLocked && !result && !submitError && (
-        <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/90 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
-          <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-slate-200 text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center mx-auto border border-orange-200">
-              <Loader2 className="w-7 h-7 animate-spin" />
-            </div>
-            <div className="space-y-1.5">
-              <span className="inline-block px-3 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-black uppercase tracking-wider">
-                Countdown Reached 00:00
-              </span>
-              <h3 className="text-lg font-black text-[#10264B]">Time Expired – Submitting Exam Automatically</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                All exam interactions are now locked. Your attempted responses are being securely graded and saved to AIICQB servers...
-              </p>
+      {/* Dedicated Submission Processing Screen (Never flashes MCQ dashboard during finalization) */}
+      {(submissionState === 'submitting' ||
+        submissionState === 'submitted' ||
+        submissionState === 'awaiting_feedback' ||
+        isTimeExpiredLocked) &&
+        !result &&
+        !submitError &&
+        submissionState !== 'error' && (
+          <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/95 backdrop-blur-md flex items-center justify-center p-4 font-sans">
+            <div className="bg-white rounded-3xl max-w-md w-full p-8 shadow-2xl border border-slate-200 text-center space-y-5">
+              <div className="w-16 h-16 rounded-2xl bg-orange-50 text-[#F47716] flex items-center justify-center mx-auto border border-orange-200 shadow-inner">
+                <Loader2 className="w-8 h-8 animate-spin" />
+              </div>
+              <div className="space-y-2">
+                {isTimeExpiredLocked && (
+                  <span className="inline-block px-3 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-black uppercase tracking-wider">
+                    Countdown Reached 00:00
+                  </span>
+                )}
+                <h3 className="text-xl font-black text-[#10264B]">
+                  {isTimeExpiredLocked
+                    ? 'Time Expired – Submitting Your Examination…'
+                    : 'Submitting Your Examination…'}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Please wait while we securely process your answers.
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Submission Retry Overlay (locked answers preserved locally; no Back to Exam allowed after expiry) */}
-      {submitError && !result && (
-        <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/85 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
+      {/* Submission Retry Overlay (locked answers preserved locally; no return to MCQ allowed) */}
+      {(submitError || submissionState === 'error') && !result && (
+        <div className="fixed inset-0 z-[1000001] bg-[#0A1D37]/95 backdrop-blur-md flex items-center justify-center p-4 font-sans">
           <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-slate-200 text-center space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
               <AlertTriangle className="w-7 h-7" />
@@ -3281,12 +3446,12 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
               <h3 className="text-lg font-black text-[#10264B]">
                 {isTimeExpiredLocked ? 'Time Expired – Retrying Submission' : 'Submission Needs Retry'}
               </h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{submitError}</p>
-              {isTimeExpiredLocked && (
-                <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
-                  Answers locked at 00:00 and preserved locally. Auto-retry is active.
-                </p>
-              )}
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {submitError || 'Unable to confirm submission with server. Your answers are safely saved locally.'}
+              </p>
+              <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                Answers locked and preserved locally. Auto-retry is active.
+              </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <button
@@ -3295,19 +3460,10 @@ export const ExamEngineModal: React.FC<ExamEngineModalProps> = ({ scheduleId, ex
                   handleSubmitExam(true, isTimeExpiredLocked ? 'auto_timer_expired' : 'manual', answersRef.current)
                 }
                 disabled={submitting}
-                className="flex-1 py-3 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all cursor-pointer"
+                className="flex-1 py-3 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50"
               >
-                {submitting ? 'Retrying...' : 'Retry Submission Now'}
+                {submitting ? 'Submitting Your Examination…' : 'Retry Submission Now'}
               </button>
-              {!isTimeExpiredLocked && (
-                <button
-                  type="button"
-                  onClick={() => setSubmitError(null)}
-                  className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
-                >
-                  Back to Exam
-                </button>
-              )}
             </div>
           </div>
         </div>

@@ -9,7 +9,7 @@ import { SelectExamLevelModal } from '../../components/SelectExamLevelModal';
 import { formatUsd, getInrPrice, getUsdPrice } from '../../utils/currency';
 import { useExamEnrollmentSync } from '../../hooks/useExamEnrollmentSync';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
-import { getPortalCache, setPortalCache } from '../../utils/portalDataCache';
+import { getPortalCache, setPortalCache, trackBackgroundSync } from '../../utils/portalDataCache';
 import {
   fetchCandidateCertificatesFromClientFirestore,
   fetchCandidateEnrollmentsFromClientFirestore,
@@ -37,13 +37,12 @@ import {
   FileText,
   ArrowRight,
   Gem,
-  AlertTriangle,
   RotateCcw,
 } from 'lucide-react';
 
 export const CandidateCertifications: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { user, candidate, examEnrollments: authExamEnrollments, loading: authLoading } = useAuth();
   const fetchSeqRef = useRef(0);
   const cacheScope = user?.uid || (user as any)?.id || candidate?.candidateId || 'anon';
@@ -82,7 +81,12 @@ export const CandidateCertifications: React.FC = () => {
     };
   }, []);
 
-  const seededCertsList = cachedMyCerts?.certifications || cachedPublicPricing?.certifications || [];
+  const isCertificationActive = (c: any) =>
+    Boolean(c) &&
+    !c.isDeleted &&
+    ['active', 'published'].includes(String(c.status || 'active').toLowerCase());
+
+  const seededCertsList = (cachedMyCerts?.certifications || cachedPublicPricing?.certifications || []).filter(isCertificationActive);
   const seededLevelsList =
     cachedMyCerts?.examLevelsCatalog ||
     seededCertsList.flatMap((c: any) =>
@@ -100,12 +104,10 @@ export const CandidateCertifications: React.FC = () => {
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [activeTab, setActiveTab] = useState<'all' | 'enrolled' | 'completed'>('all');
   const [selectedLevelFilter, setSelectedLevelFilter] = useState<'All' | 'foundation' | 'professional' | 'expert'>('All');
-  const [showAllAvailableWithReEnroll, setShowAllAvailableWithReEnroll] = useState(false);
 
   useEffect(() => {
     if (searchParams.get('reenroll') === '1') {
       setActiveTab('all');
-      setShowAllAvailableWithReEnroll(false);
     }
   }, [searchParams]);
   const [examLevelsCatalog, setExamLevelsCatalog] = useState<any[]>(seededLevelsList);
@@ -189,22 +191,25 @@ export const CandidateCertifications: React.FC = () => {
     try {
       if (certifications.length === 0) setLoading(true);
       setPricingError(null);
-      const [certRes, statusRes] = await Promise.all([
-        api.getCertificationPricing({
-          search: searchTerm,
-          domain: selectedDomain === 'All Categories' ? 'All' : selectedDomain,
-          publicOnly: 'true',
-        }).catch(() => ({ success: false, certifications: [], message: 'Unable to reach pricing API.' })),
-        isAuthed
-          ? api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [] }))
-          : Promise.resolve({ success: false, skippedAuth: true, enrolledCertIds: [], completedCertIds: [] }),
-      ]);
+      const [certRes, statusRes] = await trackBackgroundSync(
+        Promise.all([
+          api.getCertificationPricing({
+            search: searchTerm,
+            domain: selectedDomain === 'All Categories' ? 'All' : selectedDomain,
+            publicOnly: 'true',
+          }).catch(() => ({ success: false, certifications: [], message: 'Unable to reach pricing API.' })),
+          isAuthed
+            ? api.getCandidateCertificationStatus().catch(() => ({ success: false, enrolledCertIds: [], completedCertIds: [] }))
+            : Promise.resolve({ success: false, skippedAuth: true, enrolledCertIds: [], completedCertIds: [] }),
+        ])
+      );
 
       if (seq !== fetchSeqRef.current) return;
 
       if (certRes.success && Array.isArray(certRes.certifications)) {
-        setCertifications(certRes.certifications);
-        const derivedLevels = certRes.certifications.flatMap((c: any) =>
+        const activeCerts = certRes.certifications.filter(isCertificationActive);
+        setCertifications(activeCerts);
+        const derivedLevels = activeCerts.flatMap((c: any) =>
           (Array.isArray(c.levels) ? c.levels : []).map((l: any) => ({
             ...l,
             certificationId: c.id,
@@ -213,10 +218,10 @@ export const CandidateCertifications: React.FC = () => {
         );
         setExamLevelsCatalog(derivedLevels);
         if (!searchTerm && selectedDomain === 'All') {
-          setPortalCache('public', 'pricing_all', { certifications: certRes.certifications, pricingItems: (certRes as any).items || [] });
+          setPortalCache('public', 'pricing_all', { certifications: activeCerts, pricingItems: (certRes as any).items || [] });
           setPortalCache(cacheScope, 'my_certifications', {
             ...(getPortalCache(cacheScope, 'my_certifications') || {}),
-            certifications: certRes.certifications,
+            certifications: activeCerts,
             examLevelsCatalog: derivedLevels,
           });
         }
@@ -285,9 +290,11 @@ export const CandidateCertifications: React.FC = () => {
             if (ee.examCode) extraEnrolledIds.push(ee.examCode);
           }
         });
-        setEnrolledCertIds(Array.from(new Set(extraEnrolledIds)).filter((id) => !freshCompleted.includes(id)));
-        setCompletedCertIds(Array.from(new Set(freshCompleted)));
-        if (fsEnrollments.length > 0) setExamEnrollments(fsEnrollments);
+        if (fsEnrollments.length > 0) {
+          setEnrolledCertIds(Array.from(new Set(extraEnrolledIds)).filter((id) => !freshCompleted.includes(id)));
+          setCompletedCertIds(Array.from(new Set(freshCompleted)));
+          setExamEnrollments(fsEnrollments);
+        }
         if (fsCerts.length > 0) setCandidateCertificates(fsCerts);
       }
     } catch (err) {
@@ -299,10 +306,13 @@ export const CandidateCertifications: React.FC = () => {
     }
   };
 
+  // Only active certifications are ever rendered in the candidate portal
+  const activeCertifications = certifications.filter(isCertificationActive);
+
   // Dynamically derive category domains from active catalog
   const domainOptions = [
     'All Categories',
-    ...Array.from(new Set(certifications.map((c) => c.domain).filter(Boolean))),
+    ...Array.from(new Set(activeCertifications.map((c) => c.domain).filter(Boolean))),
   ];
 
   // Helper matchers (strictly level-scoped so Foundation, Professional & Expert remain independent)
@@ -377,7 +387,7 @@ export const CandidateCertifications: React.FC = () => {
     examEnrollment?: any;
   }
 
-  const allExamLevelItems: ExamLevelCardItem[] = certifications.flatMap((cert) => {
+  const allExamLevelItems: ExamLevelCardItem[] = activeCertifications.flatMap((cert) => {
     const activeLevels = getActiveLevelsForCert(cert);
     const orderedKeys: ExamLevelKey[] = ['foundation', 'professional', 'expert'];
     const presentKeys = activeLevels.length > 0
@@ -502,24 +512,13 @@ export const CandidateCertifications: React.FC = () => {
   const availableCerts = allExamLevelItems
     .filter((item) => !item.enrolled && !item.completed)
     .sort((a, b) => Number(b.isExhaustedMax) - Number(a.isExhaustedMax));
-  const exhaustedReEnrollItems = availableCerts.filter((item) => item.isExhaustedMax);
-  const focusExamParam = searchParams.get('focusExam') || '';
-  const isReEnrollFocusActive =
-    activeTab === 'all' &&
-    exhaustedReEnrollItems.length > 0 &&
-    (searchParams.get('reenroll') === '1' || !showAllAvailableWithReEnroll);
-  const focusedReEnrollItems = (() => {
-    if (!isReEnrollFocusActive) return availableCerts;
-    const exactMatch = focusExamParam ? exhaustedReEnrollItems.filter((i) => i.examId === focusExamParam) : [];
-    return exactMatch.length > 0 ? exactMatch : exhaustedReEnrollItems;
-  })();
 
   const baseTabItems =
     activeTab === 'enrolled'
       ? enrolledCerts
       : activeTab === 'completed'
         ? completedCerts
-        : focusedReEnrollItems;
+        : availableCerts;
 
   const displayCertifications = baseTabItems.filter(
     (item) => selectedLevelFilter === 'All' || item.levelKey === selectedLevelFilter
@@ -814,43 +813,6 @@ export const CandidateCertifications: React.FC = () => {
             );
           })}
         </div>
-
-        {/* Re-Enrollment Focus Notice when 3/3 Failed Exam exists */}
-        {activeTab === 'all' && exhaustedReEnrollItems.length > 0 && (
-          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 shadow-2xs space-y-2">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <p className="text-[11.5px] font-black text-rose-900">
-                  {isReEnrollFocusActive
-                    ? 'Exam Failed – Re-Enrollment Payment Required'
-                    : `${exhaustedReEnrollItems.length} Failed Examination Eligible for Re-Enrollment`}
-                </p>
-                <p className="text-[10.5px] text-rose-700 leading-snug mt-0.5">
-                  {isReEnrollFocusActive
-                    ? 'Showing only the specific failed examination requiring re-enrollment. Complete payment to unlock your next exam attempt.'
-                    : 'Browsing all available certifications.'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (isReEnrollFocusActive) {
-                  setShowAllAvailableWithReEnroll(true);
-                  if (searchParams.has('reenroll') || searchParams.has('focusExam')) setSearchParams({});
-                } else {
-                  setShowAllAvailableWithReEnroll(false);
-                }
-              }}
-              className="w-full py-1.5 px-3 rounded-xl bg-white border border-rose-200 text-[10.5px] font-extrabold text-rose-800 shadow-2xs cursor-pointer"
-            >
-              {isReEnrollFocusActive
-                ? `View All Available Certifications (${availableCerts.length})`
-                : `Show Failed Re-Enrollment Only (${exhaustedReEnrollItems.length})`}
-            </button>
-          </div>
-        )}
 
         {/* 5. Mobile Dynamic Certification Level Cards */}
         {pricingError && displayCertifications.length === 0 ? (
@@ -1316,45 +1278,6 @@ export const CandidateCertifications: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* Re-Enrollment Focus Banner on Desktop */}
-      {activeTab === 'all' && exhaustedReEnrollItems.length > 0 && (
-        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center flex-shrink-0">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm font-black text-rose-950">
-                {isReEnrollFocusActive
-                  ? 'Exam Failed – Re-Enrollment Payment Required'
-                  : `${exhaustedReEnrollItems.length} Failed Examination Eligible for Re-Enrollment`}
-              </p>
-              <p className="text-xs text-rose-700 mt-0.5">
-                {isReEnrollFocusActive
-                  ? 'Showing only the specific failed examination below. Complete Razorpay payment to move it back to Enrolled Certifications and unlock your next attempt.'
-                  : 'Currently browsing the full Available Certifications catalog.'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (isReEnrollFocusActive) {
-                setShowAllAvailableWithReEnroll(true);
-                if (searchParams.has('reenroll') || searchParams.has('focusExam')) setSearchParams({});
-              } else {
-                setShowAllAvailableWithReEnroll(false);
-              }
-            }}
-            className="px-4 py-2 rounded-xl bg-white hover:bg-rose-100/70 border border-rose-300 text-rose-900 font-bold text-xs shadow-2xs transition-colors whitespace-nowrap cursor-pointer"
-          >
-            {isReEnrollFocusActive
-              ? `View All Available Certifications (${availableCerts.length})`
-              : `Show Re-Enroll Only (${exhaustedReEnrollItems.length})`}
-          </button>
-        </div>
-      )}
 
       {/* Certification Rows matching Image 2 #3 */}
       {pricingError && displayCertifications.length === 0 ? (

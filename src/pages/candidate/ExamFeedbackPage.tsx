@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ClipboardCheck,
@@ -59,7 +59,12 @@ export const ExamFeedbackPage: React.FC = () => {
   const [suggestions, setSuggestions] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [feedbackPhase, setFeedbackPhase] = useState<
+    'awaiting_feedback' | 'feedback_submitting' | 'feedback_submitted' | 'result_published' | 'error'
+  >('awaiting_feedback');
   const [formError, setFormError] = useState<string | null>(null);
+  const feedbackInFlightRef = useRef(false);
+  const navigatedToResultRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -74,9 +79,14 @@ export const ExamFeedbackPage: React.FC = () => {
         const res = await api.getExamFeedbackContext(targetAttemptId);
         if (!active) return;
         if (res?.feedbackSubmitted) {
-          navigate(`/portal/exams/${encodeURIComponent(targetAttemptId)}/result`, { replace: true });
+          setFeedbackPhase('result_published');
+          if (!navigatedToResultRef.current) {
+            navigatedToResultRef.current = true;
+            navigate(`/portal/exams/${encodeURIComponent(targetAttemptId)}/result`, { replace: true });
+          }
           return;
         }
+        setFeedbackPhase('awaiting_feedback');
         setContextMeta({
           attemptId: res.attemptId || targetAttemptId,
           candidateName: res.candidateName,
@@ -102,7 +112,7 @@ export const ExamFeedbackPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || !attemptId) return;
+    if (submitting || feedbackInFlightRef.current || !attemptId) return;
     setFormError(null);
 
     if (overallExperience < 1 || overallExperience > 5) {
@@ -122,7 +132,9 @@ export const ExamFeedbackPage: React.FC = () => {
       return;
     }
 
+    feedbackInFlightRef.current = true;
     setSubmitting(true);
+    setFeedbackPhase('feedback_submitting');
     try {
       const res = await api.submitExamFeedback({
         attemptId,
@@ -133,23 +145,33 @@ export const ExamFeedbackPage: React.FC = () => {
         suggestions: suggestions.trim(),
       });
 
+      setFeedbackPhase(res?.result ? 'result_published' : 'feedback_submitted');
       window.dispatchEvent(new CustomEvent('aicqb:exam-feedback-submitted', { detail: res }));
 
-      navigate(`/portal/exams/${encodeURIComponent(attemptId)}/result`, {
-        replace: true,
-        state: {
-          unlockedResult: res?.result || null,
-          fromFeedback: true,
-        },
-      });
+      if (!navigatedToResultRef.current) {
+        navigatedToResultRef.current = true;
+        navigate(`/portal/exams/${encodeURIComponent(attemptId)}/result`, {
+          replace: true,
+          state: {
+            unlockedResult: res?.result || null,
+            fromFeedback: true,
+          },
+        });
+      }
     } catch (err: any) {
       const errData = err?.data || err;
       if (errData?.duplicate || errData?.feedbackSubmitted || String(err?.message || '').toLowerCase().includes('already been submitted')) {
-        navigate(`/portal/exams/${encodeURIComponent(attemptId)}/result`, { replace: true });
+        setFeedbackPhase('result_published');
+        if (!navigatedToResultRef.current) {
+          navigatedToResultRef.current = true;
+          navigate(`/portal/exams/${encodeURIComponent(attemptId)}/result`, { replace: true });
+        }
         return;
       }
+      setFeedbackPhase('error');
       setFormError(err?.message || 'Failed to submit feedback. Please try again.');
     } finally {
+      feedbackInFlightRef.current = false;
       setSubmitting(false);
     }
   };

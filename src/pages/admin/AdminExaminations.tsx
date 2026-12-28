@@ -46,6 +46,7 @@ interface CertificationOption {
   id: string;
   name: string;
   level?: string;
+  status?: string;
 }
 
 const EXAM_LEVELS = [
@@ -134,6 +135,7 @@ export const AdminExaminations: React.FC = () => {
   const [totalCandidatesCount, setTotalCandidatesCount] = useState<number>(() => cachedCandCount);
 
   const [questionSearch, setQuestionSearch] = useState('');
+  const [questionCertStatusFilter, setQuestionCertStatusFilter] = useState<'All' | 'Active' | 'Inactive'>('All');
   const [questionCertFilter, setQuestionCertFilter] = useState('All');
   const [questionLevelFilter, setQuestionLevelFilter] = useState('All');
   const [questionPage, setQuestionPage] = useState(1);
@@ -212,10 +214,9 @@ export const AdminExaminations: React.FC = () => {
   const [auditNotes, setAuditNotes] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  // Action status & confirmation dialog
+  // Action status
   const [actionLoading, setActionLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [confirmDeleteItem, setConfirmDeleteItem] = useState<{ type: 'exam' | 'question'; id: string; label: string } | null>(null);
 
   // Toast Notification
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -261,6 +262,7 @@ export const AdminExaminations: React.FC = () => {
         id: c.id || c.certificationId,
         name: c.name || c.certificationName || c.code,
         level: c.level || 'Foundation Level',
+        status: String(c.status || 'Active'),
       }));
       setCertificationsList(mappedCerts);
       setAdminCache('admin_exams_certs', mappedCerts);
@@ -589,10 +591,10 @@ export const AdminExaminations: React.FC = () => {
     }
   };
 
-  // Confirmed Permanent Delete for Exams & Questions
-  const handleConfirmDeleteItem = async () => {
-    if (!confirmDeleteItem || deletingId) return;
-    const { type, id, label } = confirmDeleteItem;
+  // Direct Permanent Delete for Exams & Questions (No Confirmation Popup)
+  const handleDeleteItemDirect = async (target: { type: 'exam' | 'question'; id: string; label: string }) => {
+    if (!target?.id || deletingId) return;
+    const { type, id, label } = target;
     try {
       setDeletingId(id);
       if (type === 'exam') {
@@ -601,7 +603,6 @@ export const AdminExaminations: React.FC = () => {
           showToast(res.message || 'Failed to delete exam', 'error');
           return;
         }
-        setConfirmDeleteItem(null);
         setExams((prev) => prev.filter((e) => e.id !== id && e.examCode !== id));
         showToast(`Permanently deleted exam ${label}`);
       } else {
@@ -610,7 +611,6 @@ export const AdminExaminations: React.FC = () => {
           showToast(res.message || 'Failed to delete question', 'error');
           return;
         }
-        setConfirmDeleteItem(null);
         setQuestions((prev) => prev.filter((q) => q.id !== id));
         showToast(`Permanently deleted question ${label}`);
       }
@@ -752,6 +752,28 @@ export const AdminExaminations: React.FC = () => {
     }
   };
 
+  const getCertActiveStatus = (certCode?: string, certId?: string): 'Active' | 'Inactive' => {
+    const cCode = (certCode || '').toLowerCase().trim();
+    const cId = (certId || '').toLowerCase().trim();
+    const matched = certificationsList.find(
+      (c) =>
+        (cId && c.id?.toLowerCase().trim() === cId) ||
+        (cCode && c.code?.toLowerCase().trim() === cCode)
+    );
+    if (!matched) return 'Active';
+    const st = (matched.status || 'Active').toLowerCase().trim();
+    return st === 'active' || st === 'published' ? 'Active' : 'Inactive';
+  };
+
+  const filteredCertOptionsByStatus = useMemo(() => {
+    return certificationsList.filter((c) => {
+      if (questionCertStatusFilter === 'All') return true;
+      const st = (c.status || 'Active').toLowerCase().trim();
+      const isAct = st === 'active' || st === 'published';
+      return questionCertStatusFilter === 'Active' ? isAct : !isAct;
+    });
+  }, [certificationsList, questionCertStatusFilter]);
+
   // Filtered Lists
   const filteredExams = useMemo(() => {
     return exams.filter((e) => {
@@ -769,16 +791,20 @@ export const AdminExaminations: React.FC = () => {
         examCertFilter === 'All' ||
         (e.certificationCode || '').toLowerCase() === examCertFilter.toLowerCase();
 
+      const certAct = getCertActiveStatus(e.certificationCode, e.certificationId);
+      const matchesCertStatus =
+        questionCertStatusFilter === 'All' || certAct === questionCertStatusFilter;
+
       const eLvl = (e.level || e.examLevel || 'Foundation Level').toLowerCase();
       const matchesLevel =
         examLevelFilter === 'All' ||
         eLvl.includes(examLevelFilter.replace(' Level', '').toLowerCase());
 
-      return matchesSearch && matchesStatus && matchesCert && matchesLevel;
+      return matchesSearch && matchesStatus && matchesCert && matchesCertStatus && matchesLevel;
     });
-  }, [exams, examSearch, examStatusFilter, examCertFilter, examLevelFilter]);
+  }, [exams, examSearch, examStatusFilter, examCertFilter, examLevelFilter, questionCertStatusFilter, certificationsList]);
 
-  // Questions filtered by selected Certification dropdown + Search (drives dynamic level pill counts)
+  // Questions filtered by Certificate Status + selected Certification dropdown + Search (drives dynamic level pill counts)
   const questionsByCertAndSearch = useMemo(() => {
     const selectedCertObj =
       questionCertFilter === 'All'
@@ -793,6 +819,10 @@ export const AdminExaminations: React.FC = () => {
       const certCode = (q.certificationCode || '').toLowerCase().trim();
       const certId = (q.certificationId || '').toLowerCase().trim();
       const filterVal = questionCertFilter.toLowerCase().trim();
+
+      const certStatus = getCertActiveStatus(q.certificationCode, q.certificationId);
+      const matchesCertStatus =
+        questionCertStatusFilter === 'All' || certStatus === questionCertStatusFilter;
 
       const matchesCert =
         questionCertFilter === 'All' ||
@@ -811,9 +841,9 @@ export const AdminExaminations: React.FC = () => {
         certId.includes(searchVal) ||
         (q.id || '').toLowerCase().includes(searchVal);
 
-      return matchesCert && matchesSearch;
+      return matchesCertStatus && matchesCert && matchesSearch;
     });
-  }, [questions, certificationsList, questionCertFilter, questionSearch]);
+  }, [questions, certificationsList, questionCertStatusFilter, questionCertFilter, questionSearch]);
 
   const filteredQuestions = useMemo(() => {
     return questionsByCertAndSearch.filter((q) => {
@@ -1126,15 +1156,15 @@ export const AdminExaminations: React.FC = () => {
       {/* ======================================================== */}
       {activeTab === 'schedules' && (
         <div className="space-y-4">
-          {/* Search & Filter Bar */}
-          <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3 text-xs">
+      {/* Search & Filter Bar */}
+          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center gap-2.5 text-xs">
             <select
               value={examStatusFilter}
               onChange={(e) => {
                 setExamStatusFilter(e.target.value);
                 setExamPage(1);
               }}
-              className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] focus:outline-none cursor-pointer shadow-sm"
+              className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg font-bold text-[#0A1D37] focus:outline-none cursor-pointer"
             >
               <option value="All">All Status ({exams.length})</option>
               <option value="Scheduled">Scheduled</option>
@@ -1143,17 +1173,31 @@ export const AdminExaminations: React.FC = () => {
             </select>
 
             <select
+              value={questionCertStatusFilter}
+              onChange={(e) => {
+                setQuestionCertStatusFilter(e.target.value as 'All' | 'Active' | 'Inactive');
+                setExamCertFilter('All');
+                setExamPage(1);
+              }}
+              className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg font-bold text-[#0A1D37] focus:outline-none cursor-pointer"
+            >
+              <option value="All">All Certificates</option>
+              <option value="Active">Active Certificates Only</option>
+              <option value="Inactive">Inactive Certificates Only</option>
+            </select>
+
+            <select
               value={examCertFilter}
               onChange={(e) => {
                 setExamCertFilter(e.target.value);
                 setExamPage(1);
               }}
-              className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] focus:outline-none cursor-pointer shadow-sm"
+              className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg font-bold text-[#0A1D37] focus:outline-none cursor-pointer max-w-[240px]"
             >
               <option value="All">All Certifications</option>
-              {certificationsList.map((c) => (
+              {filteredCertOptionsByStatus.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.name} ({c.code})
+                  {c.name} ({c.code}){c.status && c.status.toLowerCase() !== 'active' && c.status.toLowerCase() !== 'published' ? ` [${c.status}]` : ''}
                 </option>
               ))}
             </select>
@@ -1164,7 +1208,7 @@ export const AdminExaminations: React.FC = () => {
                 setExamLevelFilter(e.target.value);
                 setExamPage(1);
               }}
-              className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-bold text-[#0A1D37] focus:outline-none cursor-pointer shadow-sm"
+              className="h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg font-bold text-[#0A1D37] focus:outline-none cursor-pointer"
             >
               <option value="All">All Exam Levels</option>
               {EXAM_LEVELS.map((lvl) => (
@@ -1174,8 +1218,8 @@ export const AdminExaminations: React.FC = () => {
               ))}
             </select>
 
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={examSearch}
@@ -1184,13 +1228,13 @@ export const AdminExaminations: React.FC = () => {
                   setExamPage(1);
                 }}
                 placeholder="Search exam title, code or certification..."
-                className="w-full pl-9 pr-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] font-medium shadow-sm"
+                className="w-full h-9 pl-9 pr-3.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F47716]/25 focus:border-[#F47716] font-medium"
               />
             </div>
             {examSearch && (
               <button
                 onClick={() => setExamSearch('')}
-                className="text-xs font-bold text-slate-400 hover:text-red-600 self-center px-2 cursor-pointer"
+                className="text-xs font-bold text-slate-400 hover:text-red-600 px-2 cursor-pointer"
               >
                 Clear
               </button>
@@ -1239,7 +1283,7 @@ export const AdminExaminations: React.FC = () => {
                       <span>Edit</span>
                     </button>
                     <button
-                      onClick={() => setConfirmDeleteItem({ type: 'exam', id: exam.id || exam._id || exam.examCode, label: exam.examCode })}
+                      onClick={() => handleDeleteItemDirect({ type: 'exam', id: exam.id || exam._id || exam.examCode, label: exam.examCode })}
                       disabled={deletingId === (exam.id || exam._id || exam.examCode)}
                       className="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 text-xs font-semibold flex items-center space-x-1 cursor-pointer"
                     >
@@ -1362,7 +1406,7 @@ export const AdminExaminations: React.FC = () => {
                                   <Edit2 className="w-3.5 h-3.5" />
                                 </button>
                                 <button
-                                  onClick={() => setConfirmDeleteItem({ type: 'exam', id: exam.id || exam._id || exam.examCode, label: exam.examCode })}
+                                  onClick={() => handleDeleteItemDirect({ type: 'exam', id: exam.id || exam._id || exam.examCode, label: exam.examCode })}
                                   disabled={deletingId === (exam.id || exam._id || exam.examCode)}
                                   className="w-7 h-7 rounded-lg border border-rose-200 bg-rose-50/50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer"
                                   title="Delete Exam"
@@ -1399,59 +1443,91 @@ export const AdminExaminations: React.FC = () => {
       {/* ======================================================== */}
       {activeTab === 'questions' && (
         <div className="space-y-4">
-          {/* Quick Exam Level Filter Pills (Dynamically reflect selected Certification & Search) */}
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { id: 'All', label: 'All Levels', count: questionsByCertAndSearch.length },
-              {
-                id: 'Foundation Level',
-                label: 'Foundation Level Only',
-                count: questionsByCertAndSearch.filter(
-                  (q) => (q.level || q.examLevel || '').toLowerCase().trim() === 'foundation level'
-                ).length,
-              },
-              {
-                id: 'Professional Level',
-                label: 'Professional Level Only',
-                count: questionsByCertAndSearch.filter(
-                  (q) => (q.level || q.examLevel || '').toLowerCase().trim() === 'professional level'
-                ).length,
-              },
-              {
-                id: 'Expert Level',
-                label: 'Expert Level Only',
-                count: questionsByCertAndSearch.filter(
-                  (q) => (q.level || q.examLevel || '').toLowerCase().trim() === 'expert level'
-                ).length,
-              },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setQuestionLevelFilter(tab.id);
-                  setQuestionPage(1);
-                }}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 ${
-                  questionLevelFilter === tab.id
-                    ? 'bg-[#F47716] text-white shadow-sm ring-2 ring-[#F47716]/30'
-                    : 'bg-white border border-gray-200 text-gray-700 hover:bg-slate-50'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
-                  questionLevelFilter === tab.id ? 'bg-white/25 text-white' : 'bg-slate-100 text-gray-700'
-                }`}>
-                  {tab.count}
-                </span>
-              </button>
-            ))}
+          {/* Quick Exam Level & Certificate Status Filter Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { id: 'All', label: 'All Levels', count: questionsByCertAndSearch.length },
+                {
+                  id: 'Foundation Level',
+                  label: 'Foundation Level Only',
+                  count: questionsByCertAndSearch.filter(
+                    (q) => (q.level || q.examLevel || '').toLowerCase().trim() === 'foundation level'
+                  ).length,
+                },
+                {
+                  id: 'Professional Level',
+                  label: 'Professional Level Only',
+                  count: questionsByCertAndSearch.filter(
+                    (q) => (q.level || q.examLevel || '').toLowerCase().trim() === 'professional level'
+                  ).length,
+                },
+                {
+                  id: 'Expert Level',
+                  label: 'Expert Level Only',
+                  count: questionsByCertAndSearch.filter(
+                    (q) => (q.level || q.examLevel || '').toLowerCase().trim() === 'expert level'
+                  ).length,
+                },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setQuestionLevelFilter(tab.id);
+                    setQuestionPage(1);
+                  }}
+                  className={`h-9 px-3.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 whitespace-nowrap ${
+                    questionLevelFilter === tab.id
+                      ? 'bg-[#F47716] text-white shadow-sm ring-2 ring-[#F47716]/30'
+                      : 'bg-white border border-gray-200 text-gray-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                    questionLevelFilter === tab.id ? 'bg-white/25 text-white' : 'bg-slate-100 text-gray-700'
+                  }`}>
+                    {tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Active / Inactive Certificate Visibility Filter */}
+            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+              {(['Active', 'All', 'Inactive'] as const).map((statusOpt) => (
+                <button
+                  key={statusOpt}
+                  type="button"
+                  onClick={() => {
+                    setQuestionCertStatusFilter(statusOpt);
+                    setQuestionCertFilter('All');
+                    setQuestionPage(1);
+                  }}
+                  className={`h-7 px-3 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    questionCertStatusFilter === statusOpt
+                      ? statusOpt === 'Active'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : statusOpt === 'Inactive'
+                        ? 'bg-slate-700 text-white shadow-sm'
+                        : 'bg-[#10264B] text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {statusOpt === 'Active'
+                    ? 'Active Certificates'
+                    : statusOpt === 'Inactive'
+                    ? 'Inactive Certificates'
+                    : 'All Certificates'}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {/* Question Filter & Search Bar */}
-          <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4 shadow-sm flex flex-col md:flex-row gap-2.5 sm:gap-3 text-xs">
+          {/* Question Filter & Search Bar (Structured & Properly Aligned) */}
+          <div className="bg-white rounded-xl border border-gray-200 p-3.5 shadow-sm flex flex-wrap items-center gap-2.5 text-xs">
             {/* Certification Filter */}
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center space-x-2 min-w-[210px] max-w-full sm:max-w-[280px]">
               <Filter className="w-4 h-4 text-gray-400 flex-shrink-0" />
               <select
                 value={questionCertFilter}
@@ -1459,19 +1535,25 @@ export const AdminExaminations: React.FC = () => {
                   setQuestionCertFilter(e.target.value);
                   setQuestionPage(1);
                 }}
-                className="w-full sm:w-auto px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700 focus:outline-none cursor-pointer"
+                className="w-full h-9 px-3 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700 focus:outline-none cursor-pointer truncate"
               >
-                <option value="All">All Certifications ({questions.length})</option>
-                {certificationsList.map((c) => (
+                <option value="All">
+                  {questionCertStatusFilter === 'Active'
+                    ? `All Active Certifications (${questionsByCertAndSearch.length})`
+                    : questionCertStatusFilter === 'Inactive'
+                    ? `All Inactive Certifications (${questionsByCertAndSearch.length})`
+                    : `All Certifications (${questions.length})`}
+                </option>
+                {filteredCertOptionsByStatus.map((c) => (
                   <option key={c.code} value={c.code}>
-                    {c.name} ({c.code})
+                    {c.name} ({c.code}){c.status && c.status.toLowerCase() !== 'active' && c.status.toLowerCase() !== 'published' ? ` [${c.status}]` : ''}
                   </option>
                 ))}
               </select>
             </div>
 
             {/* Exam Level Filter */}
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center space-x-2 min-w-[165px]">
               <Award className="w-4 h-4 text-[#F47716] flex-shrink-0" />
               <select
                 value={questionLevelFilter}
@@ -1479,7 +1561,7 @@ export const AdminExaminations: React.FC = () => {
                   setQuestionLevelFilter(e.target.value);
                   setQuestionPage(1);
                 }}
-                className="w-full sm:w-auto px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700 focus:outline-none cursor-pointer"
+                className="w-full h-9 px-3 bg-slate-50 border border-gray-300 rounded-lg font-bold text-gray-700 focus:outline-none cursor-pointer"
               >
                 <option value="All">All Exam Levels</option>
                 {EXAM_LEVELS.map((lvl) => (
@@ -1490,8 +1572,8 @@ export const AdminExaminations: React.FC = () => {
               </select>
             </div>
 
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-2.5" />
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={questionSearch}
@@ -1500,25 +1582,25 @@ export const AdminExaminations: React.FC = () => {
                   setQuestionPage(1);
                 }}
                 placeholder="Search question prompt, level, certification, ID..."
-                className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium"
+                className="w-full h-9 pl-9 pr-3.5 bg-slate-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#F47716] font-medium"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 ml-auto flex-shrink-0">
               <button
                 onClick={handleDownloadQuestionsPdf}
                 disabled={filteredQuestions.length === 0}
-                className="px-3 py-2 bg-[#F47716] hover:bg-[#d9620a] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer shadow-sm"
+                className="h-9 px-3.5 bg-[#F47716] hover:bg-[#d9620a] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer shadow-sm whitespace-nowrap"
                 title="Download filtered Questions & Answers as PDF"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download Q&A PDF ({filteredQuestions.length})</span>
+                <Download className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>Download Q&amp;A PDF ({filteredQuestions.length})</span>
               </button>
               <button
                 onClick={() => setShowJsonModal(true)}
-                className="px-3 py-2 bg-[#10264B] hover:bg-[#1E3A6E] text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer"
+                className="h-9 px-3.5 bg-[#10264B] hover:bg-[#1E3A6E] text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Code2 className="w-3.5 h-3.5 text-[#F47716]" />
+                <Code2 className="w-3.5 h-3.5 text-[#F47716] flex-shrink-0" />
                 <span>Bulk Import via JSON</span>
               </button>
             </div>
@@ -1574,7 +1656,7 @@ export const AdminExaminations: React.FC = () => {
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => setConfirmDeleteItem({ type: 'question', id: q.id, label: q.id })}
+                      onClick={() => handleDeleteItemDirect({ type: 'question', id: q.id, label: q.id })}
                       disabled={deletingId === q.id}
                       className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
                       title="Delete Question"
@@ -1589,68 +1671,83 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Desktop Table View (>= md) */}
           <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="w-full">
-              <table className="w-full table-fixed text-left text-[11px]">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full table-fixed text-left text-[11px] border-collapse">
                 <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                   <tr>
-                    <th className="py-3 px-3 w-[20%]">ID &amp; Program</th>
-                    <th className="py-3 px-3 w-[32%]">Assessment Question Prompt</th>
-                    <th className="py-3 px-3 w-[12%]">Type &amp; Points</th>
-                    <th className="py-3 px-3 w-[22%]">Correct Answer Key</th>
-                    <th className="py-3 px-3 text-right w-[14%]">Actions (Direct CRUD)</th>
+                    <th className="py-3 px-4 w-[21%]">ID &amp; Program</th>
+                    <th className="py-3 px-4 w-[33%]">Assessment Question Prompt</th>
+                    <th className="py-3 px-4 w-[12%]">Type &amp; Points</th>
+                    <th className="py-3 px-4 w-[21%]">Correct Answer Key</th>
+                    <th className="py-3 px-4 text-right w-[13%]">Actions (Direct CRUD)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {!loading && filteredQuestions.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-12 text-center text-gray-500">
+                      <td colSpan={5} className="py-12 px-4 text-center text-gray-500">
                         <p className="font-bold text-sm text-[#10264B]">No questions found</p>
-                        <p className="text-xs text-gray-400 mt-1">Click "Bulk Import via JSON" to add questions.</p>
+                        <p className="text-xs text-gray-400 mt-1">Adjust filters or click "Bulk Import via JSON" to add questions.</p>
                       </td>
                     </tr>
                   ) : (
                     filteredQuestions
                       .slice((questionPage - 1) * questionPageSize, questionPage * questionPageSize)
-                      .map((q) => (
+                      .map((q) => {
+                        const certActStatus = getCertActiveStatus(q.certificationCode, q.certificationId);
+                        return (
                         <tr key={q.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-4 px-6">
-                            <span className="font-mono font-bold text-[#F47716] block">{q.id}</span>
-                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                          <td className="py-3.5 px-4 align-top">
+                            <span className="font-mono font-bold text-[#F47716] block break-all leading-snug">{q.id}</span>
+                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#10264B]/10 text-[#10264B] font-mono">
                                 {q.certificationCode || 'AIICQB'}
                               </span>
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getLevelBadgeClass(q.level || q.examLevel)}`}>
                                 {q.level || q.examLevel || 'Foundation Level'}
                               </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                  certActStatus === 'Active'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-300'
+                                }`}
+                              >
+                                {certActStatus}
+                              </span>
                             </div>
                           </td>
 
-                          <td className="py-4 px-6 max-w-md">
-                            <p className="font-bold text-[#10264B] leading-relaxed text-[13px] line-clamp-2">{q.question}</p>
+                          <td className="py-3.5 px-4 align-top">
+                            <p className="font-bold text-[#10264B] leading-relaxed text-[13px] line-clamp-2 break-words">{q.question}</p>
                             <span className="text-[11px] text-gray-400 mt-1 block">
                               {q.options?.length || 4} Randomized Answer Choices
                             </span>
                           </td>
 
-                          <td className="py-4 px-6">
-                            <span className="font-bold uppercase text-[10px] px-2.5 py-1 bg-slate-100 rounded-md text-slate-700 block w-max">
+                          <td className="py-3.5 px-4 align-top">
+                            <span className="font-bold uppercase text-[10px] px-2.5 py-1 bg-slate-100 rounded-md text-slate-700 inline-block">
                               {q.questionType || q.type || 'MCQ'}
                             </span>
-                            <span className="font-mono text-xs text-[#F47716] font-bold mt-1 block">
+                            <span className="font-mono text-xs text-[#F47716] font-bold mt-1.5 block">
                               +{q.points || 10} Marks
                             </span>
                           </td>
 
-                          <td className="py-4 px-6">
+                          <td className="py-3.5 px-4 align-top">
                             <span className="font-mono font-bold px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg inline-block">
                               Option {String.fromCharCode(65 + (q.correctAnswer ?? q.correctOptionIndex ?? 0))}
                             </span>
-                            <p className="text-[11px] text-gray-600 truncate max-w-xs mt-1">
+                            <p
+                              className="text-[11px] text-gray-600 truncate mt-1.5"
+                              title={q.options?.[q.correctAnswer ?? q.correctOptionIndex ?? 0] || ''}
+                            >
                               {q.options?.[q.correctAnswer ?? q.correctOptionIndex ?? 0]}
                             </p>
                           </td>
 
-                          <td className="py-4 px-6 text-right space-x-1 whitespace-nowrap">
+                          <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1">
                             <button
                               onClick={() => setPreviewQuestion(q)}
                               className="p-1.5 rounded-lg text-slate-500 hover:text-[#10264B] hover:bg-slate-100 transition-colors cursor-pointer"
@@ -1666,16 +1763,17 @@ export const AdminExaminations: React.FC = () => {
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                             <button
-                              onClick={() => setConfirmDeleteItem({ type: 'question', id: q.id, label: q.id })}
+                              onClick={() => handleDeleteItemDirect({ type: 'question', id: q.id, label: q.id })}
                               disabled={deletingId === q.id}
                               className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
                               title="Delete Question"
                             >
                               {deletingId === q.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                             </button>
+                            </div>
                           </td>
                         </tr>
-                      ))
+                      );})
                   )}
                 </tbody>
               </table>
@@ -2016,13 +2114,13 @@ export const AdminExaminations: React.FC = () => {
               <table className="w-full table-fixed text-left text-[11px]">
                 <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                   <tr>
-                    <th className="py-3 px-3 w-[15%]">Candidate</th>
-                    <th className="py-3 px-3 w-[18%]">Certification Exam</th>
-                    <th className="py-3 px-3 w-[14%]">Score &amp; Percentage</th>
-                    <th className="py-3 px-3 w-[13%]">Passing Standard</th>
-                    <th className="py-3 px-3 w-[13%]">Status</th>
-                    <th className="py-3 px-3 w-[16%]">Certificate No.</th>
-                    <th className="py-3 px-3 text-right w-[11%]">Scorecard Action</th>
+                    <th className="py-3 px-4 w-[15%]">Candidate</th>
+                    <th className="py-3 px-4 w-[18%]">Certification Exam</th>
+                    <th className="py-3 px-4 w-[14%]">Score &amp; Percentage</th>
+                    <th className="py-3 px-4 w-[13%]">Passing Standard</th>
+                    <th className="py-3 px-4 w-[13%]">Status</th>
+                    <th className="py-3 px-4 w-[16%]">Certificate No.</th>
+                    <th className="py-3 px-4 text-right w-[11%]">Scorecard Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -2031,17 +2129,17 @@ export const AdminExaminations: React.FC = () => {
                     const isPass = isResultPassed(r);
                     return (
                       <tr key={r.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-4 px-6">
+                        <td className="py-3.5 px-4 align-top">
                           <div className="font-bold text-[#10264B] text-[13px]">{r.candidateName}</div>
                           <span className="font-mono text-gray-500 text-[11px]">{r.candidateId}</span>
                         </td>
 
-                        <td className="py-4 px-6 font-bold text-[#10264B]">
+                        <td className="py-3.5 px-4 align-top font-bold text-[#10264B]">
                           {r.certificationName}
                           <span className="text-gray-400 font-mono block text-[11px]">{r.certificationCode}</span>
                         </td>
 
-                        <td className="py-4 px-6">
+                        <td className="py-3.5 px-4 align-top">
                           <span className="font-mono font-bold text-sm text-[#10264B]">
                             {r.score !== undefined ? `${r.score} pts (${r.percentage}%)` : `${r.percentage}%`}
                           </span>
@@ -2050,14 +2148,14 @@ export const AdminExaminations: React.FC = () => {
                           </span>
                         </td>
 
-                        <td className="py-4 px-6">
+                        <td className="py-3.5 px-4 align-top">
                           <span className="font-bold text-gray-700">{threshold}% Required</span>
                           <span className={`block text-[11px] font-semibold ${isPass ? 'text-emerald-600' : 'text-red-500'}`}>
                             {isPass ? `Met (+${Math.round((r.percentage - threshold) * 100) / 100}%)` : `Short (${Math.round((r.percentage - threshold) * 100) / 100}%)`}
                           </span>
                         </td>
 
-                        <td className="py-4 px-6">
+                        <td className="py-3.5 px-4 align-top">
                           {isPass ? (
                             <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 text-emerald-500" />
@@ -2071,7 +2169,7 @@ export const AdminExaminations: React.FC = () => {
                           )}
                         </td>
 
-                        <td className="py-4 px-6">
+                        <td className="py-3.5 px-4 align-top">
                           {isPass ? (
                             <span className="font-mono font-bold text-[#F47716]">{r.certificateNo || 'Pending Issuance'}</span>
                           ) : (
@@ -2079,7 +2177,7 @@ export const AdminExaminations: React.FC = () => {
                           )}
                         </td>
 
-                        <td className="py-4 px-6 text-right">
+                        <td className="py-3.5 px-4 align-top text-right">
                           <button
                             onClick={() => setSelectedResult(r)}
                             className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold text-xs inline-flex items-center space-x-1 cursor-pointer"
@@ -2173,7 +2271,7 @@ export const AdminExaminations: React.FC = () => {
               <select
                 value={levelTierFilter}
                 onChange={(e) => setLevelTierFilter(e.target.value)}
-                className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg font-semibold text-gray-700 cursor-pointer"
+                className="h-9 px-3 bg-slate-50 border border-gray-300 rounded-lg font-semibold text-gray-700 cursor-pointer"
               >
                 <option value="All">All Exam Levels</option>
                 <option value="Foundation Level">Foundation Level Only</option>
@@ -2181,13 +2279,24 @@ export const AdminExaminations: React.FC = () => {
                 <option value="Expert Level">Expert Level Only</option>
               </select>
 
+              {/* Parent Certificate Active/Inactive Filter */}
+              <select
+                value={questionCertStatusFilter}
+                onChange={(e) => setQuestionCertStatusFilter(e.target.value as 'All' | 'Active' | 'Inactive')}
+                className="h-9 px-3 bg-slate-50 border border-gray-300 rounded-lg font-semibold text-gray-700 cursor-pointer"
+              >
+                <option value="All">All Certificates</option>
+                <option value="Active">Active Certificates Only</option>
+                <option value="Inactive">Inactive Certificates Only</option>
+              </select>
+
               {/* Status Filter */}
               <select
                 value={levelStatusFilter}
                 onChange={(e) => setLevelStatusFilter(e.target.value)}
-                className="px-3 py-2 bg-slate-50 border border-gray-300 rounded-lg font-semibold text-gray-700 cursor-pointer"
+                className="h-9 px-3 bg-slate-50 border border-gray-300 rounded-lg font-semibold text-gray-700 cursor-pointer"
               >
-                <option value="All">All Statuses</option>
+                <option value="All">All Tier Statuses</option>
                 <option value="Active">Active Only</option>
                 <option value="Inactive">Inactive Only</option>
               </select>
@@ -2243,20 +2352,24 @@ export const AdminExaminations: React.FC = () => {
               <table className="w-full table-fixed text-left border-collapse text-[11px]">
                 <thead>
                   <tr className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
-                    <th className="py-3 px-2.5 w-[13%]">Program &amp; Code</th>
-                    <th className="py-3 px-2.5 w-[14%]">Exam Level Tier</th>
-                    <th className="py-3 px-2.5 w-[10%]">Examination Fee</th>
-                    <th className="py-3 px-2.5 w-[9%]">Duration</th>
-                    <th className="py-3 px-2.5 w-[12%]">Questions &amp; Marks</th>
-                    <th className="py-3 px-2.5 w-[12%]">Pass % / Attempts</th>
-                    <th className="py-3 px-2.5 w-[11%]">Question Bank ID</th>
-                    <th className="py-3 px-2.5 w-[10%]">Tier Status</th>
-                    <th className="py-3 px-2.5 text-right w-[9%]">Actions</th>
+                    <th className="py-3 px-3 w-[13%]">Program &amp; Code</th>
+                    <th className="py-3 px-3 w-[14%]">Exam Level Tier</th>
+                    <th className="py-3 px-3 w-[10%]">Examination Fee</th>
+                    <th className="py-3 px-3 w-[9%]">Duration</th>
+                    <th className="py-3 px-3 w-[12%]">Questions &amp; Marks</th>
+                    <th className="py-3 px-3 w-[12%]">Pass % / Attempts</th>
+                    <th className="py-3 px-3 w-[11%]">Question Bank ID</th>
+                    <th className="py-3 px-3 w-[10%]">Tier Status</th>
+                    <th className="py-3 px-3 text-right w-[9%]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {examLevelsList
                     .filter((lvl) => {
+                      if (questionCertStatusFilter !== 'All') {
+                        const certAct = getCertActiveStatus(lvl.certificationCode, lvl.certificationId);
+                        if (certAct !== questionCertStatusFilter) return false;
+                      }
                       if (levelTierFilter !== 'All' && (lvl.levelName || '').toLowerCase() !== levelTierFilter.toLowerCase()) {
                         return false;
                       }
@@ -2284,39 +2397,39 @@ export const AdminExaminations: React.FC = () => {
 
                       return (
                         <tr key={lvl.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-3 align-middle">
                             <strong className="text-[#10264B] block font-bold">{lvl.certificationCode || 'AIICQB-CERT'}</strong>
                             <span className="text-gray-400 font-mono text-[10px]">{lvl.certificationId}</span>
                           </td>
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-3 align-middle">
                             <span className={`px-2.5 py-1 rounded-full font-extrabold text-[11px] border shadow-sm inline-flex items-center space-x-1 ${badgeClass}`}>
                               <GraduationCap className={`w-3.5 h-3.5 ${capColor}`} />
                               <span>{lvlName}</span>
                             </span>
                           </td>
-                          <td className="py-3 px-4 font-mono font-bold text-[#10264B]">
+                          <td className="py-3 px-3 align-middle font-mono font-bold text-[#10264B]">
                             <span>
                               ${Number(lvl.examFeeUSD ?? (Number(lvl.examFee || 0) / 85)).toLocaleString('en-US', { minimumFractionDigits: Number(lvl.examFeeUSD || 0) % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })} USD
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-gray-700 font-semibold">
+                          <td className="py-3 px-3 align-middle text-gray-700 font-semibold">
                             <div className="flex items-center space-x-1">
                               <Clock className="w-3.5 h-3.5 text-gray-400" />
                               <span>{lvl.examDuration || 90} Mins</span>
                             </div>
                           </td>
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-3 align-middle">
                             <strong className="text-slate-800">{lvl.totalQuestions || 50} MCQs</strong>
                             <span className="text-gray-400 text-[10px] block">{lvl.totalMarks || (Number(lvl.totalQuestions) * 2)} Marks</span>
                           </td>
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-3 align-middle">
                             <span className="text-emerald-700 font-bold">{lvl.passingPercentage ?? 50}% Pass</span>
                             <span className="text-gray-500 text-[10px] block font-medium">{lvl.allowedAttempts || 3} Attempts</span>
                           </td>
-                          <td className="py-3 px-4 font-mono text-[11px] text-slate-600">
+                          <td className="py-3 px-3 align-middle font-mono text-[11px] text-slate-600">
                             {lvl.questionBankId || 'qb_default'}
                           </td>
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-3 align-middle">
                             <button
                               type="button"
                               onClick={async () => {
@@ -2340,7 +2453,7 @@ export const AdminExaminations: React.FC = () => {
                               {(lvl.levelStatus || 'Active') === 'Active' ? '● Active' : '○ Inactive'}
                             </button>
                           </td>
-                          <td className="py-3 px-4 text-right">
+                          <td className="py-3 px-3 align-middle text-right">
                             <div className="inline-flex items-center space-x-1.5">
                               <button
                                 type="button"
@@ -2378,7 +2491,6 @@ export const AdminExaminations: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  if (!window.confirm(`Delete exam level configuration for "${lvlName}"?`)) return;
                                   try {
                                     await api.deleteExamLevelAdmin(lvl.id);
                                     setExamLevelsList((prev) => prev.filter((item) => item.id !== lvl.id));
@@ -3584,14 +3696,14 @@ export const AdminExaminations: React.FC = () => {
                 <table className="w-full table-fixed text-left border-collapse text-[11px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-gray-200 text-gray-500 font-bold uppercase text-[10px]">
-                      <th className="py-2.5 px-2 w-[16%]">Candidate</th>
-                      <th className="py-2.5 px-2 w-[17%]">Registration ID</th>
-                      <th className="py-2.5 px-2 w-[13%]">Certification</th>
-                      <th className="py-2.5 px-2 w-[14%]">Registered Level</th>
-                      <th className="py-2.5 px-2 w-[9%]">Fee Paid</th>
-                      <th className="py-2.5 px-2 w-[9%]">Payment</th>
-                      <th className="py-2.5 px-2 w-[12%]">Scheduled Exam</th>
-                      <th className="py-2.5 px-2 w-[10%]">Status</th>
+                      <th className="py-2.5 px-3 w-[16%]">Candidate</th>
+                      <th className="py-2.5 px-3 w-[17%]">Registration ID</th>
+                      <th className="py-2.5 px-3 w-[13%]">Certification</th>
+                      <th className="py-2.5 px-3 w-[14%]">Registered Level</th>
+                      <th className="py-2.5 px-3 w-[9%]">Fee Paid</th>
+                      <th className="py-2.5 px-3 w-[9%]">Payment</th>
+                      <th className="py-2.5 px-3 w-[12%]">Scheduled Exam</th>
+                      <th className="py-2.5 px-3 w-[10%]">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -3671,46 +3783,6 @@ export const AdminExaminations: React.FC = () => {
                 className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold cursor-pointer"
               >
                 Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Permanent Delete Confirmation Modal */}
-      {confirmDeleteItem && (
-        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-start space-x-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
-                <AlertCircle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-black text-[#0A1D37]">
-                  Delete {confirmDeleteItem.type === 'exam' ? 'Scheduled Exam' : 'Question Bank Item'}
-                </h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Are you sure you want to permanently delete <strong>{confirmDeleteItem.label}</strong>? This cannot be undone.
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={Boolean(deletingId)}
-                onClick={() => setConfirmDeleteItem(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(deletingId)}
-                onClick={handleConfirmDeleteItem}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {deletingId && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{deletingId ? 'Deleting...' : 'Delete Permanently'}</span>
               </button>
             </div>
           </div>

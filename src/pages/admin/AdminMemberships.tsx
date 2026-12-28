@@ -63,7 +63,7 @@ export const AdminMemberships: React.FC = () => {
   const [isAddEditOpen, setIsAddEditOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Membership | null>(null);
   const [viewingMember, setViewingMember] = useState<Membership | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Membership | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Toast notification
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -199,15 +199,14 @@ export const AdminMemberships: React.FC = () => {
     }
   };
 
-  const handleDeleteMembership = async () => {
-    if (!deleteTarget || deleting) return;
+  const handleDeleteMembershipDirect = async (target: Membership) => {
+    if (!target?.id || deletingId) return;
     try {
-      setDeleting(true);
-      const res = await api.deleteAdminMembership(deleteTarget.id);
+      setDeletingId(target.id);
+      const res = await api.deleteAdminMembership(target.id);
       if (res && res.success) {
-        showToast(`Membership ${deleteTarget.memberId} (${deleteTarget.name}) deleted.`);
-        setMemberships((prev) => prev.filter((m) => m.id !== deleteTarget.id));
-        setDeleteTarget(null);
+        showToast(`Membership ${target.memberId} (${target.name}) deleted.`);
+        setMemberships((prev) => prev.filter((m) => m.id !== target.id));
         await fetchMemberships();
       } else {
         showToast(res?.message || 'Failed to delete membership', 'error');
@@ -216,7 +215,7 @@ export const AdminMemberships: React.FC = () => {
       console.error('Error deleting membership:', err);
       showToast(err.message || 'Failed to delete membership', 'error');
     } finally {
-      setDeleting(false);
+      setDeletingId(null);
     }
   };
 
@@ -581,10 +580,11 @@ export const AdminMemberships: React.FC = () => {
                             <Edit2 className="w-4 h-4" />
                           </button>
 
-                          {/* Delete */}
+                          {/* Direct Delete */}
                           <button
-                            onClick={() => setDeleteTarget(m)}
-                            className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                            disabled={deletingId === m.id}
+                            onClick={() => handleDeleteMembershipDirect(m)}
+                            className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
                             title="Delete Membership"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -918,51 +918,6 @@ export const AdminMemberships: React.FC = () => {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* DELETE CONFIRMATION DIALOG                               */}
-      {/* ======================================================== */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[10000] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden p-6 space-y-4 animate-in zoom-in-95 duration-150">
-            <div className="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
-              <AlertCircle className="w-6 h-6" />
-            </div>
-
-            <div className="text-center space-y-1">
-              <h3 className="text-base font-black text-gray-900">Delete Membership?</h3>
-              <p className="text-xs text-gray-500">
-                Are you sure you want to delete membership <strong className="text-gray-800">{deleteTarget.memberId}</strong> ({deleteTarget.name})? This action cannot be undone.
-              </p>
-            </div>
-
-            <div className="flex items-center space-x-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-                className="flex-1 py-2.5 rounded-xl border border-gray-300 text-gray-700 font-bold text-xs hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteMembership}
-                disabled={deleting}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs shadow-md transition-all flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {deleting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Deleting...</span>
-                  </>
-                ) : (
-                  <span>Yes, Delete</span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

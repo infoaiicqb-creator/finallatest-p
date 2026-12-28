@@ -133,8 +133,7 @@ export const AdminAnnouncements: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: string, title: string) => {
-    if (!window.confirm(`Are you sure you want to delete announcement "${title}"?`)) return;
+  const handleDelete = async (id: string, _title: string) => {
     try {
       const res = await api.deleteAdminAnnouncement(id);
       if (res && res.success) {
