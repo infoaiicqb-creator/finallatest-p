@@ -154,16 +154,12 @@ export async function getCandidateCertificates(req, res) {
 
 export async function verifyCertificate(req, res) {
   try {
+    // Hydrate only primary certificate & directory collections first; avoid hydrating 9 collections up front
     await db.hydrateCollections([
       'certificates',
-      'certificateVerification',
       'systemSettings',
       'candidates',
       'users',
-      'results',
-      'examSchedules',
-      'enrollments',
-      'examEnrollments',
     ]);
     const { certificateNo } = req.params;
     if (!certificateNo) {
@@ -235,6 +231,7 @@ export async function verifyCertificate(req, res) {
       );
 
     if (matchedCertificates.length === 0 && (candidateUser || cleanLower.startsWith('aiicqb-') || cleanLower.startsWith('aicqb-') || cleanLower.includes('@'))) {
+      await db.hydrateCollections(['results', 'examSchedules', 'enrollments', 'examEnrollments']);
       if (candidateUser) {
         await ensureCandidateCertificates({
           uid: candidateUser.uid || candidateUser.id,
@@ -338,7 +335,7 @@ export async function verifyCertificate(req, res) {
         isValid: false,
         status: 'No Certificates Issued Yet',
       });
-      await syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
+      syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
 
       return res.json({
         success: true,
@@ -380,7 +377,7 @@ export async function verifyCertificate(req, res) {
         isValid: false,
         status: 'Invalid / Not Found',
       });
-      await syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
+      syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
 
       return res.status(404).json({
         success: false,
@@ -426,7 +423,7 @@ export async function verifyCertificate(req, res) {
       isValid: isIssued,
       status: isIssued ? 'Valid Record' : isRevoked ? 'Invalid / Revoked' : isExpired ? 'Invalid / Expired' : effectiveStatus,
     });
-    await syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
+    syncDocToFirestore('certificateVerification', logDoc.id, logDoc).catch(() => {});
 
     return res.json({
       success: true,

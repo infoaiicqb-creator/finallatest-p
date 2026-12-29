@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { downloadQuestionsPdf } from '../../utils/generateQuestionsPdf';
@@ -127,6 +127,7 @@ export const AdminExaminations: React.FC = () => {
 
   // Search & Filter States
   const [examSearch, setExamSearch] = useState('');
+  const deferredExamSearch = useDeferredValue(examSearch);
   const [examStatusFilter, setExamStatusFilter] = useState('All');
   const [examCertFilter, setExamCertFilter] = useState('All');
   const [examLevelFilter, setExamLevelFilter] = useState('All');
@@ -135,6 +136,7 @@ export const AdminExaminations: React.FC = () => {
   const [totalCandidatesCount, setTotalCandidatesCount] = useState<number>(() => cachedCandCount);
 
   const [questionSearch, setQuestionSearch] = useState('');
+  const deferredQuestionSearch = useDeferredValue(questionSearch);
   const [questionCertStatusFilter, setQuestionCertStatusFilter] = useState<'All' | 'Active' | 'Inactive'>('All');
   const [questionCertFilter, setQuestionCertFilter] = useState('All');
   const [questionLevelFilter, setQuestionLevelFilter] = useState('All');
@@ -653,14 +655,14 @@ export const AdminExaminations: React.FC = () => {
     setShowQuestionModal(true);
   };
 
-  const handleDownloadQuestionsPdf = () => {
+  const handleDownloadQuestionsPdf = async () => {
     if (filteredQuestions.length === 0) {
       showToast('No filtered questions to export as PDF.', 'error');
       return;
     }
     try {
       const matchedCert = certificationsList.find((c) => c.code === questionCertFilter);
-      const res = downloadQuestionsPdf(filteredQuestions, {
+      const res = await downloadQuestionsPdf(filteredQuestions, {
         certificationFilter: questionCertFilter,
         certificationLabel: matchedCert ? `${matchedCert.name} (${matchedCert.code})` : undefined,
         levelFilter: questionLevelFilter,
@@ -776,12 +778,13 @@ export const AdminExaminations: React.FC = () => {
 
   // Filtered Lists
   const filteredExams = useMemo(() => {
+    const qExam = deferredExamSearch.toLowerCase();
     return exams.filter((e) => {
       const matchesSearch =
-        examSearch === '' ||
-        (e.examName || e.name || '').toLowerCase().includes(examSearch.toLowerCase()) ||
-        (e.examCode || e.code || '').toLowerCase().includes(examSearch.toLowerCase()) ||
-        (e.certificationCode || '').toLowerCase().includes(examSearch.toLowerCase());
+        qExam === '' ||
+        (e.examName || e.name || '').toLowerCase().includes(qExam) ||
+        (e.examCode || e.code || '').toLowerCase().includes(qExam) ||
+        (e.certificationCode || '').toLowerCase().includes(qExam);
 
       const matchesStatus =
         examStatusFilter === 'All' ||
@@ -802,7 +805,7 @@ export const AdminExaminations: React.FC = () => {
 
       return matchesSearch && matchesStatus && matchesCert && matchesCertStatus && matchesLevel;
     });
-  }, [exams, examSearch, examStatusFilter, examCertFilter, examLevelFilter, questionCertStatusFilter, certificationsList]);
+  }, [exams, deferredExamSearch, examStatusFilter, examCertFilter, examLevelFilter, questionCertStatusFilter, certificationsList]);
 
   // Questions filtered by Certificate Status + selected Certification dropdown + Search (drives dynamic level pill counts)
   const questionsByCertAndSearch = useMemo(() => {
@@ -815,6 +818,7 @@ export const AdminExaminations: React.FC = () => {
               (c.id || '').toLowerCase().trim() === questionCertFilter.toLowerCase().trim()
           );
 
+    const searchVal = deferredQuestionSearch.toLowerCase().trim();
     return questions.filter((q) => {
       const certCode = (q.certificationCode || '').toLowerCase().trim();
       const certId = (q.certificationId || '').toLowerCase().trim();
@@ -833,7 +837,6 @@ export const AdminExaminations: React.FC = () => {
           ((selectedCertObj.id && certId === selectedCertObj.id.toLowerCase().trim()) ||
             (selectedCertObj.code && certCode === selectedCertObj.code.toLowerCase().trim())));
 
-      const searchVal = questionSearch.toLowerCase().trim();
       const matchesSearch =
         searchVal === '' ||
         (q.question || '').toLowerCase().includes(searchVal) ||
@@ -843,7 +846,7 @@ export const AdminExaminations: React.FC = () => {
 
       return matchesCertStatus && matchesCert && matchesSearch;
     });
-  }, [questions, certificationsList, questionCertStatusFilter, questionCertFilter, questionSearch]);
+  }, [questions, certificationsList, questionCertStatusFilter, questionCertFilter, deferredQuestionSearch]);
 
   const filteredQuestions = useMemo(() => {
     return questionsByCertAndSearch.filter((q) => {
@@ -1249,7 +1252,9 @@ export const AdminExaminations: React.FC = () => {
                 <p className="text-xs text-gray-400 mt-1">Click "Schedule New Exam" to schedule an assessment window.</p>
               </div>
             ) : (
-              filteredExams.map((exam) => (
+              filteredExams
+                .slice((examPage - 1) * examPageSize, examPage * examPageSize)
+                .map((exam) => (
                 <div key={exam.id || exam.examCode} className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-3">
                   <div className="flex items-start justify-between gap-2 border-b pb-2">
                     <div>
@@ -1614,7 +1619,9 @@ export const AdminExaminations: React.FC = () => {
                 <p className="text-xs text-gray-400 mt-1">Use "Bulk Import via JSON" to add assessment questions.</p>
               </div>
             ) : (
-              filteredQuestions.map((q) => (
+              filteredQuestions
+                .slice((questionPage - 1) * questionPageSize, questionPage * questionPageSize)
+                .map((q) => (
                 <div key={q.id} className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold text-xs text-[#F47716]">{q.id}</span>

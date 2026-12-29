@@ -188,7 +188,9 @@ export function useFirestoreRealtimeSync(
       const now = Date.now();
       if (now - lastRunAt < minIntervalMs) return;
       lastRunAt = now;
-      invalidateAdminCache();
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+        invalidateAdminCache();
+      }
       onSyncRef.current();
     };
 

@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { useSearchParams, useParams } from 'react-router-dom';
 import { api } from '../../services/api';
-import { CertificateModal } from '../../components/CertificateModal';
+const CertificateModal = lazy(() =>
+  import('../../components/CertificateModal').then((m) => ({ default: m.CertificateModal }))
+);
 import {
   ShieldCheck,
   Search,
@@ -36,6 +38,8 @@ export const VerifyCertificate: React.FC = () => {
   } | null>(null);
   const [selectedCertIndex, setSelectedCertIndex] = useState(0);
   const [showModal, setShowModal] = useState(false);
+  const activeLookupKeyRef = useRef<string | null>(null);
+  const verifyCacheRef = useRef<Map<string, any>>(new Map());
 
   useEffect(() => {
     const idToVerify = routeId || searchParams.get('id');
@@ -46,12 +50,27 @@ export const VerifyCertificate: React.FC = () => {
   }, [routeId, searchParams]);
 
   const performVerify = async (idToVerify: string) => {
-    if (!idToVerify.trim()) return;
-    try {
-      setLoading(true);
-      setResult(null);
+    const cleanId = idToVerify.trim();
+    if (!cleanId) return;
+    const cacheKey = cleanId.toLowerCase();
+    if (activeLookupKeyRef.current === cacheKey) return;
+
+    const cachedRes = verifyCacheRef.current.get(cacheKey);
+    if (cachedRes) {
+      setResult(cachedRes);
       setSelectedCertIndex(0);
-      const res = await api.verifyCertificate(idToVerify.trim());
+      if (searchParams.get('download') === 'true' && cachedRes?.isValid) {
+        setShowModal(true);
+      }
+      return;
+    }
+
+    try {
+      activeLookupKeyRef.current = cacheKey;
+      setLoading(true);
+      setSelectedCertIndex(0);
+      const res = await api.verifyCertificate(cleanId);
+      verifyCacheRef.current.set(cacheKey, res);
       setResult(res);
       if (searchParams.get('download') === 'true' && res?.isValid) {
         setShowModal(true);
@@ -64,6 +83,7 @@ export const VerifyCertificate: React.FC = () => {
           'No record matching this certificate ID was found in the official registry.',
       });
     } finally {
+      activeLookupKeyRef.current = null;
       setLoading(false);
     }
   };
@@ -452,10 +472,12 @@ export const VerifyCertificate: React.FC = () => {
 
       {/* Modal View */}
       {showModal && (result?.certificates?.[selectedCertIndex] || result?.certificate) && (
-        <CertificateModal
-          certificate={result?.certificates?.[selectedCertIndex] || result.certificate}
-          onClose={() => setShowModal(false)}
-        />
+        <Suspense fallback={null}>
+          <CertificateModal
+            certificate={result?.certificates?.[selectedCertIndex] || result.certificate}
+            onClose={() => setShowModal(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

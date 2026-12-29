@@ -220,8 +220,24 @@ const SessionReplacedOverlay: React.FC = () => {
 
   const isAccountRemoved = sessionReplacedNotice.reason === 'account_deactivated';
 
+  const handleDismissAndNavigate = (targetPath: string) => {
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+    // Navigate away from protected routes before clearing the notice so route guards cannot bounce to /login
+    navigate(targetPath, { replace: true });
+    window.setTimeout(() => {
+      clearSessionReplacedNotice();
+      if (targetPath === '/' && window.location.pathname !== '/') {
+        window.location.replace('/');
+      }
+    }, 0);
+  };
+
   return (
-    <div className="fixed inset-0 z-[9999] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[2000000] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl p-7 sm:p-8 max-w-md w-full shadow-2xl border border-gray-100 text-center space-y-4">
         <div
           className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto ${
@@ -253,8 +269,7 @@ const SessionReplacedOverlay: React.FC = () => {
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                clearSessionReplacedNotice();
-                navigate('/contact', { replace: true });
+                handleDismissAndNavigate('/contact');
               }}
               className="w-full py-3 bg-[#10264B] hover:bg-[#1E3A6E] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
             >
@@ -266,8 +281,7 @@ const SessionReplacedOverlay: React.FC = () => {
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                clearSessionReplacedNotice();
-                navigate('/login', { replace: true });
+                handleDismissAndNavigate('/login');
               }}
               className="w-full py-3 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
             >
@@ -279,8 +293,7 @@ const SessionReplacedOverlay: React.FC = () => {
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              clearSessionReplacedNotice();
-              navigate('/', { replace: true });
+              handleDismissAndNavigate('/');
             }}
             className="w-full py-2.5 bg-gray-100 hover:bg-gray-200 text-[#10264B] font-bold text-xs rounded-xl transition-all cursor-pointer"
           >

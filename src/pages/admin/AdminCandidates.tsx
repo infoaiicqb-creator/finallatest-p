@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../services/api';
 import { CandidateProfile } from '../../types';
 import { AdminPagination } from '../../components/AdminPagination';
@@ -33,6 +33,7 @@ export const AdminCandidates: React.FC = () => {
   const [loading, setLoading] = useState(() => !initialCandidatesCache);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('All');
   const [selectedDomain, setSelectedDomain] = useState('All Domains');
   const [reEnrollFilter, setReEnrollFilter] = useState<'all' | 'failed_max' | 're_enrolled'>('all');
@@ -66,25 +67,30 @@ export const AdminCandidates: React.FC = () => {
   });
 
   useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearchTerm(searchTerm), 250);
+    return () => window.clearTimeout(t);
+  }, [searchTerm]);
+
+  useEffect(() => {
     setCurrentPage(1);
-    const cacheKey = `admin_candidates:${searchTerm}:${selectedStatus}:${selectedDomain}:${reEnrollFilter}`;
+    const cacheKey = `admin_candidates:${debouncedSearchTerm}:${selectedStatus}:${selectedDomain}:${reEnrollFilter}`;
     const cached = getAdminCache<CandidateProfile[]>(cacheKey);
     if (cached) {
       setCandidates(cached);
       setLoading(false);
     }
     loadCandidates(Boolean(cached));
-  }, [searchTerm, selectedStatus, selectedDomain, reEnrollFilter]);
+  }, [debouncedSearchTerm, selectedStatus, selectedDomain, reEnrollFilter]);
 
   const loadCandidates = async (silent: any = false) => {
     const isSilent = silent === true;
-    const cacheKey = `admin_candidates:${searchTerm}:${selectedStatus}:${selectedDomain}:${reEnrollFilter}`;
+    const cacheKey = `admin_candidates:${debouncedSearchTerm}:${selectedStatus}:${selectedDomain}:${reEnrollFilter}`;
     const existingCached = getAdminCache<CandidateProfile[]>(cacheKey);
     try {
       if (!isSilent && !existingCached && candidates.length === 0) setLoading(true);
       setLoadError(null);
       const res = await api.getAdminCandidates({
-        search: searchTerm || undefined,
+        search: debouncedSearchTerm || undefined,
         status: selectedStatus !== 'All' ? selectedStatus : undefined,
         domain: selectedDomain !== 'All Domains' ? selectedDomain : undefined,
         reEnrollFilter: reEnrollFilter !== 'all' ? reEnrollFilter : undefined,
@@ -113,7 +119,7 @@ export const AdminCandidates: React.FC = () => {
 
   useFirestoreRealtimeSync(['candidates', 'users', 'deletedAccounts', 'payments', 'examAttempts', 'certificates'], () => {
     loadCandidates(true);
-  }, [searchTerm, selectedStatus, selectedDomain, reEnrollFilter]);
+  }, [debouncedSearchTerm, selectedStatus, selectedDomain, reEnrollFilter]);
 
   const handleOpenAdd = () => {
     setFormData({

@@ -3,10 +3,92 @@ import { collection, limit, onSnapshot, query, where } from 'firebase/firestore'
 import { auth, db } from '../config/firebase';
 import { subscribeRealtimeCollections } from './useFirestoreRealtimeSync';
 
+interface SharedUidListeners {
+  callbacks: Set<() => void>;
+  unsubs: Array<() => void>;
+}
+
+const sharedUidListeners = new Map<string, SharedUidListeners>();
+
+function acquireSharedFirestoreListeners(effectiveUid: string, onEvent: () => void): () => void {
+  let pool = sharedUidListeners.get(effectiveUid);
+  if (!pool) {
+    const callbacks = new Set<() => void>();
+    const unsubs: Array<() => void> = [];
+    const dispatchAll = () => {
+      callbacks.forEach((cb) => {
+        try { cb(); } catch {}
+      });
+    };
+
+    if (db) {
+      for (const colName of ['examEnrollments', 'certificates', 'payments', 'examSchedules']) {
+        try {
+          const q = query(
+            collection(db, colName),
+            where('candidateUid', '==', effectiveUid)
+          );
+          let isInitialEmit = true;
+          const unsub = onSnapshot(
+            q,
+            () => {
+              if (isInitialEmit) {
+                isInitialEmit = false;
+                return;
+              }
+              dispatchAll();
+            },
+            () => {
+              // Silently ignore Firestore rule permission notice when local backend JWT auth is used without Firebase Auth session
+            }
+          );
+          unsubs.push(unsub);
+        } catch (_) {}
+      }
+
+      for (const catalogCol of ['certifications', 'examLevels']) {
+        try {
+          const q = query(collection(db, catalogCol), limit(50));
+          let isInitial = true;
+          const unsub = onSnapshot(
+            q,
+            () => {
+              if (isInitial) {
+                isInitial = false;
+                return;
+              }
+              dispatchAll();
+            },
+            () => {}
+          );
+          unsubs.push(unsub);
+        } catch (_) {}
+      }
+    }
+
+    pool = { callbacks, unsubs };
+    sharedUidListeners.set(effectiveUid, pool);
+  }
+
+  pool.callbacks.add(onEvent);
+
+  return () => {
+    const entry = sharedUidListeners.get(effectiveUid);
+    if (!entry) return;
+    entry.callbacks.delete(onEvent);
+    if (entry.callbacks.size === 0) {
+      sharedUidListeners.delete(effectiveUid);
+      for (const unsub of entry.unsubs) {
+        try { unsub(); } catch (_) {}
+      }
+    }
+  };
+}
+
 /**
  * Keeps Candidate Portal UI synchronized in real-time across mobile/desktop devices
- * via Firebase Firestore onSnapshot listeners, BroadcastChannel cross-tab sync,
- * and window focus/visibilitychange re-validation.
+ * via shared ref-counted Firebase Firestore onSnapshot listeners, BroadcastChannel cross-tab sync,
+ * and visibilitychange re-validation.
  */
 export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
   const onSyncRef = useRef(onSync);
@@ -16,7 +98,7 @@ export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
     let lastTriggerAt = 0;
     const triggerSafe = () => {
       const now = Date.now();
-      if (now - lastTriggerAt < 1800) return;
+      if (now - lastTriggerAt < 4000) return;
       lastTriggerAt = now;
       onSyncRef.current();
     };
@@ -27,7 +109,6 @@ export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
       }
     };
 
-    window.addEventListener('focus', triggerSafe);
     window.addEventListener('aicqb:certificate-earned', triggerSafe);
     window.addEventListener('aicqb:data-synced', triggerSafe);
     document.addEventListener('visibilitychange', onVisibility);
@@ -45,66 +126,18 @@ export function useExamEnrollmentSync(onSync: () => void, uid?: string | null) {
       }
     } catch (_) {}
 
-    const unsubscribers: Array<() => void> = [];
     const effectiveUid = uid || auth.currentUser?.uid;
-
-    if (effectiveUid && db) {
-      for (const colName of ['examEnrollments', 'certificates', 'payments', 'examSchedules']) {
-        try {
-          const q = query(
-            collection(db, colName),
-            where('candidateUid', '==', effectiveUid)
-          );
-          let isInitialEmit = true;
-          const unsub = onSnapshot(
-            q,
-            () => {
-              if (isInitialEmit) {
-                isInitialEmit = false;
-                return;
-              }
-              triggerSafe();
-            },
-            () => {
-              // Silently ignore Firestore rule permission notice when local backend JWT auth is used without Firebase Auth session
-            }
-          );
-          unsubscribers.push(unsub);
-        } catch (_) {}
-      }
-
-      for (const catalogCol of ['certifications', 'examLevels']) {
-        try {
-          const q = query(collection(db, catalogCol), limit(50));
-          let isInitial = true;
-          const unsub = onSnapshot(
-            q,
-            () => {
-              if (isInitial) {
-                isInitial = false;
-                return;
-              }
-              triggerSafe();
-            },
-            () => {}
-          );
-          unsubscribers.push(unsub);
-        } catch (_) {}
-      }
-    }
+    const releaseShared = effectiveUid ? acquireSharedFirestoreListeners(effectiveUid, triggerSafe) : null;
 
     return () => {
       unsubscribeStream();
-      window.removeEventListener('focus', triggerSafe);
       window.removeEventListener('aicqb:certificate-earned', triggerSafe);
       window.removeEventListener('aicqb:data-synced', triggerSafe);
       document.removeEventListener('visibilitychange', onVisibility);
       if (bc) {
         try { bc.close(); } catch (_) {}
       }
-      for (const unsub of unsubscribers) {
-        try { unsub(); } catch (_) {}
-      }
+      if (releaseShared) releaseShared();
     };
   }, [uid]);
 }

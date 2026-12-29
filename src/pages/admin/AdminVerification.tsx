@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, Suspense, lazy } from 'react';
 import { api } from '../../services/api';
 import { Certificate } from '../../types';
-import { CertificateModal } from '../../components/CertificateModal';
+const CertificateModal = lazy(() =>
+  import('../../components/CertificateModal').then((m) => ({ default: m.CertificateModal }))
+);
 import { AdminPagination } from '../../components/AdminPagination';
 import { useFirestoreRealtimeSync } from '../../hooks/useFirestoreRealtimeSync';
 import { getAdminCache, setAdminCache } from '../../utils/adminDataCache';
@@ -67,6 +69,7 @@ export const AdminVerification: React.FC = () => {
 
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState('All');
   const [levelFilter, setLevelFilter] = useState('All');
 
@@ -169,14 +172,13 @@ export const AdminVerification: React.FC = () => {
     }, 4500);
   };
 
-  // Instant Single Lookup
+  // Instant Single Lookup (deduplicated)
   const performLookup = async (id: string) => {
     const cleanId = id.trim();
-    if (!cleanId) return;
+    if (!cleanId || lookupLoading) return;
 
     try {
       setLookupLoading(true);
-      setLookupResult(null);
       const res = await api.verifyCertificate(cleanId);
       setLookupResult(res);
 
@@ -362,16 +364,17 @@ export const AdminVerification: React.FC = () => {
 
   // Filtered & Paginated records
   const filteredCertificates = useMemo(() => {
+    const qSearch = deferredSearchTerm.trim().toLowerCase();
     return certificates.filter((c) => {
       const matchesSearch =
-        !searchTerm.trim() ||
-        (c.certificateNo && c.certificateNo.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (c.id && c.id.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (c.candidateName && c.candidateName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (c.candidateEmail && c.candidateEmail.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (c.candidateId && c.candidateId.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (c.certificationName && c.certificationName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (c.certificationCode && c.certificationCode.toLowerCase().includes(searchTerm.toLowerCase()));
+        !qSearch ||
+        (c.certificateNo && c.certificateNo.toLowerCase().includes(qSearch)) ||
+        (c.id && c.id.toLowerCase().includes(qSearch)) ||
+        (c.candidateName && c.candidateName.toLowerCase().includes(qSearch)) ||
+        (c.candidateEmail && c.candidateEmail.toLowerCase().includes(qSearch)) ||
+        (c.candidateId && c.candidateId.toLowerCase().includes(qSearch)) ||
+        (c.certificationName && c.certificationName.toLowerCase().includes(qSearch)) ||
+        (c.certificationCode && c.certificationCode.toLowerCase().includes(qSearch));
 
       const matchesStatus =
         statusFilter === 'All' ||
@@ -387,7 +390,7 @@ export const AdminVerification: React.FC = () => {
 
       return matchesSearch && matchesStatus && matchesLevel;
     });
-  }, [certificates, searchTerm, statusFilter, levelFilter]);
+  }, [certificates, deferredSearchTerm, statusFilter, levelFilter]);
 
   const paginatedCertificates = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -1291,10 +1294,12 @@ export const AdminVerification: React.FC = () => {
 
       {/* Official Certificate View Modal */}
       {selectedCertForModal && (
-        <CertificateModal
-          certificate={selectedCertForModal}
-          onClose={() => setSelectedCertForModal(null)}
-        />
+        <Suspense fallback={null}>
+          <CertificateModal
+            certificate={selectedCertForModal}
+            onClose={() => setSelectedCertForModal(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

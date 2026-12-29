@@ -149,9 +149,9 @@ export const CandidatePayments: React.FC = () => {
         ? `${formatUsd(totalPaidUsd)} USD`
         : `₹ ${totalPaidInr.toLocaleString('en-IN')}`;
 
-  const handleDownloadInvoice = (payment: Payment) => {
+  const handleDownloadInvoice = async (payment: Payment) => {
     try {
-      downloadInvoicePdf(
+      await downloadInvoicePdf(
         payment,
         candidate?.fullName || user?.fullName,
         candidate?.email || user?.email,

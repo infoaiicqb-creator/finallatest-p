@@ -9,8 +9,6 @@ import {
   Shield,
   CheckCircle2,
 } from 'lucide-react';
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
 
 interface CertificateModalProps {
   certificate: Certificate | null;
@@ -77,10 +75,22 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
 
   const handleDownloadPDF = async () => {
     const element = certificateRef.current;
-    if (!element) return;
+    if (!element || isExporting) return;
 
     try {
       setIsExporting(true);
+      // Allow browser to paint "Exporting..." immediately so INP stays under 50ms
+      await new Promise<void>((resolve) =>
+        typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame(() => setTimeout(resolve, 0))
+          : setTimeout(resolve, 0)
+      );
+
+      // Load heavy PDF/canvas libraries on-demand only when exporting
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf'),
+      ]);
 
       // Ensure all custom fonts (Cinzel, Playfair Display, Montserrat, Libre Baskerville, Great Vibes) are loaded
       if (document.fonts) {
@@ -100,9 +110,9 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
         )
       );
 
-      // High-resolution capture at canonical 1024x683 desktop layout with exact image pixel ratios
+      // Crisp 2x print capture (2048x1366) keeps main-thread rendering fast without page freezes
       const canvas = await html2canvas(element, {
-        scale: 3,
+        scale: 2,
         width: BASE_CERT_WIDTH,
         height: BASE_CERT_HEIGHT,
         useCORS: true,
@@ -175,11 +185,14 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
         },
       });
 
-      const imgData = canvas.toDataURL('image/png');
+      // Yield a tick before PDF assembly
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const imgData = canvas.toDataURL('image/jpeg', 0.94);
       const pdf = new jsPDF({
         orientation: 'landscape',
         unit: 'mm',
         format: 'a4',
+        compress: true,
       });
 
       // Fit proportionally inside A4 Landscape (297mm x 210mm) with zero distortion
@@ -195,7 +208,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
       const offsetX = (pageW - renderW) / 2;
       const offsetY = (pageH - renderH) / 2;
 
-      pdf.addImage(imgData, 'PNG', offsetX, offsetY, renderW, renderH, undefined, 'FAST');
+      pdf.addImage(imgData, 'JPEG', offsetX, offsetY, renderW, renderH, undefined, 'FAST');
       pdf.save(`${certificate.certificateNo || 'AIICQB-Certificate'}.pdf`);
     } catch (err) {
       console.error('High-res PDF export fallback:', err);

@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
-import { CertificateModal } from '../../components/CertificateModal';
+const CertificateModal = lazy(() =>
+  import('../../components/CertificateModal').then((m) => ({ default: m.CertificateModal }))
+);
 import { getPortalCache, setPortalCache, trackBackgroundSync } from '../../utils/portalDataCache';
 import {
   ShieldCheck,
@@ -105,6 +107,8 @@ export const CandidateVerify: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<'link' | 'hash' | 'id' | null>(null);
   const [qrStatusMsg, setQrStatusMsg] = useState<string | null>(null);
   const qrInputRef = useRef<HTMLInputElement>(null);
+  const activeVerifyKeyRef = useRef<string | null>(null);
+  const verifyCacheRef = useRef<Map<string, any>>(new Map());
 
   const myCandidateId = user?.candidateId || candidate?.candidateId || '';
 
@@ -147,7 +151,7 @@ export const CandidateVerify: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [user, candidate, searchParams]);
+  }, [user?.uid, (user as any)?.id, candidate?.candidateId, searchParams]);
 
   const recordRecentLookup = (lookupId: string, resPayload: any) => {
     try {
@@ -173,6 +177,8 @@ export const CandidateVerify: React.FC = () => {
   const performVerify = async (rawInput: string) => {
     const cleaned = extractVerificationId(rawInput);
     if (!cleaned) return;
+    const cacheKey = cleaned.toLowerCase();
+    if (activeVerifyKeyRef.current === cacheKey) return;
 
     setCertId(cleaned);
     setQrStatusMsg(null);
@@ -182,13 +188,25 @@ export const CandidateVerify: React.FC = () => {
       setVerifyMode('certificate');
     }
 
+    const cached = verifyCacheRef.current.get(cacheKey);
+    if (cached) {
+      setResult(cached);
+      setSelectedCertIndex(0);
+      return;
+    }
+
     try {
+      activeVerifyKeyRef.current = cacheKey;
       setLoading(true);
-      setResult(null);
       setSelectedCertIndex(0);
       const res = await api.verifyCertificate(cleaned);
+      verifyCacheRef.current.set(cacheKey, res);
       setResult(res);
-      recordRecentLookup(cleaned, res);
+      const schedule = (fn: () => void) => {
+        if ('requestIdleCallback' in window) (window as any).requestIdleCallback(fn);
+        else setTimeout(fn, 0);
+      };
+      schedule(() => recordRecentLookup(cleaned, res));
     } catch (err: any) {
       const failPayload = {
         isValid: false,
@@ -200,6 +218,7 @@ export const CandidateVerify: React.FC = () => {
       };
       setResult(failPayload);
     } finally {
+      activeVerifyKeyRef.current = null;
       setLoading(false);
     }
   };
@@ -1284,7 +1303,9 @@ export const CandidateVerify: React.FC = () => {
       </div>
 
       {showModal && activeCert && (
-        <CertificateModal certificate={activeCert} onClose={() => setShowModal(false)} />
+        <Suspense fallback={null}>
+          <CertificateModal certificate={activeCert} onClose={() => setShowModal(false)} />
+        </Suspense>
       )}
     </div>
   );

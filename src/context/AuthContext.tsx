@@ -193,6 +193,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       message?: string,
       reason: 'session_replaced' | 'account_deactivated' = 'session_replaced'
     ) => {
+      isAuthenticatingRef.current = true;
       sessionStartedAtRef.current = 0;
       setAuthToken(null);
       setSessionId(null);
@@ -205,7 +206,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCandidate(null);
       setExamEnrollments([]);
       setLoading(false);
-      auth.signOut().catch(() => { });
+      auth
+        .signOut()
+        .catch(() => { })
+        .finally(() => {
+          isAuthenticatingRef.current = false;
+        });
       const defaultMsg =
         reason === 'account_deactivated'
           ? 'Your AIICQB account has been deactivated or removed by the administrator. You have been logged out. Please contact the AIICQB support team for assistance.'

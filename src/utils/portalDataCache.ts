@@ -80,18 +80,36 @@ function readFromSessionStorage<T>(compositeKey: string): PortalCacheEntry<T> | 
   }
 }
 
+const pendingStorageTimers = new Map<string, number>();
+
 function writeToSessionStorage<T>(compositeKey: string, entry: PortalCacheEntry<T>): void {
   if (typeof window === 'undefined' || !window.sessionStorage) return;
-  try {
-    const safeEntry: PortalCacheEntry<T> = {
-      data: sanitizeForSessionStorage(entry.data),
-      updatedAt: entry.updatedAt,
-      staleTimeMs: entry.staleTimeMs,
-    };
-    window.sessionStorage.setItem(`${SESSION_PREFIX}${compositeKey}`, JSON.stringify(safeEntry));
-  } catch {
-    // Ignore quota exceeded errors cleanly; L1 memory cache remains active
+  const existingTimer = pendingStorageTimers.get(compositeKey);
+  if (existingTimer) {
+    window.clearTimeout(existingTimer);
   }
+  const timerId = window.setTimeout(() => {
+    pendingStorageTimers.delete(compositeKey);
+    const persist = () => {
+      try {
+        const latest = memoryStore.get(compositeKey) || entry;
+        const safeEntry: PortalCacheEntry<T> = {
+          data: sanitizeForSessionStorage(latest.data),
+          updatedAt: latest.updatedAt,
+          staleTimeMs: latest.staleTimeMs,
+        };
+        window.sessionStorage.setItem(`${SESSION_PREFIX}${compositeKey}`, JSON.stringify(safeEntry));
+      } catch {
+        // Ignore quota exceeded errors cleanly; L1 memory cache remains active
+      }
+    };
+    if ('requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(persist, { timeout: 600 });
+    } else {
+      persist();
+    }
+  }, 50);
+  pendingStorageTimers.set(compositeKey, timerId);
 }
 
 function notifyKeySubscribers(compositeKey: string): void {

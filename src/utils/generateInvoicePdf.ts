@@ -1,13 +1,13 @@
-import jsPDF from 'jspdf';
 import { Payment } from '../types';
 
-export function downloadInvoicePdf(
+export async function downloadInvoicePdf(
   payment: Payment,
   candidateName?: string,
   candidateEmail?: string,
   candidateId?: string,
   companyInfo?: { gstin?: string; verificationEmail?: string; boardName?: string }
 ) {
+  const { default: jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

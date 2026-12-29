@@ -1,5 +1,3 @@
-import jsPDF from 'jspdf';
-
 export interface QuestionPdfItem {
   id?: string;
   certificationCode?: string;
@@ -46,11 +44,12 @@ function sanitizePdfText(value: unknown): string {
     .replace(/[^\x09\x0A\x0D\x20-\xFF]/g, '');
 }
 
-export function downloadQuestionsPdf(questions: QuestionPdfItem[], meta: QuestionsPdfMeta) {
+export async function downloadQuestionsPdf(questions: QuestionPdfItem[], meta: QuestionsPdfMeta) {
   if (!Array.isArray(questions) || questions.length === 0) {
     throw new Error('No questions available to export.');
   }
 
+  const { default: jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -121,7 +120,11 @@ export function downloadQuestionsPdf(questions: QuestionPdfItem[], meta: Questio
     y = 20;
   };
 
-  questions.forEach((q, idx) => {
+  for (let idx = 0; idx < questions.length; idx++) {
+    if (idx > 0 && idx % 40 === 0) {
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+    const q = questions[idx];
     const qMarks = Number(q.points) || 2;
     const promptText = sanitizePdfText(q.question || '');
     doc.setFont('helvetica', 'bold');
@@ -245,7 +248,7 @@ export function downloadQuestionsPdf(questions: QuestionPdfItem[], meta: Questio
       doc.line(marginX, y, pageWidth - marginX, y);
     }
     y += 5;
-  });
+  }
 
   // Footer page numbering on all pages
   const totalPages = doc.getNumberOfPages();

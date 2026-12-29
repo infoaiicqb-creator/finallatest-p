@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api, getAuthToken } from '../../services/api';
@@ -101,6 +101,7 @@ export const CandidateCertifications: React.FC = () => {
   const [loading, setLoading] = useState(() => seededCertsList.length === 0);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [selectedDomain, setSelectedDomain] = useState('All');
   const [activeTab, setActiveTab] = useState<'all' | 'enrolled' | 'completed'>('all');
   const [selectedLevelFilter, setSelectedLevelFilter] = useState<'All' | 'foundation' | 'professional' | 'expert'>('All');
@@ -131,7 +132,7 @@ export const CandidateCertifications: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [searchTerm, selectedDomain, authLoading, user?.uid, (user as any)?.id]);
+  }, [selectedDomain, authLoading, user?.uid, (user as any)?.id]);
 
   useEffect(() => {
     const syncPortal = (evt: any) => {
@@ -181,7 +182,7 @@ export const CandidateCertifications: React.FC = () => {
     () => {
       loadData();
     },
-    [searchTerm, selectedDomain, authLoading, user?.uid],
+    [selectedDomain, authLoading, user?.uid],
     1000
   );
 
@@ -194,7 +195,6 @@ export const CandidateCertifications: React.FC = () => {
       const [certRes, statusRes] = await trackBackgroundSync(
         Promise.all([
           api.getCertificationPricing({
-            search: searchTerm,
             domain: selectedDomain === 'All Categories' ? 'All' : selectedDomain,
             publicOnly: 'true',
           }).catch(() => ({ success: false, certifications: [], message: 'Unable to reach pricing API.' })),
@@ -217,7 +217,7 @@ export const CandidateCertifications: React.FC = () => {
           }))
         );
         setExamLevelsCatalog(derivedLevels);
-        if (!searchTerm && selectedDomain === 'All') {
+        if (!selectedDomain || selectedDomain === 'All' || selectedDomain === 'All Categories') {
           setPortalCache('public', 'pricing_all', { certifications: activeCerts, pricingItems: (certRes as any).items || [] });
           setPortalCache(cacheScope, 'my_certifications', {
             ...(getPortalCache(cacheScope, 'my_certifications') || {}),
@@ -520,9 +520,20 @@ export const CandidateCertifications: React.FC = () => {
         ? completedCerts
         : availableCerts;
 
-  const displayCertifications = baseTabItems.filter(
-    (item) => selectedLevelFilter === 'All' || item.levelKey === selectedLevelFilter
-  );
+  const displayCertifications = useMemo(() => {
+    const q = deferredSearchTerm.trim().toLowerCase();
+    return baseTabItems.filter((item) => {
+      if (selectedLevelFilter !== 'All' && item.levelKey !== selectedLevelFilter) return false;
+      if (!q) return true;
+      return (
+        (item.cert.name || '').toLowerCase().includes(q) ||
+        (item.cert.code || '').toLowerCase().includes(q) ||
+        (item.cert.domain || '').toLowerCase().includes(q) ||
+        (item.levelName || '').toLowerCase().includes(q) ||
+        (item.examCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [baseTabItems, selectedLevelFilter, deferredSearchTerm]);
 
   const handleCardAction = (item: ExamLevelCardItem, rawExamStatus: string, isRetakeReady: boolean) => {
     const { cert, levelKey: displayLevelKey, levelName: displayLevelName, examId, examCode: displayExamCode, levelCfg: activeLevelCfg, feeINR: displayInrFee, feeUSD: displayUsdFee, durationMinutes, passingPercentage: displayPassingPct, totalQuestions: displayTotalQuestions, completed, enrolled, matchedCertificate } = item;
