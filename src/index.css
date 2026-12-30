@@ -124,6 +124,49 @@ body {
   }
 }
 
+/* Global Multiple-Click Protection: locked button + inline spinner */
+@keyframes aicqbBtnSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.aicqb-click-locked {
+  pointer-events: none !important;
+  cursor: not-allowed !important;
+  opacity: 0.72 !important;
+}
+
+.aicqb-btn-spinning:not([data-no-spinner="true"])::before {
+  content: '';
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  min-width: 0.9em;
+  margin-right: 0.45em;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 9999px;
+  animation: aicqbBtnSpin 0.65s linear infinite;
+  vertical-align: -0.12em;
+  flex-shrink: 0;
+}
+
+.aicqb-btn-spinning.aicqb-btn-icon-only:not([data-no-spinner="true"]) {
+  position: relative;
+}
+
+.aicqb-btn-spinning.aicqb-btn-icon-only:not([data-no-spinner="true"]) > * {
+  opacity: 0.15;
+}
+
+.aicqb-btn-spinning.aicqb-btn-icon-only:not([data-no-spinner="true"])::before {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  margin-right: auto;
+}
+
 @keyframes btnShine {
   0% {
     transform: translateX(-140%) skewX(-22deg);

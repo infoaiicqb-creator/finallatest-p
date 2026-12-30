@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { AuthLeftBanner } from '../../components/AuthLeftBanner';
 import { api } from '../../services/api';
+import { lockActiveInteraction } from '../../utils/globalClickGuard';
 import {
   Mail,
   Lock,
@@ -151,6 +152,7 @@ export const Login: React.FC = () => {
       return;
     }
 
+    const releaseLock = lockActiveInteraction();
     try {
       loginSubmittingRef.current = true;
       setLoading(true);
@@ -166,11 +168,13 @@ export const Login: React.FC = () => {
     } finally {
       loginSubmittingRef.current = false;
       setLoading(false);
+      releaseLock();
     }
   };
 
   const handleGoogleSignIn = async () => {
     if (googleSubmittingRef.current) return;
+    const releaseLock = lockActiveInteraction();
     try {
       googleSubmittingRef.current = true;
       setGoogleLoading(true);
@@ -186,6 +190,7 @@ export const Login: React.FC = () => {
     } finally {
       googleSubmittingRef.current = false;
       setGoogleLoading(false);
+      releaseLock();
     }
   };
 

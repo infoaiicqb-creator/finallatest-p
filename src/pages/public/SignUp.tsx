@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { lockActiveInteraction } from '../../utils/globalClickGuard';
 import { AuthLeftBanner } from '../../components/AuthLeftBanner';
 import {
   User,
@@ -100,7 +101,7 @@ export const SignUp: React.FC = () => {
     return true;
   };
 
-  // Direct Account Registration without OTP or button loading spinner
+  // Registration with immediate duplicate-click lock & loading feedback
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current) return;
@@ -109,6 +110,7 @@ export const SignUp: React.FC = () => {
 
     if (!validateForm()) return;
 
+    const releaseLock = lockActiveInteraction();
     try {
       submittingRef.current = true;
 
@@ -146,6 +148,7 @@ export const SignUp: React.FC = () => {
       setError(err?.message || 'Registration failed. Please check your information and try again.');
     } finally {
       submittingRef.current = false;
+      releaseLock();
     }
   };
 

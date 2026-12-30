@@ -4,7 +4,10 @@ import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
+import { installGlobalClickProtection } from './utils/globalClickGuard';
 import './index.css';
+
+installGlobalClickProtection();
 
 // Invalidate outdated cached candidate/catalog localStorage when a new deployment build is served
 // (preserves active authentication credentials and avoids touching immutable static assets)

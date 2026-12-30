@@ -3331,6 +3331,80 @@ export async function deleteQuestionAdmin(req, res) {
   }
 }
 
+export async function bulkDeleteQuestionsAdmin(req, res) {
+  try {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const requestedIds = Array.from(
+      new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean))
+    );
+
+    if (requestedIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'No question IDs provided for bulk deletion' });
+    }
+
+    const fsDb = getFirestore();
+    if (!fsDb) {
+      return res.status(503).json({
+        success: false,
+        code: 'FIREBASE_UNAVAILABLE',
+        message: 'Firebase Firestore is unavailable on this server deployment.',
+      });
+    }
+
+    await db.hydrateCollection('questions').catch(() => {});
+    const existingQuestions = db.getCollection('questions') || [];
+    const requestedSet = new Set(requestedIds);
+
+    // Resolve authoritative Firestore doc IDs strictly for the requested question IDs
+    const docIdsToDelete = new Set();
+    for (const q of existingQuestions) {
+      if (!q) continue;
+      const qId = q.id ? String(q.id) : '';
+      const qDocId = q._firestoreDocId ? String(q._firestoreDocId) : '';
+      if ((qId && requestedSet.has(qId)) || (qDocId && requestedSet.has(qDocId))) {
+        if (qDocId) docIdsToDelete.add(qDocId);
+        if (qId) docIdsToDelete.add(qId);
+      }
+    }
+    for (const reqId of requestedIds) {
+      docIdsToDelete.add(reqId);
+    }
+
+    // Firestore WriteBatch supports up to 500 ops/batch; use 400-doc chunks for safety
+    const BATCH_CHUNK_SIZE = 400;
+    const allDocIds = Array.from(docIdsToDelete);
+    for (let i = 0; i < allDocIds.length; i += BATCH_CHUNK_SIZE) {
+      const chunk = allDocIds.slice(i, i + BATCH_CHUNK_SIZE);
+      const batch = fsDb.batch();
+      for (const docId of chunk) {
+        batch.delete(fsDb.collection('questions').doc(docId));
+      }
+      await batch.commit();
+    }
+
+    db.evictDocsLocally('questions', allDocIds);
+    logAudit(
+      req,
+      'BULK_DELETE_QUESTIONS',
+      'Examination Management',
+      `Bulk deleted ${requestedIds.length} question(s) via Firestore batch write (${allDocIds.length} doc refs)`
+    );
+
+    return res.json({
+      success: true,
+      deletedCount: requestedIds.length,
+      deletedIds: requestedIds,
+      batchChunks: Math.ceil(allDocIds.length / BATCH_CHUNK_SIZE),
+    });
+  } catch (err) {
+    console.error('[BulkDeleteQuestions] Firestore batch deletion failed:', err);
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Failed to execute Firestore bulk question deletion',
+    });
+  }
+}
+
 // ----------------------------------------------------
 // AI Proctoring & Continuous Session Endpoints
 // ----------------------------------------------------

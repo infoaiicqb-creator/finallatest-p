@@ -510,6 +510,30 @@ export const db = {
     return targets.length > 0;
   },
 
+  evictDocsLocally(name, ids = []) {
+    const idSet = new Set((Array.isArray(ids) ? ids : []).map(v => String(v)).filter(Boolean));
+    if (idSet.size === 0) return [];
+    const list = loadCollection(name);
+    const removedIds = new Set();
+    const kept = [];
+    for (const item of list) {
+      if (!item) continue;
+      const itemKeys = [item.id, item._id, item._firestoreDocId].filter(Boolean).map(v => String(v));
+      const matched = itemKeys.some(k => idSet.has(k));
+      if (matched) {
+        itemKeys.forEach(k => removedIds.add(k));
+      } else {
+        kept.push(item);
+      }
+    }
+    idSet.forEach(k => removedIds.add(k));
+    saveCollection(name, kept);
+    removedIds.forEach(k => trackLocalMutation(name, k, 'delete'));
+    firestoreHydratedAt[name] = Date.now();
+    notifyCollectionChange(name, 'bulk_delete', null);
+    return Array.from(removedIds);
+  },
+
   async flushFirestoreWrites({ timeoutMs = 8000 } = {}) {
     if (pendingFirestoreWrites.size === 0) {
       return { ok: true, total: 0, succeeded: 0, failed: 0 };

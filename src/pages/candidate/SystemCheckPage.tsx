@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { lockActiveInteraction } from '../../utils/globalClickGuard';
 import { ExamVerificationHeader } from '../../components/ExamVerificationHeader';
 import { ExamWorkflowStepper } from '../../components/ExamWorkflowStepper';
 import { DisplayEnvironmentSnapshot, inspectDisplayEnvironment } from '../../services/displayMonitorService';
@@ -196,6 +197,7 @@ export const SystemCheckPage: React.FC = () => {
       return;
     }
 
+    const releaseLock = lockActiveInteraction();
     // Final server-side check before launching Step 4 Exam Engine
     try {
       const check = await api.getVerificationStatus(scheduleId, verificationToken || undefined);
@@ -226,6 +228,8 @@ export const SystemCheckPage: React.FC = () => {
         `/portal/exams/${encodeURIComponent(scheduleId)}/live-face-verification?level=${encodeURIComponent(examLevel)}&certId=${encodeURIComponent(certificationId)}`,
         { replace: true }
       );
+    } finally {
+      releaseLock();
     }
   };
 

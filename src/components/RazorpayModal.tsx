@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, clearApiCache } from '../services/api';
+import { lockActiveInteraction } from '../utils/globalClickGuard';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_USD_TO_INR_RATE, convertUsdToInr, formatUsd } from '../utils/currency';
 import { canonicalLevelName, getLevelExamCode, getScopedExamId, normalizeLevelKey } from '../utils/examLevels';
@@ -148,6 +149,8 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
 
   const launchedRef = useRef(false);
   const paymentCompletedRef = useRef(false);
+  const checkoutInFlightRef = useRef(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
 
   const exchangeRate = Number(orderData?.exchangeRate) || DEFAULT_USD_TO_INR_RATE;
   const listedUsdFee = (() => {
@@ -244,6 +247,10 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   };
 
   const launchRazorpayCheckout = async () => {
+    if (checkoutInFlightRef.current || paymentCompletedRef.current) return;
+    checkoutInFlightRef.current = true;
+    setCheckoutBusy(true);
+    const releaseLock = lockActiveInteraction();
     try {
       setStatus('launching');
       setError('');
@@ -436,6 +443,10 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       console.error('Direct Razorpay launch error:', err);
       setError(err?.message || 'Failed to launch Razorpay payment gateway. Please retry.');
       setStatus('error');
+    } finally {
+      checkoutInFlightRef.current = false;
+      setCheckoutBusy(false);
+      releaseLock();
     }
   };
 
@@ -577,8 +588,9 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           <div className="flex items-center gap-2.5 pt-1">
             <button
               type="button"
+              disabled={checkoutBusy}
               onClick={launchRazorpayCheckout}
-              className="flex-1 py-2.5 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 py-2.5 px-4 bg-[#F47716] hover:bg-[#DC660E] text-white font-bold text-xs rounded-xl shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Retry Razorpay</span>

@@ -18,6 +18,7 @@ import adminRoutes from './routes/adminRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
 import contentRoutes from './routes/contentRoutes.js';
 import realtimeRoutes from './routes/realtimeRoutes.js';
+import { idempotencyMiddleware } from './middleware/idempotency.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,7 +94,17 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'x-session-id', 'x-device-id'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Requested-With',
+      'Accept',
+      'x-session-id',
+      'x-device-id',
+      'x-idempotency-key',
+      'idempotency-key',
+    ],
+    exposedHeaders: ['X-Idempotent-Replay'],
   })
 );
 
@@ -219,6 +230,7 @@ const flushMiddleware = (req, res, next) => {
 };
 
 app.use('/api', flushMiddleware);
+app.use('/api', idempotencyMiddleware);
 app.use('/api', createApiRouter());
 
 const strippedApiRouter = createApiRouter();
@@ -230,7 +242,7 @@ app.use((req, res, next) => {
       return next();
     }
   }
-  return flushMiddleware(req, res, () => strippedApiRouter(req, res, next));
+  return flushMiddleware(req, res, () => idempotencyMiddleware(req, res, () => strippedApiRouter(req, res, next)));
 });
 
 // Helper to reliably locate the compiled client dist directory

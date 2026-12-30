@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
 import { api } from '../../services/api';
 import { AdminPagination } from '../../components/AdminPagination';
 import { downloadQuestionsPdf } from '../../utils/generateQuestionsPdf';
@@ -142,6 +142,8 @@ export const AdminExaminations: React.FC = () => {
   const [questionLevelFilter, setQuestionLevelFilter] = useState('All');
   const [questionPage, setQuestionPage] = useState(1);
   const [questionPageSize, setQuestionPageSize] = useState(10);
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const bulkDeleteInFlightIdsRef = useRef<Set<string>>(new Set());
 
   const [monitoringSearch, setMonitoringSearch] = useState('');
   const [monitoringExamFilter, setMonitoringExamFilter] = useState('All');
@@ -858,6 +860,99 @@ export const AdminExaminations: React.FC = () => {
       );
     });
   }, [questionsByCertAndSearch, questionLevelFilter]);
+
+  const paginatedQuestions = useMemo(() => {
+    const start = (questionPage - 1) * questionPageSize;
+    return filteredQuestions.slice(start, start + questionPageSize);
+  }, [filteredQuestions, questionPage, questionPageSize]);
+
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(filteredQuestions.length / questionPageSize));
+    if (questionPage > maxPage) {
+      setQuestionPage(maxPage);
+    }
+  }, [filteredQuestions.length, questionPageSize, questionPage]);
+
+  useEffect(() => {
+    setSelectedQuestionIds((prev) => {
+      if (prev.length === 0) return prev;
+      const existingIds = new Set(questions.map((q) => String(q.id || q._firestoreDocId)));
+      const next = prev.filter((id) => existingIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [questions]);
+
+  const allPageSelected =
+    paginatedQuestions.length > 0 &&
+    paginatedQuestions.every((q) => selectedQuestionIds.includes(String(q.id || q._firestoreDocId)));
+
+  const toggleSelectAllOnPage = () => {
+    const pageIds = paginatedQuestions
+      .map((q) => String(q.id || q._firestoreDocId || ''))
+      .filter(Boolean);
+    if (pageIds.length === 0) return;
+    setSelectedQuestionIds((prev) => {
+      if (allPageSelected) {
+        const pageSet = new Set(pageIds);
+        return prev.filter((id) => !pageSet.has(id));
+      }
+      const next = new Set(prev);
+      pageIds.forEach((id) => next.add(id));
+      return Array.from(next);
+    });
+  };
+
+  const toggleSelectQuestion = (id: string) => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return;
+    setSelectedQuestionIds((prev) =>
+      prev.includes(cleanId) ? prev.filter((item) => item !== cleanId) : [...prev, cleanId]
+    );
+  };
+
+  // Direct Non-Blocking Bulk Delete (No popup, no warning, no spinner, no UI blocking)
+  const handleBulkDeleteQuestions = () => {
+    if (selectedQuestionIds.length === 0) return;
+    const idsToDelete = selectedQuestionIds.filter(
+      (id) => id && !bulkDeleteInFlightIdsRef.current.has(id)
+    );
+    if (idsToDelete.length === 0) {
+      setSelectedQuestionIds([]);
+      return;
+    }
+
+    idsToDelete.forEach((id) => bulkDeleteInFlightIdsRef.current.add(id));
+    setSelectedQuestionIds([]);
+
+    void api
+      .bulkDeleteAdminQuestions(idsToDelete)
+      .then((res) => {
+        if (!res || !res.success) {
+          console.error('[QuestionBank BulkDelete] Server rejected batch deletion:', res?.message || res);
+          return;
+        }
+        const confirmedDeleted = new Set<string>(
+          (Array.isArray(res.deletedIds) && res.deletedIds.length > 0 ? res.deletedIds : idsToDelete).map((id: any) =>
+            String(id)
+          )
+        );
+        setQuestions((prev) => {
+          const next = prev.filter(
+            (q) =>
+              !confirmedDeleted.has(String(q.id || '')) &&
+              !confirmedDeleted.has(String(q._firestoreDocId || ''))
+          );
+          setAdminCache('admin_questions_list', next);
+          return next;
+        });
+      })
+      .catch((err) => {
+        console.error('[QuestionBank BulkDelete] Background Firestore deletion failed:', err);
+      })
+      .finally(() => {
+        idsToDelete.forEach((id) => bulkDeleteInFlightIdsRef.current.delete(id));
+      });
+  };
 
   const VIOLATION_FILTER_OPTIONS = [
     'All',
@@ -1592,6 +1687,18 @@ export const AdminExaminations: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 ml-auto flex-shrink-0">
+              {selectedQuestionIds.length > 0 && (
+                <button
+                  type="button"
+                  data-no-spinner="true"
+                  onClick={handleBulkDeleteQuestions}
+                  className="h-9 px-3.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer shadow-sm whitespace-nowrap"
+                  title="Delete selected questions directly from Firestore"
+                >
+                  <Trash2 className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>Delete ({selectedQuestionIds.length})</span>
+                </button>
+              )}
               <button
                 onClick={handleDownloadQuestionsPdf}
                 disabled={filteredQuestions.length === 0}
@@ -1613,18 +1720,52 @@ export const AdminExaminations: React.FC = () => {
 
           {/* Mobile Question Cards (< md) */}
           <div className="block md:hidden space-y-3">
+            {paginatedQuestions.length > 0 && (
+              <div className="bg-white rounded-xl border border-gray-200 px-3.5 py-2.5 flex items-center justify-between text-xs shadow-2xs">
+                <label className="flex items-center gap-2 font-bold text-[#10264B] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={toggleSelectAllOnPage}
+                    className="w-4 h-4 rounded border-gray-300 accent-[#F47716] cursor-pointer"
+                  />
+                  <span>Select All ({paginatedQuestions.length})</span>
+                </label>
+                {selectedQuestionIds.length > 0 && (
+                  <button
+                    type="button"
+                    data-no-spinner="true"
+                    onClick={handleBulkDeleteQuestions}
+                    className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Delete ({selectedQuestionIds.length})</span>
+                  </button>
+                )}
+              </div>
+            )}
             {!loading && filteredQuestions.length === 0 ? (
               <div className="bg-white p-8 rounded-xl border border-gray-200 text-center text-gray-500">
                 <p className="font-bold text-sm text-[#10264B]">No questions matched your search</p>
                 <p className="text-xs text-gray-400 mt-1">Use "Bulk Import via JSON" to add assessment questions.</p>
               </div>
             ) : (
-              filteredQuestions
-                .slice((questionPage - 1) * questionPageSize, questionPage * questionPageSize)
-                .map((q) => (
-                <div key={q.id} className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-xs text-[#F47716]">{q.id}</span>
+              paginatedQuestions.map((q) => {
+                const rowQId = String(q.id || q._firestoreDocId || '');
+                const isSelected = selectedQuestionIds.includes(rowQId);
+                return (
+                <div key={rowQId} className={`bg-white rounded-xl border p-4 shadow-sm space-y-2.5 transition-colors ${isSelected ? 'border-red-300 bg-red-50/20' : 'border-gray-200'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectQuestion(rowQId)}
+                        className="w-4 h-4 rounded border-gray-300 accent-[#F47716] cursor-pointer flex-shrink-0"
+                        aria-label={`Select question ${rowQId}`}
+                      />
+                      <span className="font-mono font-bold text-xs text-[#F47716] truncate">{q.id}</span>
+                    </label>
                     <div className="flex items-center space-x-1.5">
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#10264B]/10 text-[#10264B] font-mono">
                         {q.certificationCode || 'AIICQB'}
@@ -1672,7 +1813,7 @@ export const AdminExaminations: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              ))
+              );})
             )}
           </div>
 
@@ -1682,28 +1823,46 @@ export const AdminExaminations: React.FC = () => {
               <table className="w-full table-fixed text-left text-[11px] border-collapse">
                 <thead className="bg-[#0A1D37] text-white font-bold text-[10.5px]">
                   <tr>
-                    <th className="py-3 px-4 w-[21%]">ID &amp; Program</th>
-                    <th className="py-3 px-4 w-[33%]">Assessment Question Prompt</th>
+                    <th className="py-3 px-3 w-[4%]">
+                      <input
+                        type="checkbox"
+                        checked={allPageSelected}
+                        onChange={toggleSelectAllOnPage}
+                        className="w-4 h-4 rounded border-slate-400 accent-[#F47716] cursor-pointer align-middle"
+                        aria-label="Select all questions on current page"
+                      />
+                    </th>
+                    <th className="py-3 px-4 w-[20%]">ID &amp; Program</th>
+                    <th className="py-3 px-4 w-[31%]">Assessment Question Prompt</th>
                     <th className="py-3 px-4 w-[12%]">Type &amp; Points</th>
-                    <th className="py-3 px-4 w-[21%]">Correct Answer Key</th>
+                    <th className="py-3 px-4 w-[20%]">Correct Answer Key</th>
                     <th className="py-3 px-4 text-right w-[13%]">Actions (Direct CRUD)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {!loading && filteredQuestions.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-12 px-4 text-center text-gray-500">
+                      <td colSpan={6} className="py-12 px-4 text-center text-gray-500">
                         <p className="font-bold text-sm text-[#10264B]">No questions found</p>
                         <p className="text-xs text-gray-400 mt-1">Adjust filters or click "Bulk Import via JSON" to add questions.</p>
                       </td>
                     </tr>
                   ) : (
-                    filteredQuestions
-                      .slice((questionPage - 1) * questionPageSize, questionPage * questionPageSize)
-                      .map((q) => {
+                    paginatedQuestions.map((q) => {
+                        const rowQId = String(q.id || q._firestoreDocId || '');
+                        const isSelected = selectedQuestionIds.includes(rowQId);
                         const certActStatus = getCertActiveStatus(q.certificationCode, q.certificationId);
                         return (
-                        <tr key={q.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={rowQId} className={`transition-colors ${isSelected ? 'bg-red-50/40 hover:bg-red-50/60' : 'hover:bg-slate-50/80'}`}>
+                          <td className="py-3.5 px-3 align-top">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectQuestion(rowQId)}
+                              className="w-4 h-4 rounded border-gray-300 accent-[#F47716] cursor-pointer mt-0.5"
+                              aria-label={`Select question ${rowQId}`}
+                            />
+                          </td>
                           <td className="py-3.5 px-4 align-top">
                             <span className="font-mono font-bold text-[#F47716] block break-all leading-snug">{q.id}</span>
                             <div className="flex flex-wrap items-center gap-1 mt-1.5">

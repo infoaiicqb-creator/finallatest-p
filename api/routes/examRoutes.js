@@ -28,6 +28,7 @@ import {
   bulkImportQuestionsAdmin,
   updateQuestionAdmin,
   deleteQuestionAdmin,
+  bulkDeleteQuestionsAdmin,
   getExamMonitoringAdmin,
   getExamMonitoringSessionDetailsAdmin,
   getResultsAdmin,
@@ -73,6 +74,7 @@ router.delete('/admin/exams/:id', authenticate, requireAdmin, deleteExamAdmin);
 router.get('/admin/questions', authenticate, requireAdmin, getQuestionsAdmin);
 router.post('/admin/questions', authenticate, requireAdmin, createQuestionAdmin);
 router.post('/admin/questions/bulk-import', authenticate, requireAdmin, bulkImportQuestionsAdmin);
+router.post('/admin/questions/bulk-delete', authenticate, requireAdmin, bulkDeleteQuestionsAdmin);
 router.put('/admin/questions/:id', authenticate, requireAdmin, updateQuestionAdmin);
 router.delete('/admin/questions/:id', authenticate, requireAdmin, deleteQuestionAdmin);
 

@@ -1,4 +1,5 @@
 import { invalidateAdminCache } from '../utils/adminDataCache';
+import { getActiveInteractionIdempotencyKey, lockActiveInteraction } from '../utils/globalClickGuard';
 
 const API_BASE = '/api';
 const REMEMBER_ME_KEY = 'aicqb_remember_me';
@@ -115,10 +116,14 @@ export function getDeviceInfo(): string {
   }
 }
 
-// In-flight GET request deduplication + short micro-TTL cache (immediately cleared on any mutation or SSE sync)
+// In-flight GET & mutation request deduplication + short micro-TTL cache (immediately cleared on any mutation or SSE sync)
 const inFlightGets = new Map<string, Promise<any>>();
+const inFlightMutations = new Map<string, Promise<any>>();
 const getResponseCache = new Map<string, { data: any; expiresAt: number }>();
 const GET_CACHE_TTL_MS = 10000;
+
+const TELEMETRY_MUTATION_RE =
+  /^\/(?:exams\/proctoring\/heartbeat|exams\/proctoring\/log-event|exams\/proctoring\/display-agent\/report|exams\/save-answers|auth\/refresh)(?:[/?]|$)/i;
 
 function isCacheableGet(endpoint: string): boolean {
   if (endpoint.startsWith('/exams/session') || endpoint.startsWith('/exams/attempt')) {
@@ -170,12 +175,24 @@ async function request(endpoint: string, options: ApiRequestInit = {}, isRetry =
     }
   }
 
+  const isMutation = method !== 'GET' && method !== 'HEAD';
+  const isTelemetryMutation = isMutation && TELEMETRY_MUTATION_RE.test(endpoint);
+  const bodyKey = isMutation && typeof fetchOptions.body === 'string' ? fetchOptions.body : '';
+  const mutationDedupKey = isMutation && !isTelemetryMutation ? `${token || 'anon'}::${method}::${endpoint}::${bodyKey}` : '';
+
+  if (mutationDedupKey && inFlightMutations.has(mutationDedupKey)) {
+    return inFlightMutations.get(mutationDedupKey)!;
+  }
+
+  const releaseClickLock = isMutation && !isTelemetryMutation ? lockActiveInteraction() : () => {};
+
   const cacheable = method === 'GET' && isCacheableGet(endpoint);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
     'x-device-id': deviceId,
     ...(cacheable ? {} : { 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' }),
+    ...(isMutation && !isTelemetryMutation ? { 'X-Idempotency-Key': getActiveInteractionIdempotencyKey() } : {}),
     ...(fetchOptions.headers as Record<string, string>),
   };
 
@@ -308,6 +325,14 @@ async function request(endpoint: string, options: ApiRequestInit = {}, isRetry =
   if (method === 'GET') {
     inFlightGets.set(cacheKey, fetchPromise);
     fetchPromise.finally(() => inFlightGets.delete(cacheKey));
+  } else if (mutationDedupKey) {
+    inFlightMutations.set(mutationDedupKey, fetchPromise);
+    fetchPromise.finally(() => {
+      inFlightMutations.delete(mutationDedupKey);
+      releaseClickLock();
+    });
+  } else {
+    fetchPromise.finally(() => releaseClickLock());
   }
 
   return fetchPromise;
@@ -463,21 +488,26 @@ export const api = {
   scheduleExam: (body: { certificationId: string; scheduledDate?: string; scheduledTime?: string }) =>
     request('/exams/schedule', { method: 'POST', body: JSON.stringify(body) }),
   startExamSession: async (scheduleId: string, level?: string, certificationId?: string) => {
-    const params = new URLSearchParams();
-    if (level) params.set('level', level);
-    if (certificationId) params.set('certId', certificationId);
-    const qs = params.toString();
-    let fbHeader: Record<string, string> = {};
+    const release = lockActiveInteraction();
     try {
-      const { auth } = await import('../config/firebase');
-      if (auth?.currentUser) {
-        const idTok = await auth.currentUser.getIdToken();
-        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
-      }
-    } catch (_) {}
-    return request(`/exams/session/${encodeURIComponent(scheduleId)}${qs ? `?${qs}` : ''}`, {
-      headers: fbHeader,
-    });
+      const params = new URLSearchParams();
+      if (level) params.set('level', level);
+      if (certificationId) params.set('certId', certificationId);
+      const qs = params.toString();
+      let fbHeader: Record<string, string> = {};
+      try {
+        const { auth } = await import('../config/firebase');
+        if (auth?.currentUser) {
+          const idTok = await auth.currentUser.getIdToken();
+          if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+        }
+      } catch (_) {}
+      return await request(`/exams/session/${encodeURIComponent(scheduleId)}${qs ? `?${qs}` : ''}`, {
+        headers: fbHeader,
+      });
+    } finally {
+      release();
+    }
   },
   beginExamSession: (body: { attemptId?: string; scheduleId: string }) =>
     request('/exams/begin', { method: 'POST', body: JSON.stringify(body) }),
@@ -491,30 +521,40 @@ export const api = {
     submissionType?: 'manual' | 'auto_timer_expired';
     lockedAt?: string;
   }) => {
-    let fbHeader: Record<string, string> = {};
+    const release = lockActiveInteraction();
     try {
-      const { auth } = await import('../config/firebase');
-      if (auth?.currentUser) {
-        const idTok = await auth.currentUser.getIdToken();
-        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
-      }
-    } catch (_) {}
-    return request('/exams/submit', { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
+      let fbHeader: Record<string, string> = {};
+      try {
+        const { auth } = await import('../config/firebase');
+        if (auth?.currentUser) {
+          const idTok = await auth.currentUser.getIdToken();
+          if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+        }
+      } catch (_) {}
+      return await request('/exams/submit', { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
+    } finally {
+      release();
+    }
   },
   saveExamAnswers: (body: { attemptId: string; scheduleId?: string; answers: Record<string, any>; answerValues?: Record<string, string>; remainingSeconds?: number }) =>
     request('/exams/save-answers', { method: 'POST', body: JSON.stringify(body) }),
   getExamFeedbackContext: async (attemptId: string) => {
-    let fbHeader: Record<string, string> = {};
+    const release = lockActiveInteraction();
     try {
-      const { auth } = await import('../config/firebase');
-      if (auth?.currentUser) {
-        const idTok = await auth.currentUser.getIdToken();
-        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
-      }
-    } catch (_) {}
-    return request(`/exams/feedback-context/${encodeURIComponent(attemptId)}`, {
-      headers: fbHeader,
-    });
+      let fbHeader: Record<string, string> = {};
+      try {
+        const { auth } = await import('../config/firebase');
+        if (auth?.currentUser) {
+          const idTok = await auth.currentUser.getIdToken();
+          if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+        }
+      } catch (_) {}
+      return await request(`/exams/feedback-context/${encodeURIComponent(attemptId)}`, {
+        headers: fbHeader,
+      });
+    } finally {
+      release();
+    }
   },
   submitExamFeedback: async (body: {
     attemptId: string;
@@ -524,28 +564,38 @@ export const api = {
     syllabusRelevant: 'Yes' | 'No';
     suggestions?: string;
   }) => {
-    let fbHeader: Record<string, string> = {};
+    const release = lockActiveInteraction();
     try {
-      const { auth } = await import('../config/firebase');
-      if (auth?.currentUser) {
-        const idTok = await auth.currentUser.getIdToken();
-        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
-      }
-    } catch (_) {}
-    return request('/exams/feedback', { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
+      let fbHeader: Record<string, string> = {};
+      try {
+        const { auth } = await import('../config/firebase');
+        if (auth?.currentUser) {
+          const idTok = await auth.currentUser.getIdToken();
+          if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+        }
+      } catch (_) {}
+      return await request(`/exams/feedback`, { method: 'POST', headers: fbHeader, body: JSON.stringify(body) });
+    } finally {
+      release();
+    }
   },
   getExamAttemptResult: async (attemptId: string) => {
-    let fbHeader: Record<string, string> = {};
+    const release = lockActiveInteraction();
     try {
-      const { auth } = await import('../config/firebase');
-      if (auth?.currentUser) {
-        const idTok = await auth.currentUser.getIdToken();
-        if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
-      }
-    } catch (_) {}
-    return request(`/exams/result/${encodeURIComponent(attemptId)}`, {
-      headers: fbHeader,
-    });
+      let fbHeader: Record<string, string> = {};
+      try {
+        const { auth } = await import('../config/firebase');
+        if (auth?.currentUser) {
+          const idTok = await auth.currentUser.getIdToken();
+          if (idTok) fbHeader = { 'X-Firebase-Id-Token': idTok };
+        }
+      } catch (_) {}
+      return await request(`/exams/result/${encodeURIComponent(attemptId)}`, {
+        headers: fbHeader,
+      });
+    } finally {
+      release();
+    }
   },
   logProctoringEvent: (body: {
     attemptId?: string;
@@ -727,6 +777,8 @@ export const api = {
     request('/exams/admin/questions/bulk-import', { method: 'POST', body: JSON.stringify(body) }),
   updateAdminQuestion: (id: string, body: any) => request(`/exams/admin/questions/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteAdminQuestion: (id: string) => request(`/exams/admin/questions/${id}`, { method: 'DELETE' }),
+  bulkDeleteAdminQuestions: (ids: string[]) =>
+    request('/exams/admin/questions/bulk-delete', { method: 'POST', body: JSON.stringify({ ids }) }),
   getAdminMonitoring: (filters?: { candidate?: string; examination?: string; violationType?: string; date?: string }) => {
     const params = new URLSearchParams();
     if (filters?.candidate) params.set('candidate', filters.candidate);
