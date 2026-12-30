@@ -32,6 +32,7 @@ const DEFAULT_IDEMPOTENCY_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const CRITICAL_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const IN_PROGRESS_LOCK_STALE_MS = 30 * 1000; // 30s safety lease if a container crashes
 const MAX_WAIT_FOR_PEER_MS = 10 * 1000; // Max time duplicate waits for primary execution
+const DISTRIBUTED_TX_TIMEOUT_MS = 6000; // Allow cold gRPC Firestore handshake
 const LOCAL_CACHE_MAX = 1500;
 const MAX_STORED_BODY_BYTES = 750 * 1024; // Keep well below Firestore 1MB doc limit
 
@@ -220,7 +221,8 @@ export async function idempotencyMiddleware(req, res, next) {
     }
   }
 
-  // 2. Fast in-memory in-flight coalescing (identical concurrent requests in same process)
+  // 2. Fast in-memory in-flight coalescing (identical concurrent requests in same process).
+  // Register localInFlight SYNCHRONOUSLY before any `await` to eliminate TOCTOU races.
   if (localInFlight.has(scopeKey)) {
     try {
       const result = await localInFlight.get(scopeKey);
@@ -232,9 +234,26 @@ export async function idempotencyMiddleware(req, res, next) {
         return res.status(result.statusCode).json(result.body);
       }
     } catch (_) {
-      // Primary failed with an exception; allow retry attempt below
+      // Primary failed before settling; allow retry attempt below
     }
   }
+
+  let resolveFlight;
+  const flightPromise = new Promise((resolve) => {
+    resolveFlight = resolve;
+  });
+  // Attach noop catch so unhandled rejection never crashes process
+  flightPromise.catch(() => {});
+  localInFlight.set(scopeKey, flightPromise);
+
+  let settled = false;
+  const finishFlight = (outcome) => {
+    if (!settled) {
+      settled = true;
+      localInFlight.delete(scopeKey);
+      resolveFlight(outcome);
+    }
+  };
 
   // 3. Cross-instance Firestore transactional lock / replay
   const fsDb = getFirestore();
@@ -249,7 +268,7 @@ export async function idempotencyMiddleware(req, res, next) {
           ttlMs,
           isExplicitKey,
         }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('lock_timeout')), 3500)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('lock_timeout')), DISTRIBUTED_TX_TIMEOUT_MS)),
       ]);
 
       if (lockOutcome.state === 'completed') {
@@ -258,6 +277,7 @@ export async function idempotencyMiddleware(req, res, next) {
           body: lockOutcome.body,
           expiresAt: Date.now() + Math.min(ttlMs, DEFAULT_IDEMPOTENCY_TTL_MS),
         });
+        finishFlight({ statusCode: lockOutcome.statusCode, body: lockOutcome.body });
         res.setHeader('X-Idempotent-Replay', 'true');
         return res.status(lockOutcome.statusCode).json(lockOutcome.body);
       }
@@ -265,19 +285,19 @@ export async function idempotencyMiddleware(req, res, next) {
       if (lockOutcome.state === 'in_progress') {
         const waited = await waitForDistributedPeer(fsDb, scopeKey, isExplicitKey);
         if (waited.state === 'completed') {
+          finishFlight({ statusCode: waited.statusCode, body: waited.body });
           res.setHeader('X-Idempotent-Replay', 'true');
           return res.status(waited.statusCode).json(waited.body);
         }
-        // If peer failed/released or timed out without committing, let this request proceed if safe,
-        // or return 409 Conflict silently? Actually returning 202/retry or executing once: if released, acquire lock and continue.
         if (waited.state === 'timeout') {
-          return res.status(409).json({
+          const timeoutBody = {
             success: false,
             code: 'REQUEST_IN_PROGRESS',
             message: 'Operation is still in progress. Please wait a moment.',
-          });
+          };
+          finishFlight({ statusCode: 409, body: timeoutBody });
+          return res.status(409).json(timeoutBody);
         }
-        // Re-try acquiring after clean release
         const reacquire = await acquireDistributedLock(fsDb, scopeKey, {
           method,
           path: canonicalPath,
@@ -286,6 +306,7 @@ export async function idempotencyMiddleware(req, res, next) {
           isExplicitKey,
         }).catch(() => ({ state: 'fallback' }));
         if (reacquire.state === 'completed') {
+          finishFlight({ statusCode: reacquire.statusCode, body: reacquire.body });
           res.setHeader('X-Idempotent-Replay', 'true');
           return res.status(reacquire.statusCode).json(reacquire.body);
         }
@@ -296,18 +317,11 @@ export async function idempotencyMiddleware(req, res, next) {
         distributedLockAcquired = true;
       }
     } catch (_) {
-      // Non-fatal fallback to in-memory lock if Firestore transaction times out/unavailable
+      // Non-fatal fallback to process-local in-flight lock if Firestore transaction times out/unavailable
     }
   }
 
   // 4. Execute controller once and capture response for coalesced peers + explicit retries
-  let resolveFlight;
-  const flightPromise = new Promise((resolve) => {
-    resolveFlight = resolve;
-  });
-  localInFlight.set(scopeKey, flightPromise);
-
-  let settled = false;
   const cleanupDistributedLock = async () => {
     if (!fsDb || !distributedLockAcquired) return;
     try {
@@ -318,12 +332,10 @@ export async function idempotencyMiddleware(req, res, next) {
   const prevJson = res.json.bind(res);
   res.json = (body) => {
     if (!settled) {
-      settled = true;
       const statusCode = Number(res.statusCode || 200);
       const isSuccess = statusCode >= 200 && statusCode < 300;
       const safeBody = serializeSafeBody(body);
 
-      localInFlight.delete(scopeKey);
       if (isSuccess && isExplicitKey) {
         localCompleted.set(scopeKey, {
           statusCode,
@@ -351,17 +363,15 @@ export async function idempotencyMiddleware(req, res, next) {
         // Non-2xx or implicit payload lock: immediately unlock so future intentional actions/retries run cleanly
         void cleanupDistributedLock();
       }
-      resolveFlight({ statusCode, body });
+      finishFlight({ statusCode, body });
     }
     return prevJson(body);
   };
 
   res.on('close', () => {
     if (!settled) {
-      settled = true;
-      localInFlight.delete(scopeKey);
       void cleanupDistributedLock();
-      resolveFlight({ statusCode: res.statusCode || 499, body: null });
+      finishFlight({ statusCode: res.statusCode || 499, body: null });
     }
   });
 
